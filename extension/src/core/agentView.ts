@@ -12,6 +12,7 @@ import { constraintBlock, type ConstraintPointer, type ConstraintView } from './
 import { closedBy, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, isKnownContainer, parseContainerInfo, type ContainerInfo } from './containers';
 import { parseFenceInfo, sliceLines } from './fence';
 import { refDirective, type Figure, type FigureNumber } from './figures';
+import { idUses } from './idRefs';
 import { splitIdRef } from './idTarget';
 import { findFootnotes, type FootnoteDefinition } from './footnotes';
 import { parseFrontMatter, asStringList, unreadFrontMatter } from './frontmatter';
@@ -30,7 +31,7 @@ import {
   addOmission, provenanceManifest, type Omission, type Provenance, type Trace,
 } from './provenance';
 import { dueState, type Heading } from './render';
-import { matchesExactly, matchesHeading, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
+import { headingAttrList, matchesExactly, matchesHeading, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
 import { countsTasks, progressState, progressTag, type TaskCount } from './progress';
 import { sectionTaskCounts } from './progressCounts';
 import { evidenceRecords, type EvidenceRecord } from './evidence';
@@ -38,7 +39,7 @@ import { documentBlocks, type DocumentBlock } from './query';
 import { quoteCite } from './quote';
 import { hasReviewBlocks, reviewItems, type ReviewItem } from './review';
 import { REVIEW_CONTAINERS } from './revision';
-import { CALLOUT_TYPES, idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
+import { CALLOUT_TYPES, CONTAINERS, ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagBlock, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
 import { openTaskLines } from './taskLines';
@@ -218,12 +219,12 @@ const attrList = (values: Record<string, string>, keys: string[]) => keys.filter
 
 const tagged = (tag: string) => ({ title }: HeadSource): ContainerHead => ({ line: `<${tag}${titleAttr(title)}>`, close: `</${tag}>` });
 
-/** ` id="…" key="…"`: the id, then the attributes in `keys` that have a value. */
-const tagAttrs = (id: string | undefined, values: Record<string, string>, keys: string[]) => `${id ? ` id="${id}"` : ''}${attrList(values, keys)}`;
-
-/** A semantic tag: `<requirement id="R1" status="accepted">` Title … `</requirement>`. `shown` are defaults the view states. */
-const semanticTag = (tag: string, keys: string[], shown: Record<string, string> = {}) => ({ title, values, id }: HeadSource): ContainerHead => ({
-  line: `<${tag}${tagAttrs(id, { ...shown, ...values }, keys)}>${titleAfter(title)}`, close: `</${tag}>`,
+/**
+ * A semantic tag: `<requirement status="accepted">` Title … `</requirement>`, with the attributes in `keys` the source
+ * writes and no default (C1): what an absent attribute means is in the registry and the reader reference.
+ */
+const semanticTag = (tag: string, keys: string[]) => ({ title, values }: HeadSource): ContainerHead => ({
+  line: `<${tag}${attrList(values, keys)}>${titleAfter(title)}`, close: `</${tag}>`,
 });
 
 /** Evidence, without a `source` the URL check refuses (`javascript:`…): it is left out, as a quote's cite is (R42). */
@@ -250,27 +251,27 @@ function questionHead(source: HeadSource): ContainerHead {
   const { blocks, answered } = source.tags!.context;
   const answer = hasAnswer(block, blocks, answered);
   if (!isLifecycleQuestion(block, answer)) return plain;
-  const values = { ...source.values, status: questionStatus(block, answer) };
-  return { line: `<question${tagAttrs(source.id, values, ['status', 'owner', 'due', 'between', 'reason'])}${titleAttr(source.title)}>`, close: '</question>' };
+  // A state the document states: the one written, or `answered` from an answer. With neither, no state is printed (C1).
+  const values = block.values.status !== undefined || answer ? { ...source.values, status: questionStatus(block, answer) } : source.values;
+  return { line: `<question${attrList(values, ['status', 'owner', 'due', 'between', 'reason'])}${titleAttr(source.title)}>`, close: '</question>' };
 }
 
 /** A decision, with `superseded-by` when a decision of the document supersedes it. */
 function decisionHead({ title, values, id, tags }: HeadSource): ContainerHead {
   const by = id ? tags?.context.supersededBy.get(id) : undefined;
   const shown = by ? { ...values, 'superseded-by': by.join(',') } : values;
-  // Its id only with a link, so decisions without one read as before.
-  const linked = id && (by || shown.supersedes || shown['depends-on'] || shown['applies-to']) ? id : undefined;
-  return { line: `<decision${tagAttrs(linked, shown, ['status', 'date', 'owner', 'applies-to', 'supersedes', 'superseded-by', 'depends-on'])}>${titleAfter(title)}`, close: '</decision>' };
+  return { line: `<decision${attrList(shown, ['status', 'date', 'owner', 'applies-to', 'supersedes', 'superseded-by', 'depends-on'])}>${titleAfter(title)}`, close: '</decision>' };
 }
 
 function apiHead({ title, values: v }: HeadSource): ContainerHead {
-  return { line: `API ${(v.method ?? 'GET').toUpperCase()} ${v.path ?? ''}${titleAfter(title, ' — ')}${v.auth ? ` (auth: ${v.auth})` : ''}` };
+  const method = v.method ? `${v.method.toUpperCase()} ` : '';
+  return { line: `API ${method}${v.path ?? ''}${titleAfter(title, ' — ')}${v.auth ? ` (auth: ${v.auth})` : ''}` };
 }
 
-/** `<figure id="fig-checkout"> Figure 1: Caption` … `</figure>`, numbered as the rendered document numbers it. */
-function figureHead({ title, id, figure }: HeadSource): ContainerHead {
+/** `<figure> Figure 1: Caption` … `</figure>`, numbered as the rendered document numbers it. */
+function figureHead({ title, figure }: HeadSource): ContainerHead {
   const label = (figure?.label ?? 'Figure') + titleAfter(title, ': ');
-  return { line: `<figure${id ? ` id="${id}"` : ''}> ${label}`, close: '</figure>' };
+  return { line: `<figure> ${label}`, close: '</figure>' };
 }
 
 /** `<quote author="…" source="…" cite="…">` … `</quote>`: attribution as plain words, and only a cite URL that renders. */
@@ -295,17 +296,16 @@ const CONTAINER_HEADS = new Map<string, (c: HeadSource) => ContainerHead>([
   ...CALLOUT_TYPES.map((c) => [c, tagged(c)] as const),
   ['question', questionHead],
   ['decision', decisionHead],
-  ['risk', ({ title, values, id }) => ({ line: `<risk${tagAttrs(values['depends-on'] ? id : undefined, values, ['impact', 'likelihood', 'owner', 'status', 'depends-on'])}>${titleAfter(title)}`, close: '</risk>' })],
-  // A status or level is shown when not written: an agent must know a requirement is only proposed (semantic tags R4).
-  ['requirement', semanticTag('requirement', ['priority', 'status', 'owner', 'depends-on'], { status: 'proposed' })],
-  ['constraint', semanticTag('constraint', ['scope', 'applies-to', 'level', 'owner', 'depends-on'], { level: 'must' })],
+  ['risk', semanticTag('risk', ['impact', 'likelihood', 'owner', 'status', 'depends-on'])],
+  ['requirement', semanticTag('requirement', ['priority', 'status', 'owner', 'depends-on'])],
+  ['constraint', semanticTag('constraint', ['scope', 'applies-to', 'level', 'owner', 'depends-on'])],
   ['acceptance', acceptanceHead],
-  ['assumption', semanticTag('assumption', ['status', 'owner', 'review-by', 'depends-on'], { status: 'unvalidated' })],
+  ['assumption', semanticTag('assumption', ['status', 'owner', 'review-by', 'depends-on'])],
   ['evidence', evidenceHead],
   // Phase 3 (RFC D10, D11). A bad example says so on its tag, so it is never copied as guidance (R58).
   ['non-goals', semanticTag('non-goals', [])],
   ['example', semanticTag('example', ['kind'])],
-  ['limitation', semanticTag('limitation', ['status', 'affects', 'owner'], { status: 'open' })],
+  ['limitation', semanticTag('limitation', ['status', 'affects', 'owner'])],
   ['deprecated', semanticTag('deprecated', ['since', 'use'])],
   ['risk-matrix', ({ title }) => ({ line: riskMatrixPointer(title) })],
   ['api', apiHead],
@@ -321,11 +321,50 @@ const CONTAINER_HEADS = new Map<string, (c: HeadSource) => ContainerHead>([
   ['quote', quoteHead],
 ]);
 
-/** The agent view of a container's opening line: its own (CONTAINER_HEADS), a known one's content only, an unknown one's title. */
+/**
+ * The agent view of a container's opening line: its own (CONTAINER_HEADS); for another known kind, a tag with the
+ * enumerated attributes the registry declares for it and the source writes, or its content only when it declares none
+ * (layout kinds); an unknown one's title.
+ */
 function containerHead(name: string, source: HeadSource): ContainerHead {
   const head = CONTAINER_HEADS.get(name);
   if (head) return head(source);
-  return isKnownContainer(name) ? {} : titleLine(source);
+  if (!isKnownContainer(name)) return titleLine(source);
+  const enumerated = Object.keys(CONTAINERS[name].values ?? {});
+  return enumerated.length ? semanticTag(name, enumerated)(source) : {};
+}
+
+/**
+ * Whether the view gives a block's id, one rule for every kind (R3, with the interim rule of Q4): the registry marks
+ * the kind `showsId`, a reference in the view names the id, or the block names another block by an id attribute.
+ */
+function isIdShown(name: string, values: Readonly<Record<string, string>>, isNamed: () => boolean): boolean {
+  if (own(CONTAINERS, name)?.showsId) return true;
+  const namesOthers = Object.entries(ID_ATTRIBUTES).some(([key, owners]) => owners.includes(name) && values[key] !== undefined);
+  return namesOthers || isNamed();
+}
+
+/** A container's id when the view gives it (isIdShown), else undefined. */
+function shownIdOf(info: ContainerInfo, isNamed: (id: string) => boolean): string | undefined {
+  const id = info.attrs.id;
+  return id && isIdShown(info.name, info.attrs.values, () => isNamed(id)) ? id : undefined;
+}
+
+/** The ids of this document that references on the lines in scope name: id attributes, `:ref`, `:depends` and links. */
+function namedIds(lines: readonly string[], inScope: (line: number) => boolean): ReadonlySet<string> {
+  return new Set(idUses(lines.join('\n')).filter((u) => u.kind !== 'definition' && !u.path && inScope(u.line)).map((u) => u.id));
+}
+
+/**
+ * A head that gives `id`: as ` id="…"` after the tag name of a `<tag …>` line, else as `{#id}` after the line, or as
+ * a line of its own for a container that shows only its content.
+ */
+function withId(head: ContainerHead, id: string | undefined): ContainerHead {
+  if (!id) return head;
+  const line = head.line ?? '';
+  const tag = /^<[a-z][\w-]*/.exec(line);
+  if (tag) return { ...head, line: `${tag[0]} id="${id}"${line.slice(tag[0].length)}` };
+  return { ...head, line: line ? `${line} {#${id}}` : `{#${id}}` };
 }
 
 /** What the view reads included files with: nothing when includes are only pointers. */
@@ -1106,9 +1145,10 @@ function reviewOf(lines: string[]): ReadonlyMap<number, ReviewItem> {
 function reviewHead(name: string, item: ReviewItem | undefined, values: Record<string, string>, title: string, includeClosed: boolean): ContainerHead | null {
   const open = item?.open ?? true;
   if (!open && !item?.answer && !includeClosed) return null;
+  // A kind or status the source writes; a closed item's state as review.ts reads it. No default is printed (C1).
   const shown: Record<string, string> = {
-    for: values.for ?? '', author: values.author ?? '', kind: name === 'comment' ? (item?.kind ?? values.kind ?? 'remark') : '',
-    status: open ? '' : item?.status ?? '', by: open ? '' : values.by ?? '', on: open ? '' : values.on ?? '',
+    for: values.for ?? '', author: values.author ?? '', kind: name === 'comment' && values.kind !== undefined ? (item?.kind ?? values.kind) : '',
+    status: open ? values.status ?? '' : item?.status ?? '', by: open ? '' : values.by ?? '', on: open ? '' : values.on ?? '',
     stale: open && item?.stale ? 'true' : '', 'current-rev': open && item?.stale ? item.currentRev ?? '' : '',
   };
   return { line: `<${name}${attrList(shown, Object.keys(shown))}>${titleAfter(title)}`, close: `</${name}>` };
@@ -1162,6 +1202,9 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
   // What the document's blocks say about each other (answers, supersedes), read on the first question or decision.
   let tags: TagContext | undefined | null = null;
   const tagsHere = () => (tags === null ? (tags = tagContext(lines.join('\n'), options.file)) : tags);
+  // The ids the references on the lines in scope name, read on the first block or heading that has an id.
+  let named: ReadonlySet<string> | undefined;
+  const namedInView = (id: string) => (named ??= namedIds(lines, inScope)).has(id);
   const inAgent = () => stack.some((f) => f.name === 'agent');
   // `:::non-goals` is kept wherever `:::agent` is: outside the selected sections and whole in a condensed block (R57).
   const inKept = () => stack.some((f) => f.name === 'agent' || f.name === 'non-goals');
@@ -1337,7 +1380,7 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
           frame.drop = true;
           continue;
         }
-        emit(review.line!, i);
+        emit(withId(review, shownIdOf(info, namedInView)).line!, i);
         frame.close = review.close;
         continue;
       }
@@ -1381,10 +1424,10 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
       }
       const requirement = info.name === 'acceptance' ? [...stack].reverse().find((f) => f !== frame && f.name === 'requirement')?.id : undefined;
       const tags = TAG_HEADS.has(info.name) ? tagsHere() : undefined;
-      const head = containerHead(info.name, {
+      const head = withId(containerHead(info.name, {
         title, values: info.attrs.values, id: info.attrs.id, figure: ownFigures.get(i), requirement,
         ...(tags ? { tags: { block: tags.byLine.get(i), context: tags } } : {}),
-      });
+      }), shownIdOf(info, namedInView));
       if (head.line !== undefined) emit(CARRIED_HEADS.has(info.name) ? withRef(head.line, i) : head.line, i);
       frame.close = head.close;
       continue;
@@ -1393,7 +1436,9 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
     const h = /^(\s{0,3}#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (h) {
       flushDone(i);
-      emit(`${h[1].trim()} ${headingText(h[2], changelogs.get(i), text, spec)}${lineRefs ? `  [L${i + 1}]` : ''}`, i);
+      const id = headingAttrList(h[2], spec)?.attrs.id;
+      const shownId = id && namedInView(id) ? ` {#${id}}` : '';
+      emit(`${h[1].trim()} ${headingText(h[2], changelogs.get(i), text, spec)}${shownId}${lineRefs ? `  [L${i + 1}]` : ''}`, i);
       continue;
     }
 
