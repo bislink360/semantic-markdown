@@ -165,7 +165,7 @@ test('validate: a link by GitHub id is info, with a fix to the heading id; never
     '"#foo_bar" is the id GitHub gives the heading "foo_bar" in this document; its Semantic Markdown id is "#foobar". The link works on GitHub, but not in the preview or rendered HTML.');
   assert.deepEqual(diags[0].fix, { line: 7, column: 8, endColumn: 16, replacement: '#foobar', title: 'Change to "#foobar"' });
   assert.equal(diags[1].fix?.replacement, '#120-2026-03-01');
-  assert.deepEqual(found('## foo_bar\n\n[x](#foo_baz)'), ['2:link/missing-anchor:warning']);
+  assert.deepEqual(found('## foo_bar\n\n[x](#foo_baz)'), ['2:link/missing-anchor:error']);
   assert.deepEqual(found('## foo_bar\n\n[x](#foo_bar)', { rules: { 'link/github-anchor': 'off' } }), []);
 });
 
@@ -175,7 +175,7 @@ test('validate: links to another document by GitHub id are info too', () => {
   const diags = validateSmd('[a](other.smd#max_tokens) [b](other.smd#maxtokens) [c](other.smd#max-tokens)\n', options);
   assert.deepEqual(diags.map((d) => [d.code, d.severity, d.fix?.replacement]), [
     ['link/github-anchor', 'info', 'other.smd#maxtokens'],
-    ['link/missing-anchor', 'warning', 'other.smd#maxtokens'],
+    ['link/missing-anchor', 'error', 'other.smd#maxtokens'],
   ]);
   assert.match(diags[0].message, /heading "max_tokens" in "other\.smd"/);
 });

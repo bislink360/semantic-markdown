@@ -128,7 +128,7 @@ test('include: files outside the sandboxed reader are refused, and validation sa
   assert.match(renderSmd(fs.readFileSync(path.join(corpus, 'include.smd'), 'utf8'), { readFile: sandboxed }).html, /Refunds within 30 days/);
 });
 
-test('include: validation reports missing files and sections, cycles, depth and bad attributes as warnings', () => {
+test('include: validation reports missing files and sections, cycles, depth and bad attributes as warnings, and a missing anchor as an error', () => {
   const doc = [
     ':::include{file="nope.smd"}', ':::', '',
     ':::include{file="shared/terms.smd" section="Nope"}', ':::', '',
@@ -142,7 +142,7 @@ test('include: validation reports missing files and sections, cycles, depth and 
   const found = validateSmd(doc, { readFile, fileExists: exists });
   assert.deepEqual(codes(found), [
     '0:include/missing-file:warning', '3:include/missing-section:warning', '6:include/cycle:warning', '9:attrs/value:warning',
-    '12:attrs/required:warning', '15:link/missing-anchor:warning',
+    '12:attrs/required:warning', '15:link/missing-anchor:error',
   ]);
   assert.equal(found[2].message, 'Include cycle: loop/a.smd → loop/b.smd → loop/a.smd. The repeated include shows its fallback instead.');
   assert.deepEqual([found[0].column, found[0].endColumn], [17, 25]);

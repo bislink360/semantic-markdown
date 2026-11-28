@@ -71,7 +71,7 @@ test('R58: an invalid kind is a warning, not an error', () => {
 
 test('R70: a limitation is open by default, links what it affects and is a WARNING until resolved', () => {
   const text = v2(':::requirement{#R1} Export\n:::\n\n:::limitation{#L1 affects=R1 owner=@team} PDF needs a browser\nWorkaround.\n:::');
-  assert.match(agentView(text).text, /^<limitation id="L1" status="open" affects="R1" owner="@team"> PDF needs a browser$/m);
+  assert.match(agentView(text).text, /^<limitation id="L1" affects="R1" owner="@team"> PDF needs a browser$/m);
   const html = renderSmd(text, { today: TODAY }).html;
   assert.match(html, /<span class="smd-pill smd-pill-status smd-pill-status-open">open<\/span>/);
   assert.match(html, /affects <a class="smd-ref" href="#R1"/);

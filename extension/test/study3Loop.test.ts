@@ -196,7 +196,7 @@ test('Study 3 loop: uncertainty, answer and rejection, revision-aware retrieval,
 
       // What a person sees: an open question, an open suggestion, both attributed.
       assert.deepEqual(querySmd(repo.text(), 'question[status=open]').map((m) => m.attrs.id), ['Q1']);
-      assert.match(agentView(repo.text()).text, /<question id="Q1" status="open"/);
+      assert.match(agentView(repo.text()).text, /<question id="Q1" owner="@maya"/);
       const open = JSON.parse(review([repo.spec], {}, ['--json']).out) as Array<{ type: string; for: string; open: boolean; attrs: Record<string, string> }>;
       assert.deepEqual(open.map((i) => [i.type, i.for, i.attrs.author, i.attrs.rev]), [['suggestion', 'R1', bot, e1Rev]]);
 
