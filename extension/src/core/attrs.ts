@@ -1,6 +1,7 @@
 import {
   ALIGN_VALUES, FONT_VALUES, NAMED_COLORS, SIZE_VALUES, STYLE_KEYS, TEXT_STYLE_VALUES, WEIGHT_VALUES,
 } from './spec';
+import { ID_SOURCE } from './idGrammar';
 import type { SpecVersion } from './specVersion';
 import { own, suggest } from './util';
 
@@ -30,10 +31,14 @@ export function emptyAttrs(): Attrs {
  * One item of an attribute list: `.class`, `#id`, a bare `flag` or `key=value`, the value double-quoted (group 4),
  * single-quoted (group 5) or bare (group 6). In a quoted value a backslash and the character after it go together,
  * so `\"` (or `\'`) does not end it; the alternatives inside the quotes never overlap, so matching stays linear.
+ * After `#` the id grammar applies (idGrammar.ts), so an id may hold dots; after `.` a class is one run, so
+ * `{#a.b .c}` is the id `a.b` and the class `c`.
  */
-const ATTR_ITEM = /\s*(?:([.#])([A-Za-z0-9_-]+)|([A-Za-z_][\w-]*)(?:\s*=\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'|([^\s"'}]+)))?)\s*/y;
+const attrItem = (quoted: string) =>
+  new RegExp(String.raw`\s*(?:([.#])((?<=#)${ID_SOURCE}|[A-Za-z0-9_-]+)|([A-Za-z_][\w-]*)(?:\s*=\s*(?:${quoted}|([^\s"'}]+)))?)\s*`, 'y');
+const ATTR_ITEM = attrItem(/"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'/.source);
 /** The same items as read before 1.10, without escapes: a quoted value runs to the next quote of its kind. */
-const ATTR_ITEM_V1 = /\s*(?:([.#])([A-Za-z0-9_-]+)|([A-Za-z_][\w-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'}]+)))?)\s*/y;
+const ATTR_ITEM_V1 = attrItem(/"([^"]*)"|'([^']*)'/.source);
 
 /** One lexed item: the match of ATTR_ITEM (or ATTR_ITEM_V1) and where it starts. */
 export interface AttrMatch {

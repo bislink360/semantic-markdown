@@ -1,4 +1,6 @@
-const TASK_ID = /^\{#([A-Za-z0-9_-]+)\}$/;
+import { ID_SOURCE } from './idGrammar';
+
+const TASK_ID = new RegExp(String.raw`^\{#(${ID_SOURCE})\}$`);
 
 /**
  * A task's text without its id, and the id, when it has one: a trailing `{#id}` on the line after a space, the form
