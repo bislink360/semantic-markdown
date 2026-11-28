@@ -1,5 +1,5 @@
 import katex from 'katex';
-import { applyRuleSettings, applySuppressions, type RuleSettings } from './rules';
+import { applyRuleSettings, applySuppressions, diagnosticClass, VIEW_FIDELITY, type RuleSettings } from './rules';
 import { attrsToStyle, isStyleKey, parseAttrs, resolveColor, type AttrProblem, type Attrs } from './attrs';
 import {
   closeContainers, closesDisplayMath, CONTAINER_CLOSE, CONTAINER_OPEN, displayMathOpener, parseContainerInfo, type ContainerInfo,
@@ -20,13 +20,15 @@ import { compareVersions, findChangelogs, isIsoDate, parseVersion, versionKey, v
 import { findQuotes, quoteCite, type QuoteBlock } from './quote';
 import { findGlossary, findTermUses, type GlossaryEntry, type GlossaryProblem } from './glossary';
 import { duplicateIds } from './ids';
+import { idGrammarMessage, idProblemChar, rejectedIds } from './idGrammar';
 import { dependencyProblems } from './graph';
 import { checkSemanticTags } from './semanticCheck';
 import { taskViewProblems } from './taskViews';
 import {
   alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, type IdBlock, type InlineMathLines,
 } from './parse';
-import { openTaskLines } from './taskLines';
+import { openTaskLines, scanTasks } from './taskLines';
+import { dependsOnLine } from './codeSpans';
 import { isUnknownValue, progressBasis } from './progress';
 import { evidenceRecords, isAcceptance, recordName, supportFor, verifies, type EvidenceRecord } from './evidence';
 import { documentBlocks } from './query';
@@ -64,6 +66,16 @@ export interface Diagnostic {
   message: string;
   /** A machine-applicable fix: replace [column, endColumn) on `line` with `replacement`. */
   fix?: Fix;
+  /** `view-fidelity`: the agent view would differ from the source (R7). Such a diagnostic is an error. */
+  class?: 'view-fidelity';
+}
+
+/** A diagnostic's severity, code and message, with the class of its code: a view fidelity state is an error that says what the agent sees. */
+function classed(severity: Severity, code: string, message: string): Pick<Diagnostic, 'severity' | 'code' | 'message' | 'class'> {
+  const cls = diagnosticClass(code);
+  if (!cls) return { severity, code, message };
+  const sees = VIEW_FIDELITY[code];
+  return { severity: 'error', code, message: sees && !message.includes(sees) ? `${message} ${sees}` : message, class: cls };
 }
 
 export interface Fix {
@@ -97,7 +109,7 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
   const diagnostics: Diagnostic[] = [];
   const lines = text.split(/\r?\n/);
   const push: Push = (line, column, endColumn, severity, code, message, fix) =>
-    diagnostics.push({ line, column, endColumn: Math.max(endColumn, column + 1), severity, code, message, ...(fix ? { fix } : {}) });
+    diagnostics.push({ line, column, endColumn: Math.max(endColumn, column + 1), ...classed(severity, code, message), ...(fix ? { fix } : {}) });
   const wholeLine = (line: number, severity: Severity, code: string, message: string) =>
     push(line, 0, lines[line]?.length ?? 1, severity, code, message);
 
@@ -237,7 +249,9 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
   const sites = () => (index ??= documentIdIndex(text, options.readFile));
   checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile), others, sites });
   checkDuplicateIds(text, lines, pushText);
+  checkTaskIds(text, lines, pushText);
   checkIdAttributes(text, idAttrBlocks, pushText, others, sites);
+  if (spec >= 2) checkTaskDepends(text, lines, pushText, sites);
   checkDependencies(text, lines, idAttrBlocks, pushText, options.today);
   if (hasReviewBlocks(text)) checkReview(text, lines, fm.data, push);
   checkSemanticTags(text, lines, pushText, { today: options.today, fileExists: options.fileExists, spec });
@@ -566,7 +580,7 @@ function checkContainer(
       hint ? { line, column: nameStart, endColumn: nameEnd, replacement: hint, title: `Change to ":::${hint}"` } : undefined);
     return;
   }
-  if (info.attrsError) push(line, nameEnd, nameEnd + 1, 'error', 'attrs/syntax', info.attrsError);
+  if (info.attrsError) attrSyntax(push, { line, column: nameEnd, end: nameEnd + 1 }, raw.slice(nameEnd + 1), `:::${info.name}`, info.attrsError);
   if (spec.parent && parent !== spec.parent) {
     push(line, nameStart, nameEnd, 'warning', 'container/parent',
       `":::${info.name}" should be placed directly inside "::::${spec.parent}".`);
@@ -673,7 +687,7 @@ function checkDirective(at: InlineAt, d: DirectiveUse, variables: Variables): vo
   if (!spec) { unknownDirective(at, d); return; }
   if (spec.content && !d.content) push(line, d.col, d.end, 'error', 'directive/content', `":${d.name}" needs content in brackets, e.g. ${spec.example}.`);
   const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1), at.spec) : null;
-  if (d.attrList && !attrs) { push(line, d.col, d.end, 'error', 'attrs/syntax', 'Malformed attribute list.'); return; }
+  if (d.attrList && !attrs) { attrSyntax(push, { line, column: d.col, end: d.end }, d.attrList, `:${d.name}`, 'Malformed attribute list.'); return; }
   // Checked with front matter variables replaced: :due[{{deadline}}] is the date in "deadline".
   const content = substituteLine(d.content?.slice(1, -1) ?? '', variables).trim();
   checkDirectiveContent(at, d, content, attrs);
@@ -698,7 +712,7 @@ function unknownDirective(at: InlineAt, d: DirectiveUse): void {
   push(line, col, end, 'warning', 'directive/unknown',
     `Unknown inline directive ":${name}"${hint ? ` — did you mean ":${hint}"?` : '.'} It renders as its content, in a plain span.`, fix);
   const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1), spec) : null;
-  if (d.attrList && !attrs) { push(line, col, end, 'error', 'attrs/syntax', 'Malformed attribute list.'); return; }
+  if (d.attrList && !attrs) { attrSyntax(push, { line, column: col, end }, d.attrList, `:${name}`, 'Malformed attribute list.'); return; }
   for (const p of attrs ? attrsToStyle(attrs).problems : []) push(line, col, end, p.severity, 'attrs/value', p.message, styleFix(line, at.text, col, end, p));
 }
 
@@ -767,7 +781,7 @@ function checkStyledSpans({ line, text, push, spec }: InlineAt, directiveSpans: 
     const end = col + m[0].length - 1;
     if (directiveSpans.some(([s, e]) => col > s && col < e)) continue;
     const attrs = parseAttrs(m[1], spec);
-    if (!attrs) { push(line, col, end, 'error', 'attrs/syntax', 'Malformed attribute list. Expected {key=value key2="value 2" .class}.'); continue; }
+    if (!attrs) { attrSyntax(push, { line, column: col, end }, m[1], 'this styled span', 'Malformed attribute list. Expected {key=value key2="value 2" .class}.'); continue; }
     const keys = Object.keys(attrs.values);
     for (const key of keys) {
       if (!isStyleKey(key)) {
@@ -921,6 +935,44 @@ function listLines(owners: ReadonlyArray<{ line: number; file?: string }>): stri
 }
 
 /**
+ * An attribute list that does not parse: `id/grammar` for each id in it the grammar rejects (idGrammar.ts), naming the
+ * character, the construct and the rule; otherwise `attrs/syntax` with `message`. `list` is the list as written from
+ * its opening brace or first item, and may run on past its closing brace.
+ */
+function attrSyntax(push: Push, at: Place, list: string, construct: string, message: string): void {
+  const inside = list.replace(/^\{/, '').replace(/\}.*$/, '');
+  const rejected = rejectedIds(inside);
+  if (!rejected.length) {
+    push(at.line, at.column, at.end, 'error', 'attrs/syntax', message);
+    return;
+  }
+  for (const { written, char } of rejected) push(at.line, at.column, at.end, 'error', 'id/grammar', idGrammarMessage(written, char, construct));
+}
+
+/** The id written in a line's trailing `{#…}` after a space, with the columns of the braces; undefined without one. */
+function trailingIdList(line: string): { written: string; column: number; end: number } | undefined {
+  const end = line.trimEnd();
+  const open = end.lastIndexOf('{#');
+  if (open < 1 || !end.endsWith('}') || !/\s/.test(end[open - 1])) return undefined;
+  const written = end.slice(open + 2, -1);
+  return /[\s{}]/.test(written) ? undefined : { written, column: open, end: end.length };
+}
+
+/**
+ * A task whose trailing `{#…}` holds an id the grammar rejects: the line keeps it as text (splitTaskId), so the task
+ * has no id and references to it name nothing.
+ */
+function checkTaskIds(text: string, lines: string[], push: Push): void {
+  for (const task of scanTasks(text)) {
+    if (task.kind !== 'task' || task.id) continue;
+    const list = trailingIdList(lines[task.line] ?? '');
+    const char = list ? idProblemChar(list.written) : undefined;
+    if (!list || char === undefined) continue;
+    push(task.line, list.column, list.end, 'error', 'id/grammar', idGrammarMessage(list.written, char, 'this task'));
+  }
+}
+
+/**
  * Ids share one namespace per document (semantic tags R13): headings, tasks, containers, figures and raw HTML. Each
  * block after the first that gives an id gets `id/duplicate`, since links and feedback naming it resolve to none of
  * them (R17). Two figures already get `figure/duplicate-id`, as released, so a figure whose earlier owners are all
@@ -1051,6 +1103,33 @@ function checkIdAttributes(text: string, blocks: readonly IdAttrBlock[], push: P
       }
     }
   }
+}
+
+/**
+ * Every id a task's `:depends[…]` names (spec v2) is the id of exactly one block, as an id attribute's is: `ref/unknown`
+ * when it names nothing, with a fix to the closest id, and `ref/ambiguous` when two blocks give it. Ids resolve through
+ * included content, as a read resolves them. An id in another document is left to the reads that follow it.
+ */
+function checkTaskDepends(text: string, lines: string[], push: Push, sites: () => DocumentIds): void {
+  if (!/:depends\[/i.test(text)) return;
+  const owners = sites().owners;
+  for (const task of scanTasks(text, undefined, 2)) {
+    if (task.kind !== 'task') continue;
+    const raw = lines[task.line] ?? '';
+    for (const id of dependsOnLine(raw).filter((written) => !splitIdRef(written).path)) {
+      const found = owners.get(id);
+      const [column, end] = dependsColumns(raw, id);
+      if (found && found.length > 1) ambiguousRef(id, found, ':depends', { line: task.line, column, end }, push);
+      else if (!found) unknownDepends(id, [...owners.keys()], { line: task.line, column, end }, push);
+    }
+  }
+}
+
+function unknownDepends(id: string, known: string[], at: Place, push: Push): void {
+  const hint = suggest(id, known);
+  push(at.line, at.column, at.end, 'warning', 'ref/unknown',
+    `No block with id "${id}" in this document, so :depends on this task names nothing${hint ? ` — did you mean "${hint}"?` : '.'}`,
+    hint ? { line: at.line, column: at.column, endColumn: at.end, replacement: hint, title: `Change to "${hint}"` } : undefined);
 }
 
 /** Id attributes a read resolves through included content, as the mandatory edges of a view (applicability.ts). */
@@ -1556,7 +1635,7 @@ function checkHeadingAttrs(raw: string, line: number, push: Push, spec: SpecVers
   const col = m.index + m[0].indexOf('{');
   const end = col + m[1].length + 2;
   const attrs = parseAttrs(m[1], spec);
-  if (!attrs) { push(line, col, end, 'error', 'attrs/syntax', 'Malformed heading attribute list. Expected {#id .class agent=skip}.'); return; }
+  if (!attrs) { attrSyntax(push, { line, column: col, end }, m[1], 'this heading', 'Malformed heading attribute list. Expected {#id .class agent=skip}.'); return; }
   // In spec v2 an empty list, or one with a bare word, is heading text (RFC proposal 5): there is nothing to check.
   if (spec >= 2 && !headingAttrList(raw, spec)) return;
   checkHeadingHints(line, raw, m.index, col, end - 1, push, spec);

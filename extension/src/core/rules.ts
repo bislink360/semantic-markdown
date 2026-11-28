@@ -52,6 +52,7 @@ export const RULE_CODES: Record<string, string> = {
   'include/depth': 'Includes nest more than 8 deep',
   'include/section-match': 'The `:::include` `section` finds a heading only by a part of its text; spec v2 matches an exact id or the whole text',
   'include/too-large': 'Includes read more than a document may (200 includes, 2,000,000 characters)',
+  'id/grammar': 'An `{#id}` on a container, figure, heading, task or span has a character the id grammar rejects (spec §5.3), so it gives no id',
   'id/duplicate': 'Two blocks share an id (a heading, task, container, figure or HTML element); links and feedback naming it resolve to neither',
   'link/ambiguous-anchor': 'Link to an `#anchor` that two or more blocks share, which resolves to none of them',
   'link/github-anchor': 'Link to a heading by the id GitHub gives it (`#foo_bar`), which differs from its own id (`#foobar`)',
@@ -60,7 +61,7 @@ export const RULE_CODES: Record<string, string> = {
   'link/undefined-reference': 'Reference link with no `[label]: …` definition',
   'figure/duplicate-id': 'Two `:::figure` blocks share an `{#id}`; references go to the first',
   'figure/unknown-ref': '`:ref[id]` names no `:::figure` or other block in this document (or in the document `:ref[other.smd#id]` names)',
-  'ref/unknown': 'An id attribute (`verifies`, `applies-to`) names an id no block of this document (or of the document `other.smd#R1` names) gives',
+  'ref/unknown': 'An id attribute (`verifies`, `applies-to`) or a task `:depends[id]` names an id no block of this document (or of the document `other.smd#R1` names) gives',
   'ref/ambiguous': 'An id attribute or `:ref[id]` names an id two or more blocks give, so it names none of them',
   'depends/cycle': 'A `depends-on` (or task `:depends`) or `supersedes` chain returns to its start',
   'decision/depends-superseded': 'An accepted decision depends on a superseded decision',
@@ -114,6 +115,29 @@ export const RULE_CODES: Record<string, string> = {
   'views/value': 'A task view, or its `sections`, `mandatory`, `optional`, `budget`, `evidence` or `description`, has the wrong type or value',
   'rules/unknown': 'Suppression comment or rule setting names an unknown rule code',
 };
+
+/** What an agent sees when an id names nothing, or more than one block. */
+const SEES_NOTHING = 'An agent reading the view finds this reference with nothing to follow.';
+const SEES_TWO = 'An agent reading the view sees more than one block with this id and cannot tell which one is meant.';
+
+/**
+ * The view fidelity class (R7): every state where the agent view would show, hide or resolve something other than what
+ * the source says. Each is an error on every construct, and its message ends with what the agent will see. A rule
+ * setting can still change its severity, as for any rule.
+ */
+export const VIEW_FIDELITY: Readonly<Record<string, string>> = {
+  'id/grammar': '',
+  'id/duplicate': SEES_TWO,
+  'figure/duplicate-id': SEES_TWO,
+  'ref/ambiguous': SEES_TWO,
+  'link/ambiguous-anchor': SEES_TWO,
+  'ref/unknown': SEES_NOTHING,
+  'figure/unknown-ref': SEES_NOTHING,
+  'link/missing-anchor': SEES_NOTHING,
+};
+
+/** The class of a diagnostic code: `view-fidelity` for the codes of VIEW_FIDELITY, else undefined. */
+export const diagnosticClass = (code: string): 'view-fidelity' | undefined => (Object.hasOwn(VIEW_FIDELITY, code) ? 'view-fidelity' : undefined);
 
 /**
  * Codes Semantic Markdown 2.0 removed, with the code that reports their problems now and what changed. A rule setting
