@@ -83,7 +83,7 @@
           }
         },
         { "match": "\\.[A-Za-z0-9_-]+", "name": "entity.other.attribute-name.class.smd" },
-        { "match": "#[A-Za-z0-9_-]+", "name": "entity.other.attribute-name.id.smd" },
+        { "match": "#[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*", "name": "entity.other.attribute-name.id.smd" },
         { "match": "[A-Za-z_][\\w-]*", "name": "entity.other.attribute-name.smd" }
       ]
     }

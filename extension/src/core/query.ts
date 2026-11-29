@@ -92,7 +92,7 @@ export interface QueryMatch {
   endLine: number;
   title: string;
   /**
-   * Attributes as written plus the spec's defaults (a decision is `proposed`, a risk's impact `medium`).
+   * Attributes as written plus the registry's defaults (a decision is `proposed`, a risk's impact `medium`).
    * Tasks have `done`, `overdue`, and `owner` (a list), `priority`, `due` and `id` when given; headings `level` and `id`.
    */
   attrs: Record<string, string | string[]>;
@@ -104,8 +104,8 @@ export interface QueryMatch {
   text: string;
 }
 
-const CONTAINER_TYPES = Object.keys(CONTAINERS);
-const BLOCK_TYPES = ['*', 'task', 'heading', 'callout', ...CONTAINER_TYPES];
+/** The types a selector names: read from the registry on each parse, so a kind declared there is a type at once. */
+const blockTypes = () => ['*', 'task', 'heading', 'callout', ...Object.keys(CONTAINERS)];
 const COMMON_KEYS = ['title', 'section', 'type'];
 const OWN_KEYS: Record<string, string[]> = {
   task: ['done', 'owner', 'priority', 'due', 'overdue', 'id', 'depends', 'blocked'],
@@ -113,14 +113,6 @@ const OWN_KEYS: Record<string, string[]> = {
 };
 /** Keys tools compute for a container type, beside its own attributes: a review block's `stale`. */
 const COMPUTED_KEYS: Record<string, string[]> = { comment: ['stale'], suggestion: ['stale'] };
-const DEFAULTS: Record<string, Record<string, string>> = {
-  decision: { status: 'proposed' },
-  risk: { impact: 'medium' },
-  api: { method: 'GET' },
-  figure: { kind: 'figure' },
-  // The tags added in 4.1 keep their defaults in the spec (semantic tags R2).
-  ...Object.fromEntries(Object.entries(CONTAINERS).flatMap(([name, spec]) => (spec.defaults ? [[name, spec.defaults]] : []))),
-};
 const PRIORITY_RANK: Record<string, number> = { p0: 0, critical: 0, p1: 1, high: 1, p2: 2, medium: 2, p3: 3, low: 3, p4: 4 };
 
 /** Attributes a block type can have, or undefined when any key is allowed (`*`). */
@@ -191,9 +183,10 @@ class SelectorParser {
     const start = this.i;
     const name = this.take(/^(?:\*|[A-Za-z][\w-]*)/);
     const type = (name ?? '*').toLowerCase();
-    if (!BLOCK_TYPES.includes(type)) {
+    const types = blockTypes();
+    if (!types.includes(type)) {
       this.i = start;
-      this.fail(`Unknown block type "${type}".${didYouMean(type, BLOCK_TYPES)} Types: ${BLOCK_TYPES.join(', ')}`);
+      this.fail(`Unknown block type "${type}".${didYouMean(type, types)} Types: ${types.join(', ')}`);
     }
     const tests: AttributeTest[] = [];
     const not: Selector[] = [];
@@ -481,9 +474,9 @@ function openingOf(line: string, spec: SpecVersion): ContainerInfo | null {
   return open ? parseContainerInfo(open[3] + open[4], spec) : null;
 }
 
-/** Attributes as written plus the spec's defaults; the title is a field of its own. */
+/** Attributes as written plus the registry's defaults (CONTAINERS[kind].defaults); the title is a field of its own. */
 function containerAttrs(info: ContainerInfo): Record<string, string | string[]> {
-  const attrs: Record<string, string | string[]> = { ...own(DEFAULTS, info.name), ...own(CONTAINERS, info.name)?.defaults, ...info.attrs.values };
+  const attrs: Record<string, string | string[]> = { ...own(CONTAINERS, info.name)?.defaults, ...info.attrs.values };
   delete attrs.title;
   if (info.name === 'api') attrs.method = String(attrs.method).toUpperCase();
   if (info.attrs.id) attrs.id = info.attrs.id;

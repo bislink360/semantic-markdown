@@ -299,7 +299,7 @@ test('R19: a missing file is link/missing-file, as for links', () => {
 test('R19: an unknown id in the other document is ref/unknown (attributes) or figure/unknown-ref (:ref), with a fix', () => {
   const plan = v2(':::acceptance{#TC1 verifies=spec.smd#R3}', ':::', '', 'See :ref[spec.smd#R3].');
   const found = validateSmd(plan, files({ 'spec.smd': SPEC })).filter((d) => d.code === 'ref/unknown' || d.code === 'figure/unknown-ref');
-  assert.deepEqual(found.map((d) => [d.code, d.severity]), [['ref/unknown', 'warning'], ['figure/unknown-ref', 'warning']]);
+  assert.deepEqual(found.map((d) => [d.code, d.severity]), [['ref/unknown', 'error'], ['figure/unknown-ref', 'error']]);
   assert.match(found[0].message, /No block with id "R3" in "spec\.smd"/);
   for (const d of found) {
     assert.equal(spanned(plan, d.fix!), 'R3', 'the fix replaces the id, not the path');

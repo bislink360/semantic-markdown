@@ -62,8 +62,8 @@ test('preview: labels follow the document language', () => {
 test('agent view: open items in compact form, stale ones with the current revision, closed ones counted on one line', () => {
   const text = reviewed();
   const view = agentView(text, { file: 'doc.smd' }).text;
-  assert.match(view, /<comment for="R1" author="@maya" kind="remark"> Too long\?\nPricing changes hourly\.\n<\/comment>/);
-  assert.match(view, new RegExp(`<comment for="R1" author="@lee" kind="remark" stale="true" current-rev="${rev(text)}">\\nOld remark\\.\\n</comment>`));
+  assert.match(view, /<comment for="R1" author="@maya"> Too long\?\nPricing changes hourly\.\n<\/comment>/);
+  assert.match(view, new RegExp(`<comment for="R1" author="@lee" stale="true" current-rev="${rev(text)}">\\nOld remark\\.\\n</comment>`));
   assert.match(view, /<suggestion for="R1" author="@agent">\nThe cache keeps results for 5 minutes\.\n<\/suggestion>/);
   assert.doesNotMatch(view, /One minute|Fixed\./);
   assert.ok(view.trimEnd().endsWith('[2 closed review items (resolved, accepted, rejected or withdrawn) left out: smd query "comment[status=resolved], suggestion[status!=open]" doc.smd lists them]'), view);

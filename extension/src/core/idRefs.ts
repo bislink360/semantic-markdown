@@ -13,6 +13,7 @@ import { ID_ATTRIBUTES } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { scanTasks } from './taskLines';
 import { escapeRegExp } from './util';
+import { ID_PATTERN, ID_RULE } from './idGrammar';
 import { dependsLists } from './codeSpans';
 
 /**
@@ -41,9 +42,6 @@ export interface IdUse {
   /** A link's anchor as written, which may be percent-encoded. */
   raw?: string;
 }
-
-/** The characters an id may have: what `{#id}` takes on a container, a heading or a task. */
-export const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 const cache = new Map<string, readonly IdUse[]>();
 
@@ -241,7 +239,7 @@ export function renameIdEdits(
   documents: readonly IdDocument[], target: IdTargetRef, newId: string, resolve: ResolveDocument,
   at?: { key: string; line: number; column: number },
 ): { edits: IdEdit[] } | { error: string } {
-  if (!ID_PATTERN.test(newId)) return { error: `"${newId}" can't be an id: use letters, digits, "-" and "_".` };
+  if (!ID_PATTERN.test(newId)) return { error: `"${newId}" can't be an id. ${ID_RULE}.` };
   const doc = documents.find((d) => d.key === target.key);
   if (!doc) return { error: `The document that gives "${target.id}" can't be read.` };
   const owners = idOwners(doc.text).get(target.id);

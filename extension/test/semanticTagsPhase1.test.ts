@@ -48,9 +48,9 @@ const SAMPLE = v2([
 
 test('AC20 (R4): each tag is a tag in the agent view, with the defaults that change meaning', () => {
   const view = agentView(SAMPLE).text;
-  assert.match(view, /^<constraint id="C1" scope="document" level="must"> Included files stay inside the workspace$/m);
+  assert.match(view, /^<constraint id="C1" scope="document"> Included files stay inside the workspace$/m);
   assert.match(view, /^<requirement id="R1" priority="P0" status="accepted" owner="@api-team"> Section reads keep applicable instructions$/m);
-  assert.match(view, /^<requirement id="R2" status="proposed"> Views stay small$/m, 'a requirement without a status is shown as proposed');
+  assert.match(view, /^<requirement id="R2"> Views stay small$/m, 'a requirement without a status shows none: the view states only what the source writes');
   assert.match(view, /^<constraint id="C2" applies-to="R1" level="should"> Keep views under 2,000 tokens$/m);
   assert.match(view, /^<\/requirement>$/m);
   assert.match(view, /^<\/constraint>$/m);
@@ -186,7 +186,7 @@ test('R6: the tags are query types, attributes are keys, and defaults come from 
   assert.deepEqual(querySmd(SAMPLE, 'constraint[scope=document]').map((m) => m.attrs.id), ['C1']);
   assert.deepEqual(querySmd(SAMPLE, 'constraint[level=must]').map((m) => m.attrs.id), ['C1']);
   assert.deepEqual(querySmd(SAMPLE, 'constraint[applies-to=R1]').map((m) => m.attrs.id), ['C2']);
-  assert.match(querySmd(SAMPLE, 'requirement[id=R2]')[0].text, /^<requirement id="R2" status="proposed"> Views stay small/);
+  assert.match(querySmd(SAMPLE, 'requirement[id=R2]')[0].text, /^<requirement id="R2"> Views stay small/);
   assert.equal(querySmd(SAMPLE, 'requirement[id=R2]')[0].attrs.status, 'proposed');
 });
 

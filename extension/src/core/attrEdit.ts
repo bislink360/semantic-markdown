@@ -1,4 +1,5 @@
 import { escapeQuoted, findAttrsEnd, itemValue, lexAttrItems } from './attrs';
+import { ID_PATTERN } from './idGrammar';
 import { CONTAINER_OPEN } from './containers';
 import { attrRank, quote } from './format';
 import { CONTAINERS } from './spec';
@@ -38,7 +39,6 @@ export interface AttrItem extends Span {
 export type AttrValue = string | true;
 
 const BARE_VALUE = /^[^\s"'}]+$/;
-const ID_NAME = /^[A-Za-z0-9_-]+$/;
 const TITLE = 'title';
 const KEY: AttrKind = 'key';
 const ID: AttrKind = 'id';
@@ -163,7 +163,7 @@ export function removeAttr(src: string, key: string, spec: SpecVersion = 1): str
 export function setId(src: string, id: string | undefined, spec: SpecVersion = 1): string | null {
   if (id === undefined) return removeAll(src, ID, undefined, spec);
   const items = lexAttrs(src, spec);
-  if (!items || !ID_NAME.test(id)) return null;
+  if (!items || !ID_PATTERN.test(id)) return null;
   const index = lastIndexOf(items, ID);
   if (index >= 0) return splice(src, { start: items[index].start + 1, end: items[index].end }, id);
   return insertItem(src, items, id, `#${id}`, [], ID);
