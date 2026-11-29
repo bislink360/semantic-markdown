@@ -1,7 +1,7 @@
 ---
 smd: 2
 title: Markdown for AI agents and people
-summary: Markdown that people and AI agents both read well. Callouts, decisions, risks, tasks and diagrams, validated, with an agent view that skips the decoration.
+summary: Use Semantic Markdown (.smd) to write software specifications for people and AI coding agents. Validate specs with the CLI, preview in VS Code and query decisions through MCP.
 accent: indigo
 ---
 

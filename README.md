@@ -5,8 +5,8 @@
 <h1 align="center">Semantic Markdown (<code>.smd</code>)</h1>
 
 <p align="center">
-  <b>Semantic Markdown is Markdown for the specs, plans and docs that AI coding agents and people both read.</b><br>
-  Decisions, risks, tasks and agent instructions that tools understand, validated in CI, and read by agents a section at a time.
+  <b>Semantic Markdown (.smd) is an open-source Markdown format for software specifications and project plans shared by people and AI coding agents.</b><br>
+  Record decisions, risks and tasks in Markdown. Validate them in CI with the CLI, preview them in VS Code, or query them from an agent through the MCP server.
 </p>
 
 <p align="center"><sub>Formerly <b>Styled Markdown</b>. Same format, new name: see <a href="docs/guides/upgrading.md#moving-from-styled-markdown">moving from Styled Markdown</a>.</sub></p>
@@ -18,6 +18,7 @@
 </p>
 
 <p align="center">
+  <a href="https://bislink360.github.io/semantic-markdown/">Semantic Markdown documentation</a> ·
   <a href="#install">Install</a> ·
   <a href="#for-ai-agents">For agents</a> ·
   <a href="https://bislink360.github.io/semantic-markdown/playground/">Playground</a> ·
