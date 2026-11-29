@@ -153,6 +153,48 @@ test('R18: hover shows the block an id names: kind, attributes, title and the fi
   assert.equal(idHover(SPEC, 'R9'), undefined);
 });
 
+test('R44: hover on an id lists the evidence that supports or contradicts it, with method, result, author, date and OUTDATED', () => {
+  const withEvidence = v2(
+    ':::requirement{#R1} Export a report',
+    ':::',
+    '',
+    ':::requirement{#R2} Import a report',
+    ':::',
+    '',
+    ':::evidence{#E1 supports=R1 method=test result=pass by=@ci date=2026-11-08} The CSV test passed',
+    ':::',
+    '',
+    ':::evidence{#E2 contradicts="R1,R2" method=review result=fail} Review found a gap',
+    ':::',
+    '',
+    ':::evidence{supports=R1 method=benchmark result=pass rev=R1@000000000000}',
+    ':::',
+  );
+  const r1 = idHover(withEvidence, 'R1')!;
+  assert.match(r1, /^\*\*R1\*\* · :::requirement — Export a report\n\nEvidence \(3\):\n/);
+  assert.match(r1, /\n- \*\*E1\*\* · supports · test · pass · @ci · 2026-11-08 — The CSV test passed\n/);
+  assert.match(r1, /\n- \*\*E2\*\* · contradicts · review · fail — Review found a gap\n/);
+  // A record without an id is named by its line, and one whose block changed after it was made says so.
+  assert.ok(r1.endsWith(`\n- line ${at(withEvidence, 'benchmark').line + 1} · supports · benchmark · pass · OUTDATED`), r1);
+
+  // Each id lists only the records that name it.
+  const r2 = idHover(withEvidence, 'R2')!;
+  assert.match(r2, /Evidence \(1\):\n- \*\*E2\*\* · contradicts · review · fail/);
+  assert.ok(!r2.includes('E1'));
+
+  // The other document is named, and a block nothing names has no evidence section, as before.
+  assert.match(idHover(withEvidence, 'R1', 'spec.smd')!, /in spec\.smd — Export a report\n\nEvidence \(3\):/);
+  assert.equal(idHover(SPEC, 'R1')!.includes('Evidence'), false);
+  assert.equal(idHover(withEvidence, 'E1')!.includes('Evidence ('), false);
+
+  // A task and a long list: the first five, then how many are left.
+  const many = v2('- [ ] Ship it {#T1}', '', ...Array.from({ length: 7 }, (_, i) => `:::evidence{#E${i + 1} supports=T1 result=pass}\n:::`));
+  const list = idHover(many, 'T1')!;
+  assert.match(list, /^\*\*T1\*\* · task \(open\) — Ship it\n\nEvidence \(7\):\n- \*\*E1\*\*/);
+  assert.match(list, /\n- \*\*E5\*\* · supports · pass\n- … and 2 more$/);
+  assert.ok(!list.includes('E6'));
+});
+
 test('R18: renaming a block id updates its {#id}, every id attribute, :ref, :depends and link, across documents', () => {
   const docs = [{ key: 'docs/spec.smd', text: SPEC }, { key: 'docs/plan.smd', text: PLAN }];
   const result = renameIdEdits(docs, { key: 'docs/spec.smd', id: 'R1' }, 'EXPORT-1', resolve);

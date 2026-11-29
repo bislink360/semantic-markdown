@@ -40,7 +40,7 @@ Tool (Node 22+, no install): `node <this-skill-dir>/scripts/smd.cjs <command>` (
 
 ## Spend tokens on meaning
 
-Output tokens cost about 5× input tokens. Write meaning: decisions, risks, tasks, `:::agent` rules, `{agent=skip}` on narrative. Leave colors, badges and layout (tabs, columns, cards) to people unless asked. The syntax reference is split by topic: read `references/syntax.md` (a short index), then only the topic file for the construct you're unsure of, and let `smd validate --fix` catch the rest.
+Output tokens cost about 5× input tokens. Write meaning: decisions, risks, tasks, `:::agent` rules, `{agent=skip}` on narrative. Semantic directives such as priority and status encode meaning; use them when applicable. Leave optional colors, decorative badges and layout (tabs, columns, cards) to people unless asked. The syntax reference is split by topic: read `references/syntax.md` (a short index), then only the topic file for the construct you're unsure of, and use `smd validate --fix` to catch syntax errors. Validation does not detect every missing semantic annotation.
 
 ## Rules you must follow
 
@@ -54,6 +54,12 @@ Output tokens cost about 5× input tokens. Write meaning: decisions, risks, task
 8. **Diagrams:** ```` ```mermaid ```` with a valid first line (`flowchart LR`, `sequenceDiagram`, `gantt`, …).
 9. **Facts that repeat** (version, product name, date) go in the front matter once and appear as `{{version}}`. Quote versions (`version: "2.10"`; `syntax/inline.md`).
 10. **Spec v2 shows text as written:** straight quotes stay straight (type `—` or add `typography: true`), only `https://…`, `www.…` and e-mail addresses become links, any `:name[…]` is a directive (`\:name[…]` is text). Don't change an `smd: 1` document's value while editing; `smd migrate FILE --to 2` moves it (`syntax/spec-v2.md`).
+
+## Semantic metadata and completion checks
+
+- **Use semantic directives consistently in prose, lists and table cells.** Encode structured priority, status, due-date and progress values with `:priority`, `:status`, `:due` and `:progress`. A Priority column must contain `:priority[P1]`, not plain `P1`; use `:status[Open]` for a status cell and `:due[2026-10-15]` for a due-date cell. Follow `references/syntax/inline.md` for progress syntax and its basis. Keep front-matter values and typed-block attributes in their own syntax.
+- **Preserve meaning and legitimate literals.** Do not invent a priority, date, status or progress value. Keep quoted source text, code and syntax explanations literal; ordinary mentions of a date or the word "open" do not automatically need directives.
+- **Check semantic completeness after validation.** Inspect structured fields, especially table columns, for plain labels that should be directives. Zero validation errors alone does not establish semantic completeness. When presentation matters, inspect a rendered preview or export (`smd export FILE --to html -o PREVIEW.html`) and confirm the intended semantic elements are rendered. State whether you checked generated markup or visually inspected the preview.
 
 ## Writing for both audiences
 

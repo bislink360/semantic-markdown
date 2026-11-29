@@ -124,7 +124,7 @@ Reading (token-efficient, for agents):
       records that support it: passing, failing, inconclusive, outdated) and human acceptance (evidence
       with method=acceptance). Then the counts, each of all requirements. A checked task is never
       evidence, and an acceptance criterion is never evidence. Evidence ids resolve in their own document.
-      --uncovered  only requirements no acceptance criterion covers
+      --uncovered  only requirements no acceptance criterion covers; exit code 1 when it lists any
   smd query "<selector>" <files|dirs...> [--json] [--titles] [--brief] [--no-lines] [--constraints]
             [--follow <types|*> [--direction out|in|both] [--depth 1-3]]
   smd query "<selector>" <files|dirs...> --contract [--json] [--brief] [--no-lines] [--provenance <file.json>]
@@ -633,23 +633,25 @@ function taskGantt(rows: TaskRow[], args: Args, out?: string): number {
 
 /**
  * `smd trace`: each requirement's status, coverage, claims, evidence and human acceptance, then the counts (in the
- * JSON too, as `summary`).
+ * JSON too, as `summary`). `--uncovered` is a gate for CI: the exit code is 1 when it lists a requirement (R55).
  */
 function trace(targets: string[], args: Args, today?: string): number {
   const files = (targets.length ? targets : ['.']).flatMap((t) => collect(t));
   if (!files.length) return fail('No .smd files found.');
   const documents = files.map((file) => ({ path: relativePath(file), text: agentText(read(file)) }));
-  const result = traceRequirements(documents, { uncovered: args.flags.has('--uncovered'), today });
+  const uncovered = args.flags.has('--uncovered');
+  const result = traceRequirements(documents, { uncovered, today });
+  const code = uncovered && result.requirements.length ? 1 : 0;
   if (args.flags.has('--json')) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-    return 0;
+    return code;
   }
   if (!result.requirements.length) {
     console.log(traceSummary(result.summary));
-    return 0;
+    return code;
   }
   process.stdout.write(formatTrace(result));
-  return 0;
+  return code;
 }
 
 /** `smd risks`: the register as text, JSON or a standalone HTML page. Closed risks only with --all or --status. */

@@ -1,4 +1,4 @@
-// Output snapshots of the built CLI over both corpora and the focused fixtures (improvement roadmap t-01 and t-02).
+// Output snapshots of the built CLI over the compatibility corpus and the focused fixtures (improvement roadmap t-01 and t-02).
 // Each corpus file goes through `smd agent`, `smd validate --format json`, `smd export --to md` and
 // `smd export --to html`. The requests add reads with budgets and sections: those test/snapshots/fixtures/requests.json
 // lists, and every request of the read-contract cases in test/conformance/cases. Each run's exit status, stdout and
@@ -35,7 +35,6 @@ export const TODAY = '2026-01-15';
  */
 export const CORPORA = [
   { name: 'compat', dir: 'extension/test/compat/corpus', extensions: ['.smd'] },
-  { name: 'research', dir: 'research/data/corpus', extensions: ['.md', '.smd'] },
   { name: 'focused', dir: 'extension/test/snapshots/fixtures', extensions: ['.smd'] },
 ];
 
@@ -102,7 +101,7 @@ export function inputFiles(root = ROOT) {
 /**
  * How many files each corpus has, how many requests each source adds, and a digest of the paths and bytes of every
  * file the runs read.
- * @returns {{ compat: number, research: number, focused: number, requests: { focused: number, conformance: number }, digest: string }}
+ * @returns {{ compat: number, focused: number, requests: { focused: number, conformance: number }, digest: string }}
  */
 export function corpusSummary(files, root = ROOT) {
   const hash = createHash('sha256');
@@ -112,7 +111,7 @@ export function corpusSummary(files, root = ROOT) {
   const requests = { focused: 0, conformance: 0 };
   for (const c of requestCases(root)) requests[c.source]++;
   for (const file of inputFiles(root)) hash.update(file).update('\0').update(fs.readFileSync(join(root, file))).update('\0');
-  return /** @type {{ compat: number, research: number, focused: number, requests: { focused: number, conformance: number }, digest: string }} */ (
+  return /** @type {{ compat: number, focused: number, requests: { focused: number, conformance: number }, digest: string }} */ (
     { ...counts, requests, digest: hash.digest('hex').slice(0, 24) });
 }
 

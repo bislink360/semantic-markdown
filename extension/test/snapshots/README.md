@@ -1,21 +1,21 @@
 # Output snapshots
 
-`corpus.json` records what the built CLI writes for every file of both corpora and the focused fixtures. CI checks
-it on Linux and Windows, so a change to the code that changes any output fails the build until the change is
-approved here. It is the safety net of the improvement roadmap (t-01 and t-02): refactors and performance work must
+`corpus.json` records what the built CLI writes for every file of the compatibility corpus and the focused
+fixtures. CI checks it on Linux and Windows, so a change to the code that changes any output fails the build until
+the change is approved here. It is the safety net of the improvement roadmap (t-01 and t-02): refactors and performance work must
 leave every output as it was, and fixes must change only what they mean to.
 
 ## What it covers
 
-- **Corpora.** The 41 tracked `.smd` files in `extension/test/compat/corpus`, the 125 tracked `.md` and `.smd`
-  files in `research/data/corpus` and the 8 focused fixtures in `extension/test/snapshots/fixtures`, 174 in all.
-  Files under a `parts/` folder are only included by the fixtures, so they are read through them.
-- **Commands.** Each file goes through four commands, 696 cases:
+- **Corpora.** The 41 tracked `.smd` files in `extension/test/compat/corpus` and the 8 focused fixtures in
+  `extension/test/snapshots/fixtures`, 49 in all. Files under a `parts/` folder are only included by the fixtures,
+  so they are read through them.
+- **Commands.** Each file goes through four commands, 196 cases:
   - `smd agent <file> --today 2026-01-15`
   - `smd validate <file> --format json --today 2026-01-15`
   - `smd export <file> --to md`
   - `smd export <file> --to html --today 2026-01-15`
-- **Requests.** 100 more cases read the fixtures in other ways, 796 cases in all:
+- **Requests.** 100 more cases read the fixtures in other ways, 296 cases in all:
   - The 26 requests in `fixtures/requests.json`: budgets, sections, outlines and a review list.
   - Every request of the read-contract cases in `extension/test/conformance/cases`, 74 in all, run with the
     arguments the conformance oracle gives the CLI. The oracle checks which rules and omissions a view has. The

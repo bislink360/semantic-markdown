@@ -1,6 +1,7 @@
 import { encodeAnchor } from './anchors';
 import { findAttrsEnd, lexAttrItems } from './attrs';
 import { CONTAINER_OPEN } from './containers';
+import { evidenceRecords } from './evidence';
 import { findRefs } from './figures';
 import { parseFrontMatter } from './frontmatter';
 import { splitIdRef } from './idTarget';
@@ -282,10 +283,13 @@ export function idDefinitionLines(text: string, id: string): number[] {
 }
 
 const HOVER_LINES = 8;
+/** The evidence records a hover lists before it says how many more there are. */
+const HOVER_EVIDENCE = 5;
 
 /**
  * Hover text for an id: the block that gives it (its name, attributes and title, then the first lines of its body),
- * the lines of the blocks when two give it, or undefined when nothing does. `where` names another document.
+ * then the evidence that supports or contradicts it (R44), the lines of the blocks when two give it, or undefined when
+ * nothing does. `where` names another document.
  */
 export function idHover(text: string, id: string, where = ''): string | undefined {
   const found = resolveId(text, id);
@@ -294,9 +298,15 @@ export function idHover(text: string, id: string, where = ''): string | undefine
   if (found.status === 'ambiguous') {
     return `**${id}** is the id of ${found.lines.length} blocks${place} (lines ${found.lines.map((l) => l + 1).join(', ')}), so it names none of them.`;
   }
-  if (found.line === undefined) return `**${id}**${place}`;
+  const evidence = evidenceHover(text, id);
+  return [blockHover(text, id, found.line, place), ...(evidence ? [evidence] : [])].join('\n\n');
+}
+
+/** The block an id names: its kind, attributes and title, then the first lines of its body. */
+function blockHover(text: string, id: string, line: number | undefined, place: string): string {
+  if (line === undefined) return `**${id}**${place}`;
   const lines = text.split(/\r?\n/);
-  const block = tagBlocks(text).find((b) => b.line === found.line && b.id === id);
+  const block = tagBlocks(text).find((b) => b.line === line && b.id === id);
   const head = (what: string, title: string) => `**${id}** · ${what}${place}${title ? ` — ${title}` : ''}`;
   if (block) {
     const values = Object.entries(block.values).map(([k, v]) => `${k}=${v}`).join(' ');
@@ -304,8 +314,30 @@ export function idHover(text: string, id: string, where = ''): string | undefine
     const excerpt = body.slice(0, HOVER_LINES).join('\n').trim();
     return [head(`:::${block.name}${values ? ` \`${values}\`` : ''}`, block.title), ...(excerpt ? [`${excerpt}${body.length > HOVER_LINES ? '\n\n…' : ''}`] : [])].join('\n\n');
   }
-  const task = scanTasks(text).find((t) => t.line === found.line);
+  const task = scanTasks(text).find((t) => t.line === line);
   if (task?.kind === 'task') return head(`task (${task.mark === ' ' ? 'open' : 'done'})`, task.body.trim());
   if (task?.kind === 'heading') return head('heading', task.text);
-  return head('block', (lines[found.line] ?? '').trim());
+  return head('block', (lines[line] ?? '').trim());
+}
+
+/**
+ * The evidence in the document that supports or contradicts `id` (R44), one line each: its id, which way it points, its
+ * method, result, author and date, and OUTDATED when the block changed after the record was made. Undefined when none
+ * names it. Evidence counts in its own document only, as in `smd trace`.
+ */
+function evidenceHover(text: string, id: string): string | undefined {
+  if (!/:{3,}\s*evidence\b/i.test(text)) return undefined;
+  const rows: string[] = [];
+  for (const record of evidenceRecords(text)) {
+    for (const [way, targets] of [['supports', record.supports], ['contradicts', record.contradicts]] as const) {
+      const target = targets.find((t) => t.id === id);
+      if (!target) continue;
+      const facts = [way, record.method, record.result, record.by, record.date, target.freshness === 'outdated' ? 'OUTDATED' : undefined];
+      const name = record.id ? `**${record.id}**` : `line ${record.line + 1}`;
+      rows.push(`- ${name} · ${facts.filter(Boolean).join(' · ')}${record.title ? ` — ${record.title}` : ''}`);
+    }
+  }
+  if (!rows.length) return undefined;
+  const more = rows.length - HOVER_EVIDENCE;
+  return [`Evidence (${rows.length}):`, ...rows.slice(0, HOVER_EVIDENCE), ...(more > 0 ? [`- … and ${more} more`] : [])].join('\n');
 }

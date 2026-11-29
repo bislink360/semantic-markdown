@@ -161,7 +161,7 @@ The [feedback loop RFC](../rfcs/feedback-loop.smd) turns G1 to G3 into one desig
 
 Map these extensions onto the existing Study 1 and Study 2 protocols; write a bounded Study 3 protocol for the full loop. Reconcile question IDs and hypotheses across the research plan before preregistration. A factorial or staged design must isolate visual presentation from semantic encoding and retrieval; changing all three at once supports only an overall-system comparison.
 
-The restored research workspace contains the evidence matrix and research plan in `research/docs/`, with the Study 1 and Study 2 protocols in `research/docs/studies/`. [Research workspace handoff](../README.md#research-workspace)
+The research workspace (`semantic-markdown-research`) contains the evidence matrix and research plan in `docs/`, with the Study 1 and Study 2 protocols in `docs/studies/`. [Research workspace handoff](../README.md#research-workspace)
 
 ## Open decisions
 
