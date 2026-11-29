@@ -2,7 +2,7 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "14795934f23b720d18c307382cc2b1fda5f32ed0",
+  "commit": "acb638ea1669d1fc4d4aa9f7fccb9f9aaeafe4be",
   "dirty": true,
   "cli": "smd 6.0.0 (Semantic Markdown spec v2)"
  },
@@ -22,7 +22,7 @@
    "focused": 26,
    "conformance": 74
   },
-  "digest": "ad5144320850337b5cc6623a"
+  "digest": "20e5aa3b522ec170ce17f119"
  },
  "commands": {
   "agent": [
@@ -81,8 +81,8 @@
   },
   "extension/test/compat/corpus/changelog.smd · agent": {
    "status": 0,
-   "stdout": "8c5fd3f7bc0402ae51606671:875",
-   "stderr": "701d7bc7c3fdd6ba39aedd71:47"
+   "stdout": "778d0a7fe079b247fec70999:881",
+   "stderr": "ccf8e5f67a47145b031b31de:47"
   },
   "extension/test/compat/corpus/changelog.smd · html": {
    "status": 0,
@@ -201,8 +201,8 @@
   },
   "extension/test/compat/corpus/heading-ids.smd · agent": {
    "status": 0,
-   "stdout": "f5ec090d35390305ab3deba4:1146",
-   "stderr": "3254c3c7ed2548a4de1ff207:47"
+   "stdout": "635a0ac537d9a933576fb205:1157",
+   "stderr": "6f8edd097a552dc30ff1790b:47"
   },
   "extension/test/compat/corpus/heading-ids.smd · html": {
    "status": 0,
@@ -361,8 +361,8 @@
   },
   "extension/test/compat/corpus/review-blocks.smd · agent": {
    "status": 0,
-   "stdout": "0249dc95da382bb219f165ab:990",
-   "stderr": "226023aca9034f9ff9270702:46"
+   "stdout": "968cc850336332f1a5d756b0:985",
+   "stderr": "e1ada336d1c9e02cba6fd569:46"
   },
   "extension/test/compat/corpus/review-blocks.smd · html": {
    "status": 0,
@@ -421,8 +421,8 @@
   },
   "extension/test/compat/corpus/semantic-tags-phase-3.smd · agent": {
    "status": 0,
-   "stdout": "f5e3831c2a7f5354be5649f8:1224",
-   "stderr": "f8e830366877a523c4221315:48"
+   "stdout": "1645a762eff7ad3df39aa844:1210",
+   "stderr": "42661f2c3dd9c2ccdc4c7f87:48"
   },
   "extension/test/compat/corpus/semantic-tags-phase-3.smd · html": {
    "status": 0,
@@ -441,8 +441,8 @@
   },
   "extension/test/compat/corpus/semantic-tags.smd · agent": {
    "status": 0,
-   "stdout": "e8969b66d1a76c14bde33e01:2467",
-   "stderr": "814db6146e82fc59291fd555:48"
+   "stdout": "a63de86cfb0027a63a4e6e80:2415",
+   "stderr": "9582bc89b9c391cd68a80b6c:48"
   },
   "extension/test/compat/corpus/semantic-tags.smd · html": {
    "status": 0,
@@ -481,8 +481,8 @@
   },
   "extension/test/compat/corpus/spec-v2.smd · agent": {
    "status": 0,
-   "stdout": "7168464ff610664c4e571667:1619",
-   "stderr": "0334b5b2df4b0cbeb38af9a0:46"
+   "stdout": "a4787c1ebee492bd6aee4da1:1632",
+   "stderr": "142a27186a097122666196c0:46"
   },
   "extension/test/compat/corpus/spec-v2.smd · html": {
    "status": 0,
@@ -521,8 +521,8 @@
   },
   "extension/test/compat/corpus/task-ids.smd · agent": {
    "status": 0,
-   "stdout": "62eecf736f0cd22c3ed1101d:1077",
-   "stderr": "30ed719ab2cbb3f11dbe4fe2:47"
+   "stdout": "59b25f038df6ba51a265889c:1099",
+   "stderr": "5486ca321bc119a98d1fc2d6:47"
   },
   "extension/test/compat/corpus/task-ids.smd · html": {
    "status": 0,
@@ -535,8 +535,8 @@
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-ids.smd · validate": {
-   "status": 0,
-   "stdout": "eaffe8df86747c2178e29879:2179",
+   "status": 1,
+   "stdout": "f225043a07c1181c01b78a5e:2849",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-lines.smd · agent": {
@@ -561,8 +561,8 @@
   },
   "extension/test/compat/corpus/task-views.smd · agent": {
    "status": 0,
-   "stdout": "100562f131543def5e2c88f1:441",
-   "stderr": "30a92bbdc8a7e4790ff6a16c:47"
+   "stdout": "a014363aa04855293c22b518:428",
+   "stderr": "d0dd20810be7c32ac1e2eede:47"
   },
   "extension/test/compat/corpus/task-views.smd · html": {
    "status": 0,
@@ -681,8 +681,8 @@
   },
   "extension/test/compat/corpus/v2-headings.smd · agent": {
    "status": 0,
-   "stdout": "51d1ca162c90293027851f66:1317",
-   "stderr": "bcfe6fed3efacf6317ae4486:46"
+   "stdout": "3b88a6356c95e5e3f7b487c6:1332",
+   "stderr": "58801b5ca015be8fb04ab8d2:46"
   },
   "extension/test/compat/corpus/v2-headings.smd · html": {
    "status": 0,
@@ -881,28 +881,28 @@
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: brief section Storage carries the same rules": {
    "status": 0,
-   "stdout": "f11a9e7175251f0daf4a8be2:525",
-   "stderr": "69fbffb0046fc10f52cadfae:47"
+   "stdout": "381d7d0a53e3bbed07b85c39:468",
+   "stderr": "f62b4c9f342c1cd0008c8aa0:47"
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: full view shows every rule": {
    "status": 0,
-   "stdout": "813e432ac35ed74871886df7:805",
-   "stderr": "2aec36347572b15ad56f57e9:48"
+   "stdout": "cfdb26b3a40a43286cc9b134:704",
+   "stderr": "0e8843a6621ebc3bb9405f73:48"
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: section Billing carries its own rules, the rule on its target and the global ones": {
    "status": 0,
-   "stdout": "34916fc9391cfcd645f669e3:612",
-   "stderr": "c32f083fa641c5c77b4327b8:47"
+   "stdout": "72e35b42bbb13c4bcb2d2b5a:542",
+   "stderr": "83f54a91cb3b17187e7c3f8f:47"
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: section Platform carries its own rule and the global ones": {
    "status": 0,
-   "stdout": "9c9c2a6975abff511d2cd5b2:541",
-   "stderr": "83f54a91cb3b17187e7c3f8f:47"
+   "stdout": "4261a420010b7e6559caee0b:484",
+   "stderr": "e8f9f45c6cb230460838a439:47"
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: section Storage carries the rules that apply from outside it": {
    "status": 0,
-   "stdout": "f11a9e7175251f0daf4a8be2:525",
-   "stderr": "69fbffb0046fc10f52cadfae:47"
+   "stdout": "381d7d0a53e3bbed07b85c39:468",
+   "stderr": "f62b4c9f342c1cd0008c8aa0:47"
   },
   "extension/test/conformance/cases/02-preamble-text/doc-quiet.smd · conformance: section Alpha of a quiet preamble carries the agent block and records nothing for the preamble": {
    "status": 0,
@@ -996,13 +996,13 @@
   },
   "extension/test/conformance/cases/05-failed-include/doc-rule.smd · conformance: with a rule: full view lists the unread include and is incomplete": {
    "status": 0,
-   "stdout": "5445f93b533b809a80e34840:410",
-   "stderr": "2e68055802b098492294b9f6:142"
+   "stdout": "18df382046eed442500aefce:397",
+   "stderr": "d53b39e09317a822b26c28fa:141"
   },
   "extension/test/conformance/cases/05-failed-include/doc-rule.smd · conformance: with a rule: section Other is incomplete too": {
    "status": 0,
-   "stdout": "0083bab642385cce74030fdc:354",
-   "stderr": "4b375273df1ce21bf817de50:141"
+   "stdout": "41b2c4b9c790cfca8f9d3109:341",
+   "stderr": "17b46a1ed316b47062aa69cb:141"
   },
   "extension/test/conformance/cases/05-failed-include/doc-rule.smd · conformance: with a rule: section Work lists the unread include and is incomplete": {
    "status": 0,
@@ -1021,13 +1021,13 @@
   },
   "extension/test/conformance/cases/06-hidden-targets/doc.smd · conformance: full view lists both hidden targets": {
    "status": 0,
-   "stdout": "5bca6f46d9e7c1e741c427db:768",
-   "stderr": "d2a04b629fd3bf5a193a5687:146"
+   "stdout": "0cdccdc84ee2b00c0ed0adcc:719",
+   "stderr": "9990ea07c00e6b91c6888860:146"
   },
   "extension/test/conformance/cases/06-hidden-targets/doc.smd · conformance: section Mail withholds a target inside :::human": {
    "status": 0,
-   "stdout": "cc85f5496c19366122429df6:397",
-   "stderr": "2a5aa0897cc79723eb358ad1:142"
+   "stdout": "527d10c191f36a7cae23ed20:379",
+   "stderr": "d82610dbdfcf4969735bda0e:142"
   },
   "extension/test/conformance/cases/06-hidden-targets/doc.smd · conformance: section Notes named alone creates no unsatisfied dependency and records the exclusion": {
    "status": 0,
@@ -1036,113 +1036,113 @@
   },
   "extension/test/conformance/cases/06-hidden-targets/doc.smd · conformance: section Work withholds R2, lists it as hidden and does not carry C2": {
    "status": 0,
-   "stdout": "e8ffd021d3da1cbbd0624880:405",
-   "stderr": "3aba4f8194a94b70b6ffadc6:142"
+   "stdout": "adb57312a2f837b77ad0afc2:387",
+   "stderr": "e3819ab7fbfc624749c49754:142"
   },
   "extension/test/conformance/cases/06-hidden-targets/doc.smd · conformance: sections Work and Notes named together do not unlock R2: same result as Work": {
    "status": 0,
-   "stdout": "e8ffd021d3da1cbbd0624880:405",
-   "stderr": "3aba4f8194a94b70b6ffadc6:142"
+   "stdout": "adb57312a2f837b77ad0afc2:387",
+   "stderr": "e3819ab7fbfc624749c49754:142"
   },
   "extension/test/conformance/cases/07-external-documents/doc.smd · conformance: full view adds R7 and lists both unreadable files": {
    "status": 0,
-   "stdout": "6633bc363a216045b464e69a:1257",
-   "stderr": "6be51af3cf3fba07a921b59e:148"
+   "stdout": "a1c6c1cdd95eaa7bb73528df:1146",
+   "stderr": "2f77cd89a769080496df7edf:148"
   },
   "extension/test/conformance/cases/07-external-documents/doc.smd · conformance: section Broken lists the dependency in a file that does not exist": {
    "status": 0,
-   "stdout": "422d70b752c9f8ff9eddef11:339",
-   "stderr": "9e517b8c7287808b0b91788a:142"
+   "stdout": "1727356b24206db60a2e9e57:321",
+   "stderr": "b8b1e76917579e1d7061cab6:142"
   },
   "extension/test/conformance/cases/07-external-documents/doc.smd · conformance: section Outside lists the dependency outside what the host allows": {
    "status": 0,
-   "stdout": "40d617d827f9346fb0648618:433",
-   "stderr": "503f9f8a54686c2338c1c81f:145"
+   "stdout": "a6f3e5f769361d5bd4f18e74:415",
+   "stderr": "ba400d84a572b51717691f3a:145"
   },
   "extension/test/conformance/cases/07-external-documents/doc.smd · conformance: section Work adds R7 from other.smd with the constraints that come with it": {
    "status": 0,
-   "stdout": "2b47cef61a3c823e8f3e9d70:759",
-   "stderr": "2f41c3248fa87cf0b941dedf:48"
+   "stdout": "59801279829eba327bbe3d26:684",
+   "stderr": "131c85e7e6f225b061acb27a:47"
   },
   "extension/test/conformance/cases/08-rule-chains/doc-depth.smd · conformance: a chain past 5 hops is cut with depth": {
    "status": 0,
-   "stdout": "4d4cd44756f40eb06e95e940:769",
-   "stderr": "031646732a7cc11442a502ef:144"
+   "stdout": "2b1378962433991a5214b5d0:661",
+   "stderr": "0ee286ab04e24f5da4b1088b:144"
   },
   "extension/test/conformance/cases/08-rule-chains/doc-limit.smd · conformance: a rule chain past 50 blocks is cut with limit": {
    "status": 0,
-   "stdout": "672574478a3ffe6a3faf102f:4773",
-   "stderr": "73f034517f8bfa1d8889c4a4:148"
+   "stdout": "e88368c8a57242df83b88dc0:3842",
+   "stderr": "c1d96ca5b70cf01c86dcf824:147"
   },
   "extension/test/conformance/cases/08-rule-chains/doc.smd · conformance: a budget smaller than the chain still carries all of it": {
    "status": 0,
-   "stdout": "e531f5ebac89954c594c5d91:1150",
-   "stderr": "28ec14e521287b314bbf1ac9:289"
+   "stdout": "2192c06a898ccf1afff34a46:995",
+   "stderr": "70f34f64ed3992e7b4a1550d:289"
   },
   "extension/test/conformance/cases/08-rule-chains/doc.smd · conformance: brief section Work carries the whole rule chain": {
    "status": 0,
-   "stdout": "576cc9383d360c73509e5af4:1088",
-   "stderr": "e83aabb8133fc6592e8f11c2:48"
+   "stdout": "ccdcc6243cd0440d788f6eba:933",
+   "stderr": "428f4a14e37444e8df98def8:48"
   },
   "extension/test/conformance/cases/08-rule-chains/doc.smd · conformance: section Work carries the whole rule chain": {
    "status": 0,
-   "stdout": "576cc9383d360c73509e5af4:1088",
-   "stderr": "e83aabb8133fc6592e8f11c2:48"
+   "stdout": "ccdcc6243cd0440d788f6eba:933",
+   "stderr": "428f4a14e37444e8df98def8:48"
   },
   "extension/test/conformance/cases/09-overflow/doc.smd · conformance: a brief view over budget keeps the required content": {
    "status": 0,
-   "stdout": "9fe8ebb61d125d158c5c291d:2083",
-   "stderr": "c66e59fbd24f79167516463d:355"
+   "stdout": "658ce7e0a846015188249e69:2070",
+   "stderr": "a502fd8580d3da77c56b6085:355"
   },
   "extension/test/conformance/cases/09-overflow/doc.smd · conformance: a budget that fits omits nothing and is complete": {
    "status": 0,
-   "stdout": "82193bf012298da62efb114f:3296",
-   "stderr": "f12a3ecaf4e15441f2431ac0:104"
+   "stdout": "a86d699eac35c6764d154e77:3265",
+   "stderr": "3c39967cd9bb045346625299:104"
   },
   "extension/test/conformance/cases/09-overflow/doc.smd · conformance: a full view over budget keeps the required content and omits the filler": {
    "status": 0,
-   "stdout": "9fe8ebb61d125d158c5c291d:2083",
-   "stderr": "4d2186c3bfecd5f734b5079b:377"
+   "stdout": "658ce7e0a846015188249e69:2070",
+   "stderr": "7cf936d7e5b44c9d9cbe39e4:377"
   },
   "extension/test/conformance/cases/09-overflow/doc.smd · conformance: a section read over budget keeps the section and the rules": {
    "status": 0,
-   "stdout": "9f1d46500f7e942b44b63420:743",
-   "stderr": "085f0e0c77ca1b4e9f90fbec:288"
+   "stdout": "6727d24e1d5a0d6054e4440f:712",
+   "stderr": "302c243254ec442f20de72df:288"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: a tiny budget never omits the unplaced constraint": {
    "status": 0,
-   "stdout": "b60bc0b286d9376671ea865c:662",
-   "stderr": "96bac921098465ee821c75a4:405"
+   "stdout": "6f34cabd27ddedb6c57e5b9e:631",
+   "stderr": "ac58226b477cf51be01683cf:405"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: full view lists every kind": {
    "status": 0,
-   "stdout": "678da85c594b84d46c73a416:1178",
-   "stderr": "0ee600c76f2aa944cf9da9b4:167"
+   "stdout": "f8caef681f06b3ff07998eed:1057",
+   "stderr": "bd378c09589b92447dbaa859:166"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: section Ambiguous resolves the duplicate id to nothing": {
    "status": 0,
-   "stdout": "6bd37d0595a79726b35f5c5a:626",
-   "stderr": "f94876186560d8c85a434165:164"
+   "stdout": "4105c7d13c3b55d8ef56763a:595",
+   "stderr": "07e2c04ababe477237917195:164"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: section Cycle adds R4 and lists the cycle": {
    "status": 0,
-   "stdout": "82f10c9b4960f274d1cdb6b8:697",
-   "stderr": "ee710db933d593a987b2496e:164"
+   "stdout": "1e86eb01165f765a2f64c16e:648",
+   "stderr": "6f38eae9a14b720d21a569e5:164"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: section Missing lists the missing target and the unresolved one": {
    "status": 0,
-   "stdout": "8fbf5d179d817dd2d4cd9695:600",
-   "stderr": "1bd2c7b6d7e3acbbbeaf4ce8:164"
+   "stdout": "0ff6aab8d082bf9140c92468:569",
+   "stderr": "e345a70439e863606e67ca72:163"
   },
   "extension/test/conformance/cases/10-missing-ambiguous-cyclic/doc.smd · conformance: section Store reaches the cycle from the other side and still lists the unresolved target": {
    "status": 0,
-   "stdout": "0a48a801ad382011a0d4e00b:852",
-   "stderr": "7f801c0447249b542328134f:164"
+   "stdout": "a33ca117ad5705596fecdea4:767",
+   "stderr": "677d99a52ee47cb627239af7:164"
   },
   "extension/test/conformance/cases/11-included-target/doc.smd · conformance: full view carries RI and C3 and is complete": {
    "status": 0,
-   "stdout": "4d6e41c2626f04ab70b021d7:354",
-   "stderr": "8c9e8d374263f9985acd8d76:46"
+   "stdout": "d8b998e2ccefd8a29b4b6f20:323",
+   "stderr": "096df0b94dd4b593e3cfb011:46"
   },
   "extension/test/conformance/cases/11-included-target/doc.smd · conformance: section Other does not show RI and lists nothing": {
    "status": 0,
@@ -1151,8 +1151,8 @@
   },
   "extension/test/conformance/cases/11-included-target/doc.smd · conformance: section Work carries C3 for the included RI and is complete": {
    "status": 0,
-   "stdout": "42d34b12af507ad8ca9c70a7:360",
-   "stderr": "91c2ee20c9e53d428278a44a:46"
+   "stdout": "436287011ae84228951147af:329",
+   "stderr": "25f7e16bd64edc2813c93459:46"
   },
   "extension/test/conformance/cases/12-partial-coverage/doc.smd · conformance: a brief view records the danger it carries out of the condensed details": {
    "status": 0,
@@ -1166,53 +1166,53 @@
   },
   "extension/test/conformance/cases/13-status-and-determinism/doc.smd · conformance: a budgeted read keeps the labels of the required content, and is deterministic": {
    "status": 0,
-   "stdout": "5b878acbb24942d96dd66111:776",
-   "stderr": "04f8ae59e90352e677b9353e:396"
+   "stdout": "f98aef0f326780f9f206e2e0:763",
+   "stderr": "e17fe6f651d85604d84498b2:396"
   },
   "extension/test/conformance/cases/13-status-and-determinism/doc.smd · conformance: brief view keeps the labels and is deterministic": {
    "status": 0,
-   "stdout": "5768036fcac9723184e7ecdb:1045",
-   "stderr": "d3d9df500293a938be27ab9a:48"
+   "stdout": "f68d58d4a23405b22d83ab23:993",
+   "stderr": "94dcb9366d61a7c2fe4c7ab0:48"
   },
-  "extension/test/conformance/cases/13-status-and-determinism/doc.smd · conformance: full view writes every status and default, and is deterministic": {
+  "extension/test/conformance/cases/13-status-and-determinism/doc.smd · conformance: full view writes every status the source writes and no default, and is deterministic": {
    "status": 0,
-   "stdout": "5768036fcac9723184e7ecdb:1045",
-   "stderr": "d3d9df500293a938be27ab9a:48"
+   "stdout": "f68d58d4a23405b22d83ab23:993",
+   "stderr": "94dcb9366d61a7c2fe4c7ab0:48"
   },
   "extension/test/conformance/cases/13-status-and-determinism/doc.smd · conformance: section Work keeps the labels of what it shows and carries, and is deterministic": {
    "status": 0,
-   "stdout": "aa4b93362f434ee62a1e68c4:786",
-   "stderr": "6bc689737e4dac1610442bbb:47"
+   "stdout": "f3c3a76880e851b6c97d3c9c:734",
+   "stderr": "9e30c8b4b9a8c47e56581a7c:47"
   },
   "extension/test/conformance/cases/14-contract-query/doc-frontier.smd · conformance: a query whose match has a missing prerequisite lists it, and the rule with a lost target applies unplaced": {
    "status": 0,
-   "stdout": "67991294267ae132f3d6434c:612",
-   "stderr": "20fa4e7e56d6e5c8ac2bf6ac:313"
+   "stdout": "42cb72b830fd26d7c8cb5a19:581",
+   "stderr": "6516ec914e538eaac43c58fe:313"
   },
   "extension/test/conformance/cases/14-contract-query/doc-frontier.smd · conformance: a query whose match needs a block hidden from agents withholds it and lists it as hidden": {
    "status": 0,
-   "stdout": "7cb711d2422b277561076392:732",
-   "stderr": "4a2a261a23a37e252472be31:330"
+   "stdout": "a39de84604c85b0852510d12:701",
+   "stderr": "b2d3d49566afc13b3ede9eac:330"
   },
   "extension/test/conformance/cases/14-contract-query/doc.smd · conformance: a query matching blocks in two sections carries the rules of both": {
    "status": 0,
-   "stdout": "70f6cbfcc7fe9140dff759b2:1369",
-   "stderr": "27e50be12ad894bb9936e669:134"
+   "stdout": "d00d071d6271641d11903b46:1317",
+   "stderr": "d35bc8b0e852ea9be3e92013:134"
   },
   "extension/test/conformance/cases/14-contract-query/doc.smd · conformance: a query of a prerequisite carries the rules of its own section and the global ones": {
    "status": 0,
-   "stdout": "9c05137764e2e58882841269:812",
-   "stderr": "ebca0cbae293ec91f863466b:136"
+   "stdout": "58233dd2cea872befefb60d3:786",
+   "stderr": "c82428a507725407ccaa1874:136"
   },
   "extension/test/conformance/cases/14-contract-query/doc.smd · conformance: brief query RCUT carries the same blocks": {
    "status": 0,
-   "stdout": "a0bbe7ec3224097f1d1ba643:1249",
-   "stderr": "c447064aa9e1e72996046c55:134"
+   "stdout": "a70ae1c423e54412cce7ea97:1197",
+   "stderr": "233e3c23eebc89c63478ce46:134"
   },
   "extension/test/conformance/cases/14-contract-query/doc.smd · conformance: query RCUT carries the rules, the prerequisite and the protected blocks of the document": {
    "status": 0,
-   "stdout": "a0bbe7ec3224097f1d1ba643:1249",
-   "stderr": "c447064aa9e1e72996046c55:134"
+   "stdout": "a70ae1c423e54412cce7ea97:1197",
+   "stderr": "233e3c23eebc89c63478ce46:134"
   },
   "extension/test/conformance/cases/15-linked-decisions/doc.smd · conformance: query R1 with the contract carries D2 as the section read does": {
    "status": 0,
@@ -1236,23 +1236,23 @@
   },
   "extension/test/conformance/cases/16-included-instructions/doc.smd · conformance: section Work carries the document's and the included file's agent blocks by default": {
    "status": 0,
-   "stdout": "7162003264c53b2b6ad66d6e:406",
-   "stderr": "ec6ab1c2135cb5f623b11945:47"
+   "stdout": "e022fa41ebd772760b94bb6c:388",
+   "stderr": "3e52e7b999c55d051b3207ec:46"
   },
   "extension/test/conformance/cases/16-included-instructions/doc.smd · conformance: section Work with included instructions off keeps the included block out and records it": {
    "status": 0,
-   "stdout": "2f868b9bdc7729e56de1cd7e:417",
-   "stderr": "c61f40cf0658b415144401f0:48"
+   "stdout": "ee686e3c0ea344f85445a7c6:399",
+   "stderr": "0a0c34f191def972d1c39e79:47"
   },
   "extension/test/conformance/cases/16-included-instructions/doc.smd · conformance: the full view with included instructions off keeps it out too": {
    "status": 0,
-   "stdout": "b21f2694828949177458f2db:394",
-   "stderr": "6bfb184dc9a6aa43ce6552f2:46"
+   "stdout": "1ed1e49a33bf67104b41181f:376",
+   "stderr": "5bc8e811ed98fde843007f64:46"
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · agent": {
    "status": 0,
-   "stdout": "c256285f13b583fa26592cea:1143",
-   "stderr": "c260fbe36d81944889986d5b:48"
+   "stdout": "871530e7f9c5b978ca79d9ef:1165",
+   "stderr": "30c1b6d44c35b5f1efec7b18:48"
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · html": {
    "status": 0,
@@ -1271,18 +1271,18 @@
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · request: outline": {
    "status": 0,
-   "stdout": "49b04e908b97ac3d8dd738d1:688",
+   "stdout": "fcd7e1e890695ae0c4c48da5:688",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · validate": {
-   "status": 0,
-   "stdout": "072be93db04d07d30a66586c:2736",
+   "status": 1,
+   "stdout": "a5774766d86196ffef67dad0:3540",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/include-ids.smd · agent": {
    "status": 0,
-   "stdout": "d7015e977b0c5561d54cae62:1741",
-   "stderr": "c0c3eb7117656c8dfd11b806:48"
+   "stdout": "2d520452e6ef834e33069761:1671",
+   "stderr": "b114c7faa1e7112233081251:48"
   },
   "extension/test/snapshots/fixtures/include-ids.smd · html": {
    "status": 0,
@@ -1296,17 +1296,17 @@
   },
   "extension/test/snapshots/fixtures/include-ids.smd · request: own rules, with a rule given in the included file": {
    "status": 0,
-   "stdout": "8e3d022e5bee5947e198a68d:500",
-   "stderr": "aece27f76d940542d78531d8:47"
+   "stdout": "4344fbdd2a05dc8a81140e35:482",
+   "stderr": "2037c36ec15a57f81702eb48:47"
   },
   "extension/test/snapshots/fixtures/include-ids.smd · request: read the included section": {
    "status": 0,
-   "stdout": "eaadccdaa10656b44d54b95d:838",
-   "stderr": "3be618a6b07dbdd553a8ce51:65"
+   "stdout": "e1ab394cc476ac81419f3031:812",
+   "stderr": "b8fec8a901a2dcc842b65499:65"
   },
   "extension/test/snapshots/fixtures/include-ids.smd · validate": {
-   "status": 0,
-   "stdout": "b1f71e1c3d6f363dbd62212b:846",
+   "status": 1,
+   "stdout": "7cb915d6096aad5ca2954e63:1114",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/included-figures.smd · agent": {
@@ -1336,8 +1336,8 @@
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · agent": {
    "status": 0,
-   "stdout": "3252f43fca15bee28a450cd9:1646",
-   "stderr": "d3c2c3d53d670b863fdab9c2:143"
+   "stdout": "348c46ed2ac81be32f96367b:1638",
+   "stderr": "0fc5fc2c3867f501980ad454:143"
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · html": {
    "status": 0,
@@ -1351,13 +1351,13 @@
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · request: outline": {
    "status": 0,
-   "stdout": "c8099de6cbdd85118e552509:490",
+   "stdout": "f646c1c6780ffc5591262d1a:490",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · request: the section that holds three levels of includes": {
    "status": 0,
-   "stdout": "e3fd63f9b0d859516f778450:1377",
-   "stderr": "0c72b1787c9f4b18c8a85823:143"
+   "stdout": "7bdfa39d0b8bc04a70f3dc90:1369",
+   "stderr": "5d3c49d7ae1d3fc001e0834c:143"
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · validate": {
    "status": 0,
@@ -1366,8 +1366,8 @@
   },
   "extension/test/snapshots/fixtures/review-includes.smd · agent": {
    "status": 0,
-   "stdout": "f1eea1f3c0e67d6bcb8181f6:1363",
-   "stderr": "13c31604e85781a6e11b8915:48"
+   "stdout": "a0712871ea35d8c6a5bda011:1298",
+   "stderr": "0acbfc3eabef7beef29fda06:47"
   },
   "extension/test/snapshots/fixtures/review-includes.smd · html": {
    "status": 0,
@@ -1386,12 +1386,12 @@
   },
   "extension/test/snapshots/fixtures/review-includes.smd · request: the section with included rules": {
    "status": 0,
-   "stdout": "4e244ed89b9c6db82bec9c4c:1069",
-   "stderr": "f77ac2cf5d3b40218fb58c07:47"
+   "stdout": "f388b0880579328a0a213cb8:1009",
+   "stderr": "fe25f090834ada8c63e71b3a:47"
   },
   "extension/test/snapshots/fixtures/review-includes.smd · validate": {
-   "status": 0,
-   "stdout": "c0a4f2509a88c322cf6dbbb6:3643",
+   "status": 1,
+   "stdout": "d52e547d7ad9b5bb64c4e694:3958",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · agent": {
@@ -1436,8 +1436,8 @@
   },
   "extension/test/snapshots/fixtures/token-budget.smd · agent": {
    "status": 0,
-   "stdout": "b465e36a63e4ea8cb07f5238:1765",
-   "stderr": "e0b735e770792a4a5e0e7965:47"
+   "stdout": "b52b936bbdbd14bcde67ea11:1716",
+   "stderr": "103d6291d628739ba57b0900:46"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · html": {
    "status": 0,
@@ -1456,83 +1456,83 @@
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: brief": {
    "status": 0,
-   "stdout": "a11461208e2fa50364eb0807:1749",
-   "stderr": "0a9e6f293d3d8c57a3bbf2f2:46"
+   "stdout": "26cd18522ef843141df7841b:1700",
+   "stderr": "461b21dc557e84bb3699afdd:46"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: budget 249 does not fit and says so": {
    "status": 0,
-   "stdout": "d101f6723e3ca730bc603695:1080",
-   "stderr": "39ba35d65a5e6e3ea29af692:443"
+   "stdout": "9bac0518b60de2f061afff94:1080",
+   "stderr": "a0c693beadf6a230bc918b9a:443"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: budget 250 fits the smallest view exactly": {
    "status": 0,
-   "stdout": "fed23fcd34eecdbf1c5796fd:1017",
-   "stderr": "478b96f8a6fbb287f2769a32:238"
+   "stdout": "f0cfc91104f00e96a85a3359:1017",
+   "stderr": "a3b351ca4807810150a3da7c:238"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: budget 252 omits Plan too": {
    "status": 0,
-   "stdout": "fed23fcd34eecdbf1c5796fd:1017",
-   "stderr": "3a40fe0880151f7423d8a3ba:238"
+   "stdout": "f0cfc91104f00e96a85a3359:1017",
+   "stderr": "6d78526c8c0d61fd4dfe1187:238"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: budget 253 fits four omissions exactly": {
    "status": 0,
-   "stdout": "6195cba6815634ebcf4feac9:1027",
-   "stderr": "16fc76912bf36697a77a9d5a:221"
+   "stdout": "ec081c8eb20dfe18491da5f5:1027",
+   "stderr": "22aeded2bed1a5bda2da80ea:221"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 274 omits Goal too": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 271 omits Goal too": {
    "status": 0,
-   "stdout": "6195cba6815634ebcf4feac9:1027",
-   "stderr": "8904474ec040a4e1e98f7066:221"
+   "stdout": "ec081c8eb20dfe18491da5f5:1027",
+   "stderr": "32722bbfb8c7697346f4c92d:221"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 275 fits three omissions exactly": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 272 fits three omissions exactly": {
    "status": 0,
-   "stdout": "06d46eb42f4471abfe48e2f5:1110",
-   "stderr": "15f64d6e682a890417dda4a3:204"
+   "stdout": "5428eb0bfb979d0919b2bf4e:1097",
+   "stderr": "7fd5f7ebfc9bd540d936657d:204"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 293 omits History too": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 289 omits History too": {
    "status": 0,
-   "stdout": "06d46eb42f4471abfe48e2f5:1110",
-   "stderr": "7ab4ecd8d36bb6a6f027fdb4:204"
+   "stdout": "5428eb0bfb979d0919b2bf4e:1097",
+   "stderr": "9c689c020f8f3e48cdab8d34:204"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 294 fits two omissions exactly": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 290 fits two omissions exactly": {
    "status": 0,
-   "stdout": "dd665ce4a5b3be9fecc8f4f4:1181",
-   "stderr": "91b94286512218966f65e427:184"
+   "stdout": "9917f7d671300a4f9294594c:1168",
+   "stderr": "78198706c54d9e6a47992359:184"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 329 omits Requirements too": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 317 omits Requirements too": {
    "status": 0,
-   "stdout": "dd665ce4a5b3be9fecc8f4f4:1181",
-   "stderr": "7f045f484627ffbe7057a588:184"
+   "stdout": "9917f7d671300a4f9294594c:1168",
+   "stderr": "aaaf796ea3d5dbaa0bbec314:184"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 330 fits one omission exactly": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 318 fits one omission exactly": {
    "status": 0,
-   "stdout": "249ee90aa7eb74593e0f7d55:1324",
-   "stderr": "fc426b7fa0c1e7a860ea0734:159"
+   "stdout": "88da829827b3d9b82d535bb0:1275",
+   "stderr": "d4b142ea727f661abe78bb62:159"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 437 omits Background": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 424 omits Background": {
    "status": 0,
-   "stdout": "249ee90aa7eb74593e0f7d55:1324",
-   "stderr": "801197049c29762152092530:159"
+   "stdout": "88da829827b3d9b82d535bb0:1275",
+   "stderr": "848de488cefd1ed63d7ae2d3:159"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 438 fits the brief view exactly": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 425 fits the brief view exactly": {
    "status": 0,
-   "stdout": "a11461208e2fa50364eb0807:1749",
-   "stderr": "88977f1d86bbcf34fb83cc33:112"
+   "stdout": "26cd18522ef843141df7841b:1700",
+   "stderr": "e06145df54f8948047ab71d8:112"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 441 condenses as brief": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 428 condenses as brief": {
    "status": 0,
-   "stdout": "a11461208e2fa50364eb0807:1749",
-   "stderr": "5ada01ec2c68951595ba4259:112"
+   "stdout": "26cd18522ef843141df7841b:1700",
+   "stderr": "c9562480b005733a1a40e16e:112"
   },
-  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 442 fits the full view exactly": {
+  "extension/test/snapshots/fixtures/token-budget.smd · request: budget 429 fits the full view exactly": {
    "status": 0,
-   "stdout": "b465e36a63e4ea8cb07f5238:1765",
-   "stderr": "146393d8674c4f2a5c46aeb3:103"
+   "stdout": "b52b936bbdbd14bcde67ea11:1716",
+   "stderr": "0ba6a03dabeb63df8090883c:102"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · request: read with a budget": {
    "status": 0,
-   "stdout": "fc97819b3ee161fdcd6e3181:675",
-   "stderr": "53ffca5856e5334156a73dc7:64"
+   "stdout": "af69ba7569a24d3a463779ca:675",
+   "stderr": "894e646d233714ff2d9132be:64"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · validate": {
    "status": 0,

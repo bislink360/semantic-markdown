@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { formatSmd, validateSmd } from '../src/core';
 import { segmentSmd } from '../src/core/blocks';
+import { idUses } from '../src/core/idRefs';
 import { blockTemplate, blockTemplates, type Snippet } from '../src/core/templates';
 import snippets from '../snippets/smd.json';
 
@@ -32,7 +33,10 @@ test('each template is one block, and valid', () => {
     assert.equal(blocks.length, 1, `${t.name}: ${JSON.stringify(t.text)}`);
     // Embeds and includes name files this test doesn't have; everything else is clean.
     const file = 'line\n'.repeat(30);
-    const errors = validateSmd(t.text, { today: TODAY, fileExists: () => true, readFile: () => file }).filter((d) => d.severity === 'error');
+    // A template names blocks of the document it goes into (verifies=R1): that document gives them, so the test does.
+    const named = idUses(t.text).filter((u) => u.kind !== 'definition' && u.kind !== 'link' && !u.path).map((u) => u.id);
+    const context = named.map((id) => `\n:::requirement{#${id}}\nx\n:::\n`).join('');
+    const errors = validateSmd(t.text + context, { today: TODAY, fileExists: () => true, readFile: () => file }).filter((d) => d.severity === 'error');
     assert.deepEqual(errors.map((d) => d.code), [], t.name);
   }
 });

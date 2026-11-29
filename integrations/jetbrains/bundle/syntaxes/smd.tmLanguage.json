@@ -206,7 +206,7 @@
           "name": "entity.other.attribute-name.class.smd"
         },
         {
-          "match": "#[A-Za-z0-9_-]+",
+          "match": "#[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*",
           "name": "entity.other.attribute-name.id.smd"
         },
         {

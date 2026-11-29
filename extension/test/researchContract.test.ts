@@ -326,7 +326,7 @@ test('R17: a duplicate id resolves to nothing and is reported as ambiguous, neve
   assert.deepEqual([...duplicateIds(text).keys()], ['ship']);
   const found = validateSmd(text);
   const dup = found.filter((d) => d.code === 'id/duplicate');
-  assert.deepEqual(dup.map((d) => [d.line, d.severity]), [[6, 'warning']], 'on the second block only (AC3)');
+  assert.deepEqual(dup.map((d) => [d.line, d.severity]), [[6, 'error']], 'on the second block only (AC3)');
   const link = found.find((d) => d.code === 'link/ambiguous-anchor');
   assert.equal(link?.line, 8);
   assert.match(link!.message, /lines 6 and 7.*resolves to none of them/);

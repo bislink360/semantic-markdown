@@ -26,7 +26,7 @@ test('AC10 (R38): an unvalidated assumption past its review-by date is assumptio
   const html = renderSmd(text, { today: TODAY }).html;
   assert.match(html, /<span class="smd-pill smd-pill-status smd-pill-status-unvalidated">unvalidated<\/span>/);
   assert.match(html, /review by 2026-01-01<span class="smd-due-note"> · overdue<\/span>/);
-  assert.match(agentView(text).text, /^<assumption id="A1" status="unvalidated" owner="@maya" review-by="2026-01-01"> Readers use the CLI$/m);
+  assert.match(agentView(text).text, /^<assumption id="A1" owner="@maya" review-by="2026-01-01"> Readers use the CLI$/m);
   assert.match(smdToMarkdown(text), /^> \[!WARNING\]\n> \*\*Assumption A1\*\* · unvalidated · @maya · review by 2026-01-01$/m);
 });
 
@@ -136,7 +136,7 @@ test('GAP-8 (AF07, AF11): the agent view shows a question\'s id and state, answe
   assert.match(view, /^<question id="Q2" status="answered" title="Answered elsewhere">$/m);
   assert.match(view, /^<question id="Q3" status="incorporated" title="Answered inside">$/m);
   assert.match(view, /^<question id="Q4" status="withdrawn" title="Withdrawn without a reason">$/m);
-  assert.match(view, /^<question id="Q5" status="open" between="D1,D2" title="Which store\?">$/m);
+  assert.match(view, /^<question id="Q5" between="D1,D2" title="Which store\?">$/m);
 });
 
 test('AF11: question/unanswered, question/reason and question/overdue', () => {
@@ -163,10 +163,10 @@ test('R51 (AF11): between= renders both blocks as conflicting links, and nothing
   assert.match(smdToMarkdown(QUESTIONS), /^> \*\*Question Q5\*\* · open · conflict between D1 and D2$/m);
 });
 
-test('R63: questions without lifecycle attributes render, export and view as before', () => {
+test('R63: questions without lifecycle attributes render and export as before, and view with their id', () => {
   const text = v2(':::question{#Q1 title="Must acceptance blocks nest?"}\nBody.\n:::\n\n:::question Plain\n:::');
   assert.doesNotMatch(renderSmd(text).html, /smd-question-facts/);
-  assert.match(agentView(text).text, /^<question title="Must acceptance blocks nest\?">$/m);
+  assert.match(agentView(text).text, /^<question id="Q1" title="Must acceptance blocks nest\?">$/m);
   assert.match(smdToMarkdown(text), /^> \[!IMPORTANT\]\n> \*\*Must acceptance blocks nest\?\*\*$/m);
 });
 
@@ -278,7 +278,7 @@ test('R47: tasks without :depends list as before', () => {
 test('R46: depends-on is shown on the blocks that take it', () => {
   const text = v2(':::requirement{#R1 depends-on=A1} X\n:::\n\n:::risk{#K1 impact=high depends-on=R1} Y\n:::\n\n:::assumption{#A1} Z\n:::');
   const view = agentView(text).text;
-  assert.match(view, /^<requirement id="R1" status="proposed" depends-on="A1"> X$/m);
+  assert.match(view, /^<requirement id="R1" depends-on="A1"> X$/m);
   assert.match(view, /^<risk id="K1" impact="high" depends-on="R1"> Y$/m);
   assert.match(renderSmd(text).html, /depends on <a class="smd-ref" href="#A1"/);
 });

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+The agent view states only what the author wrote. The release that ships this is not decided yet, since the view output changes.
+
+### ⚠️ Changes to view output
+- **An id may contain dots, on every construct.** `{#R-2.1-1}` is one id on a container, a figure, a heading, a task and a span, and references to it resolve. Before, it read as the id `R-2` and the class `1-1`, so views showed the short id and references named nothing. `{#a.b .wide}` with a space is still an id and a class. To keep the old reading of `{#a.b}`, write `{#a .b}`. The grammar is in the spec, §5.3.
+- **No view prints a value the author did not write.** A requirement with no status no longer shows `status="proposed"`, an assumption `status="unvalidated"`, a constraint `level="must"`, a limitation or a question `status="open"`, a comment `kind="remark"`, and an API block with no method `GET`. What an absent attribute means is declared once in the block registry, so `smd query` filters such as `requirement[status=proposed]` give the same result as before, and `--json` still lists the default in `attrs`.
+- **One rule decides which ids a view shows.** A kind that showed its id keeps it. Any block, and a heading, now also shows its id when a reference in the view names it, or when it names another block by an id attribute. A question shows its id in every form.
+
+### ⚠️ Changes to validation
+- **A state that makes the view differ from the source is an error.** `id/duplicate`, `figure/duplicate-id`, `ref/unknown`, `ref/ambiguous`, `figure/unknown-ref`, `link/missing-anchor` and `link/ambiguous-anchor` were warnings and are now errors with `class: "view-fidelity"`, and each message says what an agent will see. A rule setting can still change the severity.
+- **New `id/grammar` error** for an id with a character the grammar rejects. It names the character, the construct and the rule, where before a container or heading got "Malformed attribute list" and a task kept the `{#…}` as text.
+- **A task's `:depends[id]` that names nothing is `ref/unknown`**, as an id attribute is. Before, only the agent view reported it.
+
 ## 6.0.0 — 2026-11-21
 
 Three breaking changes, all in what agents receive, each with its migration below and in [Upgrading to 6.0](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#upgrading-to-60). Documents, the spec version and the supported Node.js and VS Code versions stay the same.

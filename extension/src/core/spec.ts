@@ -65,10 +65,15 @@ export interface ContainerSpec {
   /** Attributes that must be present. */
   readonly required?: readonly string[];
   /**
-   * Values an attribute has when it is not written (semantic tags R2). Query results and the agent view read them
-   * from here. Only the tags added in 4.1 use it, so older blocks keep their released query output.
+   * What an attribute means when it is not written (semantic tags R2): the one table of defaults. Queries, filters and
+   * checks read them from here. A view never prints them: it states only what the source writes (C1).
    */
   readonly defaults?: Readonly<Record<string, string>>;
+  /**
+   * The agent view gives this kind's `{#id}` even when nothing in the view refers to it. Every kind gives its id when a
+   * reference in the view names it, or when it names another block by an id attribute (agentView.ts, isIdShown).
+   */
+  readonly showsId?: boolean;
 }
 
 const callout = (label: string): ContainerSpec => ({
@@ -88,6 +93,7 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     ...callout('Open question'),
     attrs: ['title', 'collapsible', 'status', 'owner', 'due', 'between', 'reason', 'by', 'on'],
     values: { status: QUESTION_STATUS },
+    showsId: true,
   },
   details: { description: 'Collapsible section. Title after the name is the summary.', title: true, attrs: ['title', 'open'] },
   card: { description: 'Bordered card with optional title and accent color.', title: true, attrs: ['title', 'accent'] },
@@ -116,12 +122,14 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     title: true,
     attrs: ['title', 'status', 'date', 'owner', 'supersedes', 'depends-on', 'applies-to'],
     values: { status: DECISION_STATUS },
+    defaults: { status: 'proposed' },
   },
   risk: {
     description: 'Risk with impact and likelihood. Body = description and mitigation.',
     title: true,
     attrs: ['title', 'impact', 'likelihood', 'owner', 'status', 'depends-on'],
     values: { impact: RISK_LEVELS, likelihood: RISK_LEVELS, status: RISK_STATUS },
+    defaults: { impact: 'medium' },
   },
   'risk-matrix': {
     description: 'Impact × likelihood matrix of the :::risk blocks in this document (closed risks left out). Title after the name; usually no body.',
@@ -140,6 +148,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     title: true,
     attrs: ['title', 'kind'],
     values: { kind: FIGURE_KINDS },
+    defaults: { kind: 'figure' },
+    showsId: true,
   },
   quote: {
     description: 'Quotation with attribution: the body is the quoted text. author="…" and source="…" make the "— Author, Source" line; ' +
@@ -159,6 +169,7 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     attrs: ['title', 'priority', 'status', 'owner', 'depends-on'],
     values: { priority: PRIORITY_VALUES, status: REQUIREMENT_STATUS },
     defaults: { status: 'proposed' },
+    showsId: true,
   },
   constraint: {
     description: 'A restriction work must respect. scope=document keeps it in every agent view, applies-to=… names the blocks it binds.',
@@ -166,11 +177,13 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     attrs: ['title', 'scope', 'applies-to', 'level', 'owner', 'depends-on'],
     values: { scope: CONSTRAINT_SCOPES, level: CONSTRAINT_LEVELS },
     defaults: { scope: 'section', level: 'must' },
+    showsId: true,
   },
   acceptance: {
     description: 'Observable conditions (Given/When/Then) that say how to check a requirement: verifies=… or nested in it. Not evidence that it passed.',
     title: true,
     attrs: ['title', 'verifies', 'test'],
+    showsId: true,
   },
   assumption: {
     description: 'An unverified premise, with an owner and a review-by date.',
@@ -178,24 +191,28 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     attrs: ['title', 'status', 'owner', 'review-by', 'depends-on'],
     values: { status: ASSUMPTION_STATUS },
     defaults: { status: 'unvalidated' },
+    showsId: true,
   },
   evidence: {
     description: 'The basis for or against a block (supports=… or contradicts=…), with the method, result, commit and date that produced it. method=acceptance records a person accepting the result.',
     title: true,
     attrs: ['title', 'supports', 'contradicts', 'method', 'result', 'source', 'commit', 'date', 'by', 'rev'],
     values: { result: EVIDENCE_RESULTS },
+    showsId: true,
   },
   // Semantic tags phase 3 (RFC D10, D11)
   'non-goals': {
     description: 'A list of what the work leaves out on purpose. Kept in every agent view and never dropped by a token budget, like :::agent.',
     title: true,
     attrs: ['title'],
+    showsId: true,
   },
   example: {
     description: 'A good (kind=do) or bad (kind=dont) example. Agents see kind="dont" on the tag, so a bad example is never copied as guidance.',
     title: true,
     attrs: ['title', 'kind'],
     values: { kind: EXAMPLE_KINDS },
+    showsId: true,
   },
   limitation: {
     description: 'Something that does not work, does not hold or has not been checked: a known issue or a threat to validity. affects=… names the blocks it limits.',
@@ -203,11 +220,13 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     attrs: ['title', 'status', 'affects', 'owner'],
     values: { status: LIMITATION_STATUS },
     defaults: { status: 'open' },
+    showsId: true,
   },
   deprecated: {
     description: 'Content that still works but should not be used for new work: since=… is the version that deprecated it, use="…" what to use instead.',
     title: true,
     attrs: ['title', 'since', 'use'],
+    showsId: true,
   },
 
   // Review (collaboration RFC phase 3)
@@ -233,6 +252,7 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     attrs: ['title', 'method', 'path', 'auth'],
     values: { method: HTTP_METHODS },
     required: ['method', 'path'],
+    defaults: { method: 'GET' },
   },
 };
 
