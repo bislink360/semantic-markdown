@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  copilotInstructions, cursorRule, isGenerated, parseTargets, rulesBody, upsertSection, LEGACY_SECTION_END, LEGACY_SECTION_START, SECTION_END, SECTION_START,
+  copilotInstructions, cursorRule, parseTargets, rulesBody, upsertSection, SECTION_END, SECTION_START,
 } from '../src/agentTargets';
 
 const cli = join(__dirname, '..', 'dist', 'cli.js');
@@ -148,45 +148,3 @@ test('CLI: unknown targets and conflicting options are usage errors', { skip }, 
   assert.deepEqual(readdirSync(root), [], 'nothing written');
 });
 
-test('upsertSection: replaces a pre-3.0 styled-markdown section with the new one', () => {
-  const old = `# My agents\n\nUse pnpm.\n\n${LEGACY_SECTION_START}\nold rules\n${LEGACY_SECTION_END}\n\nMore notes.\n`;
-  const text = upsertSection(old, body);
-  assert.equal(count(text, LEGACY_SECTION_START), 0);
-  assert.equal(count(text, SECTION_START), 1);
-  assert.ok(text.startsWith('# My agents\n\nUse pnpm.\n\n' + SECTION_START));
-  assert.ok(text.endsWith(`${SECTION_END}\n\nMore notes.\n`));
-  assert.doesNotMatch(text, /old rules/);
-  assert.throws(() => upsertSection(`${LEGACY_SECTION_START}\nno end\n`, body), /needs <!-- styled-markdown:start -->/);
-});
-
-test('CLI: an install replaces the rules files written under their pre-3.0 names', { skip }, () => {
-  const root = mkdtempSync(join(tmpdir(), 'smd-legacy-'));
-  mkdirSync(join(root, '.cursor', 'rules'), { recursive: true });
-  mkdirSync(join(root, '.github', 'instructions'), { recursive: true });
-  const oldCursor = join(root, '.cursor', 'rules', 'styled-markdown.mdc');
-  const oldCopilot = join(root, '.github', 'instructions', 'styled-markdown.instructions.md');
-  writeFileSync(oldCursor, cursorRule('old rules\n'));
-  writeFileSync(oldCopilot, 'Rules I wrote myself.\n');
-  assert.ok(isGenerated(readFileSync(oldCursor, 'utf8')));
-  const res = run(root, '--target', 'cursor,copilot');
-  assert.equal(res.status, 0, res.stderr);
-  assert.ok(!existsSync(oldCursor), 'the generated old Cursor rule is removed');
-  assert.match(res.stdout, /Removed .*styled-markdown\.mdc/);
-  assert.ok(existsSync(oldCopilot), 'a hand-written file is kept');
-  assert.match(res.stdout, /Kept .*styled-markdown\.instructions\.md/);
-  assert.ok(existsSync(join(root, '.cursor', 'rules', 'semantic-markdown.mdc')));
-});
-
-test('CLI: installing the skills removes their pre-3.0 copies', { skip }, () => {
-  const root = mkdtempSync(join(tmpdir(), 'smd-legacy-skills-'));
-  const skills = join(root, '.claude', 'skills');
-  mkdirSync(join(skills, 'styled-markdown-reader', 'scripts'), { recursive: true });
-  writeFileSync(join(skills, 'styled-markdown-reader', 'SKILL.md'), '---\nname: styled-markdown-reader\n---\nOld skill.\n');
-  mkdirSync(join(skills, 'styled-markdown-writer'), { recursive: true });
-  writeFileSync(join(skills, 'styled-markdown-writer', 'SKILL.md'), '---\nname: my-own-writer\n---\nNot ours.\n');
-  const res = run(root);
-  assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(readdirSync(skills).sort(), ['semantic-markdown-reader', 'semantic-markdown-writer', 'styled-markdown-writer']);
-  assert.match(res.stdout, /Removed .*styled-markdown-reader/);
-  assert.match(res.stdout, /Kept .*styled-markdown-writer/);
-});

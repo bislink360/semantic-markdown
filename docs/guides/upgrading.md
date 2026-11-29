@@ -44,16 +44,16 @@ Two smaller changes can show up in scripts. An option a command doesn't read now
 
 ## Moving from Styled Markdown
 
-Styled Markdown became Semantic Markdown in 3.0. The format is the same: `.smd` files, the `smd` command, `smd: 2`, the `smd.*` settings, commands and keybindings, and the diagnostic codes don't change. Only the published names do. The old names get no more updates.
+Styled Markdown became Semantic Markdown in 3.0. The format is the same: `.smd` files, the `smd` command, `smd: 2`, the `smd.*` settings, commands and keybindings, and the diagnostic codes don't change. Only the published names do. The old names get no more updates. Since the release after 6.0, the tools no longer clean up after the old names, so remove the old copies by hand as the table says.
 
 | What | Before 3.0 | From 3.0 | What to do |
 |---|---|---|---|
 | VS Code extension | `bislink360.styled-markdown` | `bislink360.semantic-markdown` | Install **Semantic Markdown** (`code --install-extension bislink360.semantic-markdown`), then uninstall the old entry. |
 | npm package | `styled-markdown` | `semantic-markdown` | `npm install semantic-markdown`, and change imports to `semantic-markdown/…` |
 | MkDocs plugin | `mkdocs-styled-markdown` | `mkdocs-semantic-markdown` | `pip install mkdocs-semantic-markdown`. `plugins: [styled-markdown]` in `mkdocs.yml` keeps working. |
-| Agent skills | `styled-markdown-reader`, `-writer` | `semantic-markdown-reader`, `-writer` | Re-run `smd skills install`. It removes the old copies it installed. |
-| Cursor, Copilot and `AGENTS.md` rules | `styled-markdown.mdc`, `styled-markdown.instructions.md`, `<!-- styled-markdown:start -->` | the same with `semantic-markdown` | Re-run `smd skills install --target …`. It replaces the old files and section. |
-| MCP server | `styled-markdown` | `semantic-markdown` | Re-run `smd init --agent …`, and rename `mcp__styled-markdown__…` in permission rules |
+| Agent skills | `styled-markdown-reader`, `-writer` | `semantic-markdown-reader`, `-writer` | Re-run `smd skills install`, then delete the old `styled-markdown-*` skill folders. |
+| Cursor, Copilot and `AGENTS.md` rules | `styled-markdown.mdc`, `styled-markdown.instructions.md`, `<!-- styled-markdown:start -->` | the same with `semantic-markdown` | Re-run `smd skills install --target …`, then delete the old files and the old `AGENTS.md` section. |
+| MCP server | `styled-markdown` | `semantic-markdown` | Re-run `smd init --agent …`, remove the old `styled-markdown` entry from the MCP config, and rename `mcp__styled-markdown__…` in permission rules |
 | Claude Code plugin | `styled-markdown@styled-markdown` | `semantic-markdown@semantic-markdown` | `/plugin marketplace add bislink360/semantic-markdown`, then `/plugin install semantic-markdown@semantic-markdown` |
 | Repository and website | `bislink360/styled-markdown`, `bislink360.github.io/styled-markdown` | `bislink360/semantic-markdown`, `bislink360.github.io/semantic-markdown` | GitHub redirects the repository (clones and `uses:` lines included). The old website address doesn't redirect. |
 | JetBrains and Obsidian plugins | — | — | Nothing: they keep their IDs and update in place. |
