@@ -69,8 +69,8 @@ export interface DependsList { list: string; column: number }
 /** Each `:depends[…]` on a line outside code spans, with columns in the original line. */
 export function dependsLists(line: string): DependsList[] {
   return [...maskCodeSpans(line).matchAll(DEPENDS)].map((m) => {
-    const column = m.index + m[1].length + ':depends['.length;
-    return { list: line.slice(column, column + m[2].length), column };
+    const column = m.index + (m[1] ?? '').length + ':depends['.length;
+    return { list: line.slice(column, column + (m[2] ?? '').length), column };
   });
 }
 

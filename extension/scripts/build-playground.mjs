@@ -54,6 +54,7 @@ export function githubCssScoped() {
 const common = {
   bundle: true,
   platform: 'browser',
+  nodePaths: [join(root, 'node_modules')],
   // Classic scripts, not modules: module scripts don't load from file://.
   format: 'iife',
   target: ['es2022'],

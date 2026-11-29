@@ -623,6 +623,7 @@
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
+    "typecheck:targets": "tsc -p tsconfig.core.json && tsc -p tsconfig.node.json && tsc -p tsconfig.vscode.json && tsc -p tsconfig.playground.json && tsc -p tsconfig.strict-layers.json",
     "check:arch": "node scripts/check-arch.mjs",
     "test": "node scripts/test.mjs",
     "bench": "node --import tsx test/bench/bench.ts",

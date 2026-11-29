@@ -110,7 +110,7 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 - [x] Build one pure `SmdLineScanner` / `scanBlocks` state machine verified against `parseSmd` ranges by property/fuzz tests (`r-07`, `t-38`), then migrate the ~25 scanners (`CE1`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-1}
 - [x] Consolidate `ContainerDescriptor`/`DirectiveCodec` (`r-10`), exhaustive `BlockVisitor<T>` in `confluence.ts`, and `ValidationContext`/`DiagnosticRule` (`CE3`, `CE4`, `t-39`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-2}
 - [x] Extract `MandatoryPlanner`, `TransformMode`, `SmdDocument` + `MarkdownConverter` (removing `WeakMap` side-channels), and clean up option bags, opaque booleans and terse identifiers (`CE3`, `CE5`, `CE6`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-3}
-- [ ] Execute Stage 1 folder move one folder per PR (`core/` L0→L4 DAG + host folders), move `extension/src/playground/*` to `playground/src/`, split per-target `tsconfig`s, and adopt `noUncheckedIndexedAccess` incrementally per layer [D1](#D1) :priority[P3] :depends[ph0-1, ph3-1, ph4-1] {#ph5-4}
+- [x] Execute Stage 1 folder move one folder per PR (`core/` L0→L4 DAG + host folders), move `extension/src/playground/*` to `playground/src/`, split per-target `tsconfig`s, and adopt `noUncheckedIndexedAccess` incrementally per layer [D1](#D1) :priority[P3] :depends[ph0-1, ph3-1, ph4-1] {#ph5-4}
 
 **Exit gate:** strict downward `core/` DAG enforced by linter, each target passes its own `tsconfig`, 0 runtime cycles.
 

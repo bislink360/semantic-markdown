@@ -81,7 +81,7 @@ export function parseArgs(argv: readonly string[], warn: (message: string) => vo
   const reads = new Set([...(known?.flags ?? []), ...(known?.values ?? [])]);
   const unknown: string[] = [];
   for (let i = 0; i < rest.length; i++) {
-    const token = rest[i];
+    const token = rest[i]!;
     if (token === '--') {
       args.positional.push(...rest.slice(i + 1));
       break;
@@ -93,10 +93,12 @@ export function parseArgs(argv: readonly string[], warn: (message: string) => vo
     const eq = token.startsWith('--') ? token.indexOf('=') : -1;
     const name = eq > 0 ? token.slice(0, eq) : token;
     if (VALUE_OPTIONS.has(name)) {
+      const next = rest[i + 1];
       if (eq > 0) {
         addValue(name, token.slice(eq + 1));
-      } else if (i + 1 < rest.length && !looksLikeOption(rest[i + 1]) && rest[i + 1] !== '--') {
-        addValue(name, rest[++i]);
+      } else if (next !== undefined && !looksLikeOption(next) && next !== '--') {
+        addValue(name, next);
+        i++;
       } else {
         // A value option followed by another option, or by nothing, gets an empty value and leaves the next one alone.
         // The command reports the empty value in its own words (--to needs a format, --provenance needs a file).

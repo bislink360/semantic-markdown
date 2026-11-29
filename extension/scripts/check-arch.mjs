@@ -1,4 +1,5 @@
-// Enforces core/ browser-safety (#C1) and tracks runtime import cycles (Tarjan SCC).
+// Enforces core/ browser-safety (#C1), host-layer isolation (editor/, services/, webview/),
+// core/ architectural layer DAG (L0 <- L1 <- ...), and 0 runtime import cycles (Tarjan SCC).
 // Run: node scripts/check-arch.mjs
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, posix, relative } from 'node:path';
@@ -16,6 +17,44 @@ const NODE_BUILTINS = new Set([
   'module', 'net', 'os', 'path', 'perf_hooks', 'process', 'querystring', 'readline',
   'stream', 'string_decoder', 'timers', 'tls', 'tty', 'url', 'util', 'v8', 'vm', 'worker_threads', 'zlib',
 ]);
+
+// Core architectural layers (D1): lower layers may never runtime-import higher layers.
+// L0: pure vocabulary, grammar, utility and value-type leaves.
+const CORE_L0 = new Set([
+  'core/cdnPins.ts',
+  'core/clock.ts',
+  'core/codeSpans.ts',
+  'core/idGrammar.ts',
+  'core/idTarget.ts',
+  'core/locales.ts',
+  'core/paths.ts',
+  'core/result.ts',
+  'core/spec.ts',
+  'core/specVersion.ts',
+  'core/typography.ts',
+  'core/util.ts',
+]);
+
+// L1: low-level lexical, frontmatter, fence, container, scanner, i18n, and schema modules.
+const CORE_L1 = new Set([
+  'core/attrs.ts',
+  'core/cdnAssets.ts',
+  'core/containers.ts',
+  'core/fence.ts',
+  'core/frontmatter.ts',
+  'core/frontmatterSchema.ts',
+  'core/i18n.ts',
+  'core/scanBlocks.ts',
+  'core/sections.ts',
+  'core/taskId.ts',
+  'core/validationContext.ts',
+]);
+
+function coreLayer(relPath) {
+  if (CORE_L0.has(relPath)) return 0;
+  if (CORE_L1.has(relPath)) return 1;
+  return 2;
+}
 
 function walkTs(dir) {
   const out = [];
@@ -38,10 +77,13 @@ for (const f of files) {
   const r = rel(f);
   const text = readFileSync(f, 'utf8');
   const runtimeImports = [];
-  const re = /(import|export)\s+(type\s+)?(?:[\s\S]*?from\s+)?['"]([^'"]+)['"]/g;
+  const re = /^(?:import|export)\s+(type\s+)?([\s\S]*?from\s+)?['"]([^'"]+)['"]/gm;
   let m;
   while ((m = re.exec(text))) {
-    const isTypeOnly = Boolean(m[2]);
+    const clause = (m[2] || '').trim();
+    const allInlineTypes = /^\{[^}]*\}\s*from$/.test(clause)
+      && clause.slice(1, clause.lastIndexOf('}')).split(',').map((s) => s.trim()).filter(Boolean).every((s) => s.startsWith('type '));
+    const isTypeOnly = Boolean(m[1]) || allInlineTypes;
     const spec = m[3];
     if (spec.startsWith('.')) {
       const resolved = posix.normalize(posix.join(posix.dirname(r), spec));
@@ -53,10 +95,31 @@ for (const f of files) {
       if (r.startsWith('core/') && !target.startsWith('core/')) {
         violations.push(`core/ purity violation: ${r} imports outside core (${target})`);
       }
+      if (!isTypeOnly && r.startsWith('core/') && target.startsWith('core/')) {
+        const fromLayer = coreLayer(r);
+        const toLayer = coreLayer(target);
+        if (fromLayer < toLayer) {
+          violations.push(`core/ DAG layer violation: L${fromLayer} ${r} runtime-imports L${toLayer} ${target}`);
+        }
+      }
+      if (!isTypeOnly && r.startsWith('webview/') && !target.startsWith('webview/')) {
+        violations.push(`webview/ boundary violation: ${r} runtime-imports outside webview (${target})`);
+      }
       if (!isTypeOnly) runtimeImports.push(target);
-    } else if (r.startsWith('core/')) {
-      if (spec.startsWith('node:') || NODE_BUILTINS.has(spec) || spec === 'vscode') {
+    } else {
+      const isNode = spec.startsWith('node:') || NODE_BUILTINS.has(spec);
+      const isVscode = spec === 'vscode';
+      if (r.startsWith('core/') && (isNode || isVscode)) {
         violations.push(`core/ purity violation: ${r} imports host module "${spec}"`);
+      }
+      if (r.startsWith('editor/') && (isNode || isVscode)) {
+        violations.push(`editor/ purity violation: ${r} imports host module "${spec}"`);
+      }
+      if (r.startsWith('services/') && isVscode) {
+        violations.push(`services/ boundary violation: ${r} imports vscode`);
+      }
+      if (r.startsWith('webview/') && (isNode || isVscode)) {
+        violations.push(`webview/ boundary violation: ${r} imports host module "${spec}"`);
       }
     }
   }
@@ -128,4 +191,4 @@ if (violations.length) {
   process.exit(1);
 }
 
-console.log(`[check-arch] OK: ${files.length} files, 0 core/ purity violations, ${cyclicFiles}/${MAX_RUNTIME_SCC_FILES} files in runtime SCCs.`);
+console.log(`[check-arch] OK: ${files.length} files, 0 purity/layer violations, ${cyclicFiles}/${MAX_RUNTIME_SCC_FILES} files in runtime SCCs.`);

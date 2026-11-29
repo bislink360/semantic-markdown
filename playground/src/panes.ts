@@ -8,7 +8,7 @@ import { mermaidBlocks } from '../../extension/src/core/mermaid';
 import { renderSmd } from '../../extension/src/core/render';
 import { smdToMarkdown } from '../../extension/src/core/toMarkdown';
 import { validateSmd, type Diagnostic } from '../../extension/src/core/validate';
-import { renderCommonMark, renderGithubMarkdown } from '../../extension/src/playground/compareMarkdown';
+import { renderCommonMark, renderGithubMarkdown } from './compareMarkdown';
 
 export interface PreviewPane {
   /** The rendered `<article>`; only ever shown inside the sandboxed preview frame. */

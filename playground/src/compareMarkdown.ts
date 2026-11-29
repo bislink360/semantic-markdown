@@ -16,13 +16,11 @@
  * The Compare tab draws two documents with either: the `.smd` text as if the file were renamed to `.md`, and what
  * `smd export --to md` writes.
  */
-import MarkdownIt, { type StateCore, type Token } from 'markdown-it';
-import githubAlerts from 'markdown-it-github-alerts';
-import mathKatex from '@vscode/markdown-it-katex';
-import footnotes from 'markdown-it-footnote';
-import { full as emoji } from 'markdown-it-emoji';
+import {
+  MarkdownIt, githubAlerts, mathKatex, footnotes, emoji, type StateCore, type Token,
+} from '../../extension/src/playgroundDeps';
 import { githubHtml } from './githubHtml';
-import { parseFrontMatter } from '../core/frontmatter';
+import { parseFrontMatter } from '../../extension/src/core/frontmatter';
 
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');

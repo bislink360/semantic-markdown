@@ -91,6 +91,7 @@ jobs:
           cache-dependency-path: extension/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
+      - run: npm run typecheck:targets
       - name: Architecture & cycle guard
         run: npm run check:arch
       - name: Build extension, CLI and npm package

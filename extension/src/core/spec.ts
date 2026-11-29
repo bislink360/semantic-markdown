@@ -463,7 +463,7 @@ export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
 
 /** The severity of an invalid enumerated value: a warning on the attributes added in 4.1, an error elsewhere. */
 export function valueSeverity(block: string, key: string): 'error' | 'warning' {
-  return (Object.hasOwn(NEW_VALUE_KEYS, block) && NEW_VALUE_KEYS[block].includes(key)) ? 'warning' : 'error';
+  return (Object.hasOwn(NEW_VALUE_KEYS, block) && (NEW_VALUE_KEYS[block]?.includes(key) ?? false)) ? 'warning' : 'error';
 }
 
 /** The ids an id attribute's value lists: `R1,R2` and `"R1, R2"` are both `R1` and `R2`. */
