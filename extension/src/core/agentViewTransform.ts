@@ -41,6 +41,12 @@ function riskMatrixPointer(title: string): string {
   return `[${label} — impact × likelihood of this document's risks except closed ones; each is a <risk> block]`;
 }
 
+function computedPointer(kind: string, detail: string) {
+  return ({ title }: HeadSource): ContainerHead => ({
+    line: `[${title ? `${kind}: ${title}` : kind} — ${detail}]`,
+  });
+}
+
 /** What a container's opening line becomes: a line to emit, and a line that closes it. */
 interface ContainerHead { line?: string; close?: string }
 
@@ -129,6 +135,19 @@ const CONTAINER_HEADS = new Map<string, (c: HeadSource) => ContainerHead>([
   ['limitation', semanticTag('limitation', ['status', 'affects', 'owner'])],
   ['deprecated', semanticTag('deprecated', ['since', 'use'])],
   ['risk-matrix', ({ title }) => ({ line: riskMatrixPointer(title) })],
+  ['trace-matrix', computedPointer('trace matrix', 'requirement coverage and evidence summary; each item is a <requirement>/<acceptance>/<evidence> block')],
+  ['dependency-graph', computedPointer('dependency graph', 'block dependency graph; edges are declared on each block')],
+  ['doc-health', computedPointer('doc health', 'counts of open tasks, questions, assumptions, risks and reviews in this document')],
+  ['alternatives', semanticTag('alternatives', ['decides'])],
+  ['option', semanticTag('option', ['status', 'effort', 'owner'])],
+  ['compare', semanticTag('compare', ['mode'])],
+  ['before', ({ title, values }) => ({ line: `<before${titleAttr(values.label || title)}>`, close: '</before>' })],
+  ['after', ({ title, values }) => ({ line: `<after${titleAttr(values.label || title)}>`, close: '</after>' })],
+  ['metrics', titleLine],
+  ['schema', semanticTag('schema', ['format', 'version'])],
+  ['milestone', semanticTag('milestone', ['status', 'target', 'owner', 'depends-on'])],
+  ['gate', semanticTag('gate', ['kind', 'status', 'owner', 'depends-on'])],
+  ['incident', semanticTag('incident', ['severity', 'status', 'detected', 'mitigated', 'resolved', 'commander'])],
   ['api', apiHead],
   ['details', tagged('details')],
   ['human', tagged('human')],

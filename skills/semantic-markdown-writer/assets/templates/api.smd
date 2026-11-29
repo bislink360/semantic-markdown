@@ -33,7 +33,14 @@ toc: true
 | ------ | ------ | -------- | --------------- |
 | `name` | string | yes      | 1–80 characters |
 
-**Responses:** `201` created · `422` validation errors (all fields at once)
+**Responses:** :http[201 Created] · :http[422 Unprocessable Entity] validation errors (all fields at once)
+:::
+
+## Schemas
+
+:::schema{#Item format=json version=1} Item
+- `id` `string` :badge[required]{color=red} — Unique identifier
+- `name` `string` :badge[required]{color=red} — 1–80 characters
 :::
 
 ## Errors

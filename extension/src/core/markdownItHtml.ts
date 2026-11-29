@@ -216,7 +216,8 @@ function humanOpen(c: ContainerView): string {
 }
 
 function decisionOpen(c: ContainerView): string {
-  c.meta.close = '</div></div>';
+  const backlinks = backlinksHtml(c);
+  c.meta.close = `</div>${backlinks}</div>`;
   const values = c.attrs.values;
   const status = (values.status ?? 'proposed').toLowerCase();
   const links = decisionLinks(c).map((f) => `<span>${f}</span>`);
@@ -277,7 +278,8 @@ function reviewOpen(c: ContainerView): string {
 }
 
 function riskOpen(c: ContainerView): string {
-  c.meta.close = '</div></div>';
+  const backlinks = backlinksHtml(c);
+  c.meta.close = `</div>${backlinks}</div>`;
   const { values } = c.attrs;
   const { m } = c;
   const impact = (values.impact ?? 'medium').toLowerCase();
@@ -296,7 +298,15 @@ function riskOpen(c: ContainerView): string {
 
 // Semantic tags (requirement, constraint, acceptance, assumption, evidence) and the question lifecycle
 
-/** What the containers of a document's tokens say about each other: parents, answers, superseded decisions. */
+/** What the containers of a document's tokens say about each other: parents, answers, superseded decisions, backlinks. */
+interface Backlinks {
+  verifiedBy: string[];
+  supportedBy: string[];
+  contradictedBy: string[];
+  limitedBy: string[];
+  openReviews: number;
+}
+
 interface TokenTags {
   parent: Map<Token, Token | undefined>;
   /** Question ids with an answer, and the question tokens an answer sits in. */
@@ -304,6 +314,8 @@ interface TokenTags {
   answeredTokens: Set<Token>;
   /** Each decision's `supersedes` values as written, in document order, with the decision's id. */
   supersedes: Array<{ written: string; by: string }>;
+  /** Incoming semantic references keyed by local target id. */
+  backlinks: Map<string, Backlinks>;
 }
 
 const tokenTags = new WeakMap<Token[], TokenTags>();
@@ -315,11 +327,29 @@ export function partOfDocument(part: Token[], all: Token[]): void {
   if (part !== all) documentTokens.set(part, all);
 }
 
+function backlinkEntry(map: Map<string, Backlinks>, id: string): Backlinks {
+  let entry = map.get(id);
+  if (!entry) {
+    entry = { verifiedBy: [], supportedBy: [], contradictedBy: [], limitedBy: [], openReviews: 0 };
+    map.set(id, entry);
+  }
+  return entry;
+}
+
+function pushUnique(list: string[], id: string): void {
+  if (id && !list.includes(id)) list.push(id);
+}
+
+function localTargetId(written: string): string | undefined {
+  const { path, id } = splitIdRef(written);
+  return path ? undefined : id;
+}
+
 function tagsOf(part: Token[]): TokenTags {
   const tokens = documentTokens.get(part) ?? part;
   let tags = tokenTags.get(tokens);
   if (tags) return tags;
-  tags = { parent: new Map(), answered: new Set(), answeredTokens: new Set(), supersedes: [] };
+  tags = { parent: new Map(), answered: new Set(), answeredTokens: new Set(), supersedes: [], backlinks: new Map() };
   const stack: Token[] = [];
   for (const t of tokens) {
     if (t.type === 'container_smd_close') { stack.pop(); continue; }
@@ -327,17 +357,69 @@ function tagsOf(part: Token[]): TokenTags {
     const meta = t.meta as ContainerMeta;
     tags.parent.set(t, stack.at(-1));
     const v = meta.attrs.values;
+    const ownId = meta.attrs.id;
     if (meta.name === 'comment' && v.kind?.toLowerCase() === 'answer') {
       for (const id of idList(v.for ?? '')) tags.answered.add(id);
       for (const open of stack) if ((open.meta as ContainerMeta).name === 'question') tags.answeredTokens.add(open);
     }
-    if (meta.name === 'decision' && meta.attrs.id) {
-      for (const written of idList(v.supersedes ?? '')) tags.supersedes.push({ written, by: meta.attrs.id });
+    if (meta.name === 'decision' && ownId) {
+      for (const written of idList(v.supersedes ?? '')) tags.supersedes.push({ written, by: ownId });
+    }
+    if (meta.name === 'acceptance' && ownId) {
+      for (const written of idList(v.verifies ?? '')) {
+        const target = localTargetId(written);
+        if (target) pushUnique(backlinkEntry(tags.backlinks, target).verifiedBy, ownId);
+      }
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const parentMeta = stack[i].meta as ContainerMeta;
+        if (parentMeta.name === 'requirement' && parentMeta.attrs.id) {
+          pushUnique(backlinkEntry(tags.backlinks, parentMeta.attrs.id).verifiedBy, ownId);
+          break;
+        }
+      }
+    }
+    if (meta.name === 'evidence' && ownId) {
+      for (const written of idList(v.supports ?? '')) {
+        const target = localTargetId(written);
+        if (target) pushUnique(backlinkEntry(tags.backlinks, target).supportedBy, ownId);
+      }
+      for (const written of idList(v.contradicts ?? '')) {
+        const target = localTargetId(written);
+        if (target) pushUnique(backlinkEntry(tags.backlinks, target).contradictedBy, ownId);
+      }
+    }
+    if (meta.name === 'limitation' && ownId && (v.status ?? 'open').toLowerCase() !== 'resolved') {
+      for (const written of idList(v.affects ?? '')) {
+        const target = localTargetId(written);
+        if (target) pushUnique(backlinkEntry(tags.backlinks, target).limitedBy, ownId);
+      }
+    }
+    if ((meta.name === 'comment' || meta.name === 'suggestion') && (v.status ?? 'open').toLowerCase() === 'open') {
+      for (const written of idList(v.for ?? '')) {
+        const target = localTargetId(written);
+        if (target) backlinkEntry(tags.backlinks, target).openReviews++;
+      }
     }
     stack.push(t);
   }
   tokenTags.set(tokens, tags);
   return tags;
+}
+
+/** Incoming semantic backlinks footer for blocks that have an id and at least one referencing block. */
+function backlinksHtml(c: ContainerView): string {
+  const id = c.attrs.id;
+  if (!id) return '';
+  const entry = tagsOf(c.tokens).backlinks.get(id);
+  if (!entry) return '';
+  const parts: string[] = [];
+  if (entry.verifiedBy.length) parts.push(`<span class="smd-backlink-chip">${htmlLabel(c.m, 'tag.verifiedBy', { ids: idLinks(c, entry.verifiedBy) })}</span>`);
+  if (entry.supportedBy.length) parts.push(`<span class="smd-backlink-chip smd-backlink-support">${htmlLabel(c.m, 'tag.supportedBy', { ids: idLinks(c, entry.supportedBy) })}</span>`);
+  if (entry.contradictedBy.length) parts.push(`<span class="smd-backlink-chip smd-backlink-conflict">${htmlLabel(c.m, 'tag.contradictedBy', { ids: idLinks(c, entry.contradictedBy, 'smd-conflict') })}</span>`);
+  if (entry.limitedBy.length) parts.push(`<span class="smd-backlink-chip smd-backlink-limit">${htmlLabel(c.m, 'tag.limitedBy', { ids: idLinks(c, entry.limitedBy) })}</span>`);
+  if (entry.openReviews > 0) parts.push(`<span class="smd-backlink-chip smd-backlink-review">${escapeHtml(label(c.m, 'tag.openReviews', { count: entry.openReviews }))}</span>`);
+  if (!parts.length) return '';
+  return `<div class="smd-block-backlinks" aria-label="${escapeHtml(c.m['backlinks.label'])}">${parts.join('<span class="smd-dot">·</span>')}</div>`;
 }
 
 
@@ -374,7 +456,8 @@ function priorityPill(m: Messages, value: string): string {
 
 /** `<div class="smd-block smd-<tag>" id="…">`: the kind and id, pills, facts, then the title and the body. */
 function tagOpen(c: ContainerView, kind: string, pills: string[], facts: string[], classes: string[] = []): string {
-  c.meta.close = '</div></div>';
+  const backlinks = backlinksHtml(c);
+  c.meta.close = `</div>${backlinks}</div>`;
   const id = c.attrs.id ? `<span class="smd-block-id">${escapeHtml(c.attrs.id)}</span>` : '';
   const shown = facts.filter(Boolean);
   const head = `<div class="smd-block-head"><span class="smd-block-kind">${escapeHtml(kind)}</span>${id}${pills.filter(Boolean).join('')}`
@@ -563,6 +646,196 @@ function riskMatrixOpen(c: ContainerView): string {
   return `<div${htmlAttrs(c.attrs, ['smd-risk-matrix'], c.style)}${c.dataLine}>${title}${grid}<div class="smd-risk-matrix-body">\n`;
 }
 
+// ---------- Computed visual blocks (preview-ux-tags phase 2) ----------
+
+function traceMatrixOpen(c: ContainerView): string {
+  c.meta.close = '</div></div>';
+  const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['traceMatrix.label'])}</div>`;
+  const source = c.env?.source ?? c.meta.source ?? '';
+  const body = c.ctx.traceMatrix?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-trace-matrix'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
+}
+
+function dependencyGraphOpen(c: ContainerView): string {
+  c.meta.close = '</div></div>';
+  const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['depGraph.label'])}</div>`;
+  const source = c.env?.source ?? c.meta.source ?? '';
+  const body = c.ctx.dependencyGraph?.(source, c.m, c.attrs.values.root, c.ctx.options(c.env).today) ?? '';
+  return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-dependency-graph'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
+}
+
+function docHealthOpen(c: ContainerView): string {
+  c.meta.close = '</div></div>';
+  const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['docHealth.label'])}</div>`;
+  const source = c.env?.source ?? c.meta.source ?? '';
+  const body = c.ctx.docHealth?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-doc-health'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
+}
+
+// ---------- Comparison & KPI structural blocks (preview-ux-tags phase 3) ----------
+
+function alternativesOpen(c: ContainerView): string {
+  const backlinks = backlinksHtml(c);
+  c.meta.close = `</div>${backlinks}</div>`;
+  const decides = c.attrs.values.decides ? htmlLabel(c.m, 'alternatives.decides', { ids: idLinks(c, c.attrs.values.decides) }) : '';
+  const id = c.attrs.id ? `<span class="smd-block-id">${escapeHtml(c.attrs.id)}</span>` : '';
+  const title = c.meta.title ? `<span class="smd-alternatives-title">${c.inline(c.meta.title)}</span>` : '';
+  const head = `<div class="smd-alternatives-head"><span class="smd-block-kind">${escapeHtml(c.m['alternatives.label'])}</span>${id}${title}` +
+    `${decides ? `<span class="smd-block-facts">${decides}</span>` : ''}</div>`;
+  return `<div${htmlAttrs(c.attrs, ['smd-alternatives'], c.style)}${c.dataLine}>${head}<div class="smd-alternatives-grid">\n`;
+}
+
+function optionOpen(c: ContainerView): string {
+  const { values } = c.attrs;
+  const status = (values.status ?? 'considered').toLowerCase();
+  const effort = values.effort?.toLowerCase();
+  const pills = [
+    pill('status', status, term(c.m, 'optionStatus', status)),
+    effort ? pill('effort', effort, label(c.m, 'option.effort', { effort: term(c.m, 'effort', effort) })) : '',
+  ];
+  return tagOpen(c, c.m['option.label'], pills, [ownerFact(c)], ['smd-option', `smd-option-${status.replace(/[^a-z0-9-]/g, '')}`]);
+}
+
+function compareOpen(c: ContainerView): string {
+  c.meta.close = '</div></div>';
+  const mode = (c.attrs.values.mode ?? 'split').toLowerCase() === 'toggle' ? 'toggle' : 'split';
+  const title = c.meta.title ? `<div class="smd-compare-title">${c.inline(c.meta.title)}</div>` : '';
+  return `<div${htmlAttrs(c.attrs, ['smd-compare', `smd-compare-${mode}`], c.style)}${c.dataLine} data-compare-mode="${mode}">${title}<div class="smd-compare-panes">\n`;
+}
+
+function comparePaneOpen(side: 'before' | 'after'): ContainerOpen {
+  return (c) => {
+    c.meta.close = '</div></section>';
+    const fallback = side === 'before' ? c.m['compare.before'] : c.m['compare.after'];
+    const heading = c.attrs.values.label || c.meta.title || fallback;
+    return `<section${htmlAttrs(c.attrs, ['smd-compare-pane', `smd-compare-${side}`], c.style)}${c.dataLine} data-compare-side="${side}" data-title="${escapeHtml(heading)}">` +
+      `<div class="smd-compare-pane-head"><span class="smd-compare-badge smd-compare-badge-${side}">${escapeHtml(fallback)}</span>` +
+      `${heading !== fallback ? `<span class="smd-compare-pane-title">${c.inline(heading)}</span>` : ''}</div><div class="smd-compare-pane-body">\n`;
+  };
+}
+
+function metricsOpen(c: ContainerView): string {
+  c.meta.close = '</div></div>';
+  const cols = Number.parseInt(c.attrs.values.columns ?? '', 10);
+  const colStyle = Number.isFinite(cols) && cols >= 1 && cols <= 6 ? `--smd-metrics-cols:${cols}` : '';
+  const style = [c.style, colStyle].filter(Boolean).join(';');
+  const title = c.meta.title ? `<div class="smd-metrics-title">${c.inline(c.meta.title)}</div>` : '';
+  return `<div${htmlAttrs(c.attrs, ['smd-metrics'], style)}${c.dataLine}>${title}<div class="smd-metrics-grid">\n`;
+}
+
+// ---------- Engineering & ops blocks (preview-ux-tags phase 4) ----------
+
+/** Count task checkboxes inside the container starting at `idx`. */
+function nestedTaskCounts(tokens: Token[], idx: number): { checked: number; total: number } {
+  let depth = 0;
+  let checked = 0;
+  let total = 0;
+  for (let i = idx; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'container_smd_open') depth++;
+    else if (t.type === 'container_smd_close') {
+      depth--;
+      if (depth <= 0) break;
+    } else if (t.type === 'list_item_open' && t.attrGet('class')?.includes('smd-task')) {
+      total++;
+      if (t.attrGet('class')?.includes('smd-task-done')) checked++;
+    }
+  }
+  return { checked, total };
+}
+
+function schemaOpen(c: ContainerView): string {
+  const { values } = c.attrs;
+  const format = (values.format ?? 'json').toLowerCase();
+  const pills = [pill('format', format, format.toUpperCase())];
+  const facts = [values.version ? escapeHtml(`v${values.version}`) : ''];
+  return tagOpen(c, c.m['schema.label'], pills, facts, [`smd-schema-${format.replace(/[^a-z0-9-]/g, '')}`]);
+}
+
+function milestoneOpen(c: ContainerView): string {
+  const { values } = c.attrs;
+  const status = (values.status ?? 'planned').toLowerCase();
+  const late = status !== 'completed' && values.target ? overdueNote(c, values.target) : '';
+  const target = values.target ? `${escapeHtml(label(c.m, 'milestone.target', { date: values.target }))}${late}` : '';
+  const counts = nestedTaskCounts(c.tokens, c.idx);
+  const progressBar = counts.total > 0
+    ? progressWithBasis({ kind: 'tasks', checked: counts.checked, total: counts.total, percent: Math.round((counts.checked / counts.total) * 100) }, {}, null, c.m)
+    : '';
+  const out = tagOpen(c, c.m['milestone.label'], [pill('status', status, term(c.m, 'milestoneStatus', status))],
+    [target, ownerFact(c), dependsFact(c)], [`smd-milestone-${status.replace(/[^a-z0-9-]/g, '')}`]);
+  return progressBar ? `${out}<div class="smd-milestone-progress">${progressBar}</div>\n` : out;
+}
+
+function gateOpen(c: ContainerView): string {
+  const { values } = c.attrs;
+  const status = (values.status ?? 'open').toLowerCase();
+  const kind = values.kind?.toLowerCase();
+  const counts = nestedTaskCounts(c.tokens, c.idx);
+  const counter = counts.total > 0
+    ? `<span class="smd-gate-counter" data-gate-checked="${counts.checked}" data-gate-total="${counts.total}">${counts.checked}/${counts.total}</span>`
+    : '';
+  const pills = [
+    kind ? pill('kind', kind, kind) : '',
+    pill('status', status, term(c.m, 'gateStatus', status)),
+    counter,
+  ];
+  return tagOpen(c, c.m['gate.label'], pills, [ownerFact(c), dependsFact(c)], [`smd-gate-${status.replace(/[^a-z0-9-]/g, '')}`]);
+}
+
+function parseTimestamp(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().replace(' ', 'T');
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+function formatDurationMs(ms: number): string {
+  const mins = Math.max(0, Math.round(ms / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours < 24) return rem ? `${hours}h ${rem}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remH = hours % 24;
+  return remH ? `${days}d ${remH}h` : `${days}d`;
+}
+
+function incidentOpen(c: ContainerView): string {
+  const { values } = c.attrs;
+  const severity = values.severity?.toLowerCase();
+  const status = (values.status ?? 'active').toLowerCase();
+  const pills = [
+    severity ? pill('severity', severity, severity.toUpperCase()) : '',
+    pill('status', status, term(c.m, 'incidentStatus', status)),
+  ];
+  const tDet = parseTimestamp(values.detected);
+  const tMit = parseTimestamp(values.mitigated);
+  const tRes = parseTimestamp(values.resolved);
+  const ttm = tDet !== undefined && tMit !== undefined && tMit >= tDet ? formatDurationMs(tMit - tDet) : undefined;
+  const ttr = tDet !== undefined && tRes !== undefined && tRes >= tDet ? formatDurationMs(tRes - tDet) : undefined;
+  const facts = [
+    values.commander ? escapeHtml(label(c.m, 'incident.commander', { name: values.commander })) : '',
+    values.detected ? escapeHtml(label(c.m, 'incident.detected', { time: values.detected })) : '',
+    ttm ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttm', { duration: ttm }))}</span>` : '',
+    ttr ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttr', { duration: ttr }))}</span>` : '',
+  ];
+  const out = tagOpen(c, c.m['incident.label'], pills, facts, [
+    ...(severity ? [`smd-incident-${severity.replace(/[^a-z0-9-]/g, '')}`] : []),
+    `smd-incident-status-${status.replace(/[^a-z0-9-]/g, '')}`,
+  ]);
+  if (tDet !== undefined && (tMit !== undefined || tRes !== undefined)) {
+    const end = tRes ?? tMit!;
+    const span = Math.max(1, end - tDet);
+    const mitPct = tMit !== undefined ? Math.max(8, Math.min(92, Math.round(((tMit - tDet) / span) * 100))) : 100;
+    const bar = '<div class="smd-incident-bar" aria-hidden="true">' +
+      `<span class="smd-incident-seg smd-incident-seg-mitigate" style="width:${mitPct}%"></span>` +
+      (tRes !== undefined && tMit !== undefined ? `<span class="smd-incident-seg smd-incident-seg-resolve" style="width:${100 - mitPct}%"></span>` : '') +
+      '</div>\n';
+    return `${out}${bar}`;
+  }
+  return out;
+}
+
 /** `:::include`: the included content (spliced in by markdownItInclude.ts), or a note with a link, then the fallback body. */
 function includeOpen(c: ContainerView): string {
   c.meta.close = '</div>';
@@ -696,6 +969,19 @@ const CONTAINERS = new Map<string, ContainerOpen>([
   ['example', exampleOpen],
   ['limitation', limitationOpen],
   ['deprecated', deprecatedOpen],
+  ['trace-matrix', traceMatrixOpen],
+  ['dependency-graph', dependencyGraphOpen],
+  ['doc-health', docHealthOpen],
+  ['alternatives', alternativesOpen],
+  ['option', optionOpen],
+  ['compare', compareOpen],
+  ['before', comparePaneOpen('before')],
+  ['after', comparePaneOpen('after')],
+  ['metrics', metricsOpen],
+  ['schema', schemaOpen],
+  ['milestone', milestoneOpen],
+  ['gate', gateOpen],
+  ['incident', incidentOpen],
 ]);
 
 interface Directive {
@@ -831,6 +1117,34 @@ function metricTone(trend: string, good: string): string {
   return trend === good ? 'good' : 'bad';
 }
 
+function parseSeries(raw: string): number[] {
+  return raw.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n));
+}
+
+function renderSparklineSvg(raw: string, color: string | null, customLabel: string | undefined, m: Messages): string {
+  const nums = parseSeries(raw);
+  if (nums.length < 2) return `<span class="smd-sparkline-text">${escapeHtml(raw)}</span>`;
+  const w = 76;
+  const h = 22;
+  const pad = 3;
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const pts = nums.map((n, i) => {
+    const x = pad + (i / (nums.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((n - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const last = pts.at(-1)!.split(',');
+  const aria = customLabel || label(m, 'sparkline.aria', { first: nums[0], last: nums.at(-1)!, count: nums.length });
+  const stroke = color ? ` style="--smd-spark:${escapeHtml(color)}"` : '';
+  return `<svg class="smd-sparkline"${stroke} viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escapeHtml(aria)}">` +
+    `<title>${escapeHtml(aria)}</title>` +
+    `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--smd-spark, var(--smd-accent))" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<circle cx="${last[0]}" cy="${last[1]}" r="2.2" fill="var(--smd-spark, var(--smd-accent))"/>` +
+    `</svg>`;
+}
+
 function metric(d: Directive): string {
   const { values, m } = d;
   const trend = metricTrend(values);
@@ -840,7 +1154,46 @@ function metric(d: Directive): string {
   const spoken = [TREND_ARROWS.has(trend) ? term(m, 'trend', trend) : '', tone === 'flat' ? '' : term(m, 'tone', tone)].filter(Boolean).join(', ');
   const sr = spoken ? `<span class="smd-sr-only"> (${spoken})</span>` : '';
   const delta = values.delta ? `<span class="smd-metric-delta smd-metric-${tone}"><span aria-hidden="true">${arrow}</span> ${escapeHtml(values.delta)}${sr}</span>` : '';
-  return `<span class="smd-metric"><span class="smd-metric-value">${inlineContent(d)}</span><span class="smd-metric-label">${escapeHtml(values.label ?? '')}</span>${delta}</span>`;
+  const spark = values.series ? `<span class="smd-metric-spark">${renderSparklineSvg(values.series, null, values.label, m)}</span>` : '';
+  const target = values.target ? `<span class="smd-metric-target">${escapeHtml(label(m, 'metric.target', { target: values.target }))}</span>` : '';
+  return `<span class="smd-metric"><span class="smd-metric-value">${inlineContent(d)}</span><span class="smd-metric-label">${escapeHtml(values.label ?? '')}</span>${delta}${target}${spark}</span>`;
+}
+
+function fileDirective({ content }: Directive): string {
+  const raw = content.trim();
+  const m = /^(.*?):(\d+(?:-\d+)?)$/.exec(raw);
+  const path = m ? m[1] : raw;
+  const line = m ? m[2] : '';
+  const safeHref = quoteCite(path);
+  const href = safeHref ? `${safeHref}${line ? `#L${line.replace('-', '-L')}` : ''}` : undefined;
+  const labelHtml = `<span class="smd-file-icon" aria-hidden="true">📄</span><code>${escapeHtml(raw)}</code>`;
+  if (!href) return `<span class="smd-file">${labelHtml}</span>`;
+  return `<a class="smd-file" href="${escapeHtml(href)}" data-file-path="${escapeHtml(path)}"${line ? ` data-file-line="${escapeHtml(line)}"` : ''}>${labelHtml}</a>`;
+}
+
+function httpDirective({ content }: Directive): string {
+  const raw = content.trim();
+  const code = /^([1-5])\d\d\b/.exec(raw)?.[1];
+  const cls = code ? `smd-http-${code}xx` : 'smd-http-other';
+  return `<span class="smd-http ${cls}">${escapeHtml(raw)}</span>`;
+}
+
+function sparklineDirective({ content, color, values, m }: Directive): string {
+  return renderSparklineSvg(content.trim(), color, values.label, m);
+}
+
+function flagDirective({ content, values }: Directive): string {
+  const state = values.state?.toLowerCase();
+  const slug = state ? state.replace(/[^a-z0-9-]/g, '') : '';
+  const stateHtml = state ? ` <span class="smd-flag-state">${escapeHtml(state)}</span>` : '';
+  return `<span class="smd-flag${slug ? ` smd-flag-${slug}` : ''}"><code>${escapeHtml(content.trim())}</code>${stateHtml}</span>`;
+}
+
+function roleDirective({ content, color }: Directive): string {
+  const raw = content.trim();
+  const slug = raw.toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const style = color ? ` style="--smd-badge:${escapeHtml(color)}"` : '';
+  return `<span class="smd-role${slug ? ` smd-role-${slug}` : ''}"${style}>${escapeHtml(raw)}</span>`;
 }
 
 function status(d: Directive): string {
@@ -863,6 +1216,11 @@ const DIRECTIVES = new Map<string, (d: Directive) => string>([
   ['status', status],
   ['depends', depends],
   ['since', ({ content, m }) => `<span class="smd-since">${escapeHtml(label(m, 'tag.since', { version: content.trim() }))}</span>`],
+  ['file', fileDirective],
+  ['http', httpDirective],
+  ['sparkline', sparklineDirective],
+  ['flag', flagDirective],
+  ['role', roleDirective],
 ]);
 
 /** `:depends[R1,R2]` (spec v2): "depends on R1, R2", each id linked to its block. */

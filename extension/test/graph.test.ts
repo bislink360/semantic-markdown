@@ -95,7 +95,7 @@ test('G1: :depends is read on tasks even without smd: 2, and the other typed edg
 test('G3: follow lists take edge types, kinds and *, and say what is unknown', () => {
   assert.deepEqual(edgeTypes('supersedes, verifies'), ['verifies', 'supersedes']);
   assert.deepEqual(edgeTypes(['mandatory']), ['include', 'applies-to', 'depends-on']);
-  assert.equal(edgeTypes('*').length, 13);
+  assert.equal(edgeTypes('*').length, 14);
   assert.throws(() => edgeTypes('supercedes'), (e: Error) => e instanceof EdgeTypeError && /Did you mean "supersedes"\?/.test(e.message));
   assert.throws(() => edgeTypes(''), EdgeTypeError);
 });

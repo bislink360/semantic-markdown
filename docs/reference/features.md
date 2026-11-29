@@ -14,12 +14,12 @@ The short version of this guide; each item is described in full in the sections 
 | **Foundation** | 100% CommonMark + GFM (tables, task lists, autolinks) · YAML front matter with a status header, owners, tags, TOC and accent color |
 | **Callouts** | `note` `info` `tip` `success` `warning` `danger` `question`, optionally collapsible · `details` · GitHub alerts (`> [!NOTE]`, `> [!WARNING]`…) render as callouts |
 | **Styling** | 14 theme-aware named colors · `[text]{color bg border size weight font style}` · `==highlight==` |
-| **Inline** | `:badge` `:status` `:priority` `:due` `:metric` `:progress` `:kbd` `:mention` · inline and display math (KaTeX) · front matter values in text with `{{version}}` |
-| **Layout** | `tabs` · `columns` · `card` · `box` · `steps` · `timeline` (nest to any depth) |
-| **Project management** | `decision` (ADR records, `supersedes`, `depends-on`) · `risk` (impact × likelihood) · tasks with owner, priority, due date and `:depends` · overdue and blocked detection |
-| **Requirements** | `requirement` · `constraint` · `acceptance` · `assumption` · `evidence`, each with an id · `non-goals` · `example` (do, dont) · `limitation` · `deprecated` and `:since` · questions with a lifecycle (open, answered, incorporated, withdrawn) |
+| **Inline** | `:badge` `:status` `:priority` `:due` `:metric` (with optional `target` and inline `series` sparkline) `:progress` `:kbd` `:mention` `:file` `:http` `:sparkline` `:flag` `:role` · inline and display math (KaTeX) · front matter values in text with `{{version}}` |
+| **Layout** | `tabs` · `columns` · `compare`/`before`/`after` · `card` · `box` · `steps` · `timeline` (nest to any depth) |
+| **Project management** | `decision` (ADR records, `supersedes`, `depends-on`) · `alternatives`/`option` · `risk` (impact × likelihood) · `risk-matrix` · `doc-health` · `metrics` · `milestone` · `gate` · `incident` · tasks with owner, priority, due date and `:depends` · overdue and blocked detection |
+| **Requirements** | `requirement` · `constraint` · `acceptance` (with styled Given/When/Then cues) · `assumption` · `evidence`, each with an id and incoming backlinks · `trace-matrix` · `dependency-graph` · `non-goals` · `example` (do, dont — auto-paired side-by-side) · `limitation` · `deprecated` and `:since` · questions with a lifecycle (open, answered, incorporated, withdrawn) |
 | **Review** | `comment` and `suggestion` on any block with an id, against its revision, with stale detection · `smd review` to accept, reject and resolve |
-| **Developers** | `api` endpoint blocks · code titles · line highlights `{2,5-7}` · live source embeds `file="…" lines="…"` · shared text included from other documents `:::include{file="…" section="…"}` · syntax highlighting |
+| **Developers** | `api` endpoint blocks · `schema` data models (with JSON skeleton copy) · code titles · line highlights `{2,5-7}` · live source embeds `file="…" lines="…"` · shared text included from other documents `:::include{file="…" section="…"}` · syntax highlighting |
 | **Diagrams** | Every Mermaid type (flowchart, sequence, gantt, ER, state, class, pie, mindmap, timeline, xychart…), themed to match the document |
 | **Audience** | `:::agent` (instructions for AI) · `:::human` (people only) · `## Heading {agent=skip}` |
 | **Safety** | No scripts, whitelisted CSS values, sandboxed file embeds and includes, strict Mermaid |

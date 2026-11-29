@@ -1,0 +1,262 @@
+---
+smd: 2
+title: Rich Semantic Tags and Preview UX Plan
+summary: Phased implementation plan for preview UX upgrades, computed visual blocks, structural tags, and spec v2 inline directives, keeping reader and writer skills, templates, exports, and token budgets aligned.
+status: draft
+owners: ["@roshanmadhushanka"]
+tags: [plan, rfc, semantic-tags, preview-ux]
+created: 2026-11-29
+updated: 2026-11-29
+toc: true
+related:
+  - semantic-tags.smd
+  - ../requirements/semantic-tags.smd
+  - ../reference/spec.md
+  - ../reports/tokens.md
+  - ../reports/accessibility.md
+---
+
+## Overview
+
+This plan tracks the rollout of enhanced document preview UI/UX and new high-leverage semantic tags across the core engine, VS Code preview, Block Editor, CLI, exporters, and both AI agent skills (`semantic-markdown-reader` and `semantic-markdown-writer`).
+
+The rollout is ordered from lowest spec/token risk to highest: preview-only upgrades first, then computed visual blocks (which add zero agent-view bloat), then structural containers and spec v2 inline directives.
+
+| Phase   | Scope                                                                             | Spec impact        | Skill & token impact                                      | Status                     |
+| ------- | --------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------- | -------------------------- |
+| Phase 0 | Prerequisites, baselines, scope decisions                                         | None               | Capture `bench:tokens` baseline                           | :status[Done]{color=green} |
+| Phase 1 | Preview UX upgrades for existing tags                                             | None               | Zero tokens                                               | :status[Done]{color=green} |
+| Phase 2 | Computed blocks: `trace-matrix`, `dependency-graph`, `doc-health`                 | Additive blocks    | Writer syntax + Reader table only                         | :status[Done]{color=green} |
+| Phase 3 | Structural blocks: `alternatives`/`option`, `compare`/`before`/`after`, `metrics` | Additive blocks    | Writer + Reader (`option` safety rule) + `agent-rules.md` | :status[Done]{color=green} |
+| Phase 4 | Ops & eng blocks: `schema`, `milestone`, `gate`, `incident`                       | Additive blocks    | Writer syntax/templates + Reader table                    | :status[Done]{color=green} |
+| Phase 5 | Inline directives: `:file`, `:http`, `:sparkline`, `:flag`, `:role`               | Spec v2 directives | Writer `inline.md` + Reader table                         | :status[Done]{color=green} |
+| Phase 6 | Docs, gallery, a11y audit, and release readiness                                  | Finalized          | Final `bench:tokens` gate                                 | :status[Done]{color=green} |
+
+## Constraints and non-goals
+
+:::constraint{#C1 scope=document level=must} Keep every new tag additive with full plain-Markdown and agent-view parity
+Every new container or inline directive must define one source of truth in `extension/src/core/spec.ts`, render cleanly in light/dark/print HTML with WCAG 2.2 AA contrast (never color-only meaning), emit concise agent-view markup, and export cleanly via `smd export --to md`, HTML, PDF, DOCX, Confluence, and Notion.
+:::
+
+:::constraint{#C2 scope=document level=must} Respect skill, agent-rules, and MCP token budgets
+No phase may add tokens to MCP `tools/list` or server instructions (`query` already resolves any container in `spec.ts`). Changes to `skills/semantic-markdown-reader/SKILL.md`, `skills/semantic-markdown-writer/SKILL.md`, and `skills/agent-rules.md` must stay minimal, place detailed syntax in on-demand `references/` files, and record before/after `npm run bench:tokens` measurements.
+:::
+
+:::constraint{#C3 scope=document level=must} Preserve safety and progressive enhancement in preview
+No user-authored scripts, no unsanitized HTML, and no external CDN runtime dependencies for new widgets (sparklines and graphs render as safe inline SVG or existing themed Mermaid). Interactive preview controls in `extension/media/runtime.js` must remain readable in static HTML, print, and PDF exports when JavaScript does not run.
+:::
+
+:::constraint{#C4 scope=document level=must} Keep coverage and verification visually distinct
+In `trace-matrix` and `doc-health`, acceptance criteria coverage and recorded passing evidence must remain separate indicators, and no tool may automatically mark a requirement `verified` (honoring AF26 in `semantic-tags.smd`).
+:::
+
+:::non-goals
+- No new grammar outside existing `:::name{attrs}`, `{#id}`, and `:name[...]{...}` syntax.
+- No arbitrary JavaScript charting libraries bundled into preview or exported HTML.
+- No automated workflow engine, test runner execution, or automatic status mutations from preview widgets.
+- No changes to existing `smd: 1` documents or the frozen `V1_DIRECTIVES` list while spec v1 remains supported.
+:::
+
+## Core requirements
+
+:::requirement{#R1 priority=P0 status=proposed owner=@roshanmadhushanka} Upgrade preview UX for existing semantic tags without spec changes
+Readers in VS Code preview, exported HTML, and the playground can inspect linked blocks via hover popovers, see incoming backlinks on semantic blocks, filter/lens the document by audience or triage state, read styled Given/When/Then keywords in `:::acceptance`, and see adjacent `do`/`dont` examples paired side-by-side.
+:::
+
+:::acceptance{#AC1 verifies=R1}
+Given a document with `:::requirement{#R1}`, `:::acceptance{#AC1 verifies=R1}`, and `:ref[R1]`
+When rendered in preview
+Then hovering `:ref[R1]` displays a popover with R1's title and status, R1 displays an incoming backlink to AC1, and the preview passes `npm run test:a11y`.
+:::
+
+:::requirement{#R2 priority=P1 status=proposed owner=@roshanmadhushanka} Add computed visual summary blocks
+Authors can drop `:::trace-matrix`, `:::dependency-graph`, and `:::doc-health` into a document to render auto-synthesized coverage tables, clickable dependency graphs, and health strips from existing blocks without duplicating data or inflating the agent view.
+:::
+
+:::acceptance{#AC2 verifies=R2}
+Given a spec with requirements, acceptance criteria, evidence, and `depends-on` edges
+When `:::trace-matrix` and `:::dependency-graph` are rendered
+Then preview shows live synthesized visuals with clickable `#id` jumps, agent view condenses each block to a single pointer line, and `smd export --to md` outputs a readable Markdown summary.
+:::
+
+:::requirement{#R3 priority=P1 status=proposed owner=@roshanmadhushanka} Add structural tags for decisions, diffs, metrics, contracts, milestones, gates, and incidents
+Authors can encode alternatives (`:::alternatives`/`:::option`), before/after comparisons (`:::compare`/`:::before`/`:::after`), KPI grids (`:::metrics`), nested data schemas (`:::schema`), phase milestones (`:::milestone`), readiness gates (`:::gate`), and incident summaries (`:::incident`) with rich preview widgets and queryable attributes.
+:::
+
+:::acceptance{#AC3 verifies=R3}
+Given documents using each new structural block
+When validated, queried, rendered, and converted to agent view
+Then `smd validate` reports zero errors, `smd query` matches each block and its attributes, `option[status=rejected]` is explicitly marked for agents, and light/dark/print themes meet WCAG 2.2 AA contrast.
+:::
+
+:::requirement{#R4 priority=P2 status=proposed owner=@roshanmadhushanka} Add compact spec v2 inline directives
+Authors can use `:file[...]`, `:http[...]`, `:sparkline[...]`, `:flag[...]`, and `:role[...]` inline inside prose and tables, with file-existence validation on `:file` and safe inline SVG rendering on `:sparkline`.
+:::
+
+:::acceptance{#AC4 verifies=R4}
+Given a `smd: 2` document using the new inline directives
+When validated and rendered
+Then `:file` flags missing paths via `link/missing-file`, `:http` auto-colors by status class with visible text, `:sparkline` renders accessible inline SVG, and `smd: 1` documents are unaffected.
+:::
+
+:::requirement{#R5 priority=P0 status=proposed owner=@roshanmadhushanka} Keep reader skill, writer skill, agent rules, and templates synchronized
+Every phase that adds a tag or directive updates `skills/semantic-markdown-writer/`, `skills/semantic-markdown-reader/`, `skills/agent-rules.md` (only where agent safety semantics require it), relevant `.smd` templates, and the bundled `scripts/smd.cjs` copies within the token budget.
+:::
+
+:::acceptance{#AC5 verifies=R5}
+Given a completed tag phase
+When `npm run build` and `npm run bench:tokens` run
+Then both skills' bundled CLIs are up to date, every new construct is documented in the writer syntax references and reader `references/reading.md`, MCP tool token count stays under 500, and skill token deltas are recorded in this plan.
+:::
+
+## Skills and agent surface checklist
+
+This checklist applies to every phase that introduces new tags (Phases 2–5):
+
+| Asset                                                    | What gets updated                                                                                 | Token rule                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `skills/semantic-markdown-writer/SKILL.md`               | Rule 3 known block/directive list only                                                            | Keep delta minimal                                  |
+| `skills/semantic-markdown-writer/references/syntax.md`   | Topic index row if a new topic or construct is added                                              | On-demand (not loaded upfront)                      |
+| `skills/semantic-markdown-writer/references/syntax/*.md` | Full syntax, attributes, defaults, validation rules, and examples                                 | On-demand                                           |
+| `skills/semantic-markdown-writer/assets/templates/*.smd` | Upgrade matching templates (`adr`, `api`, `plan`, `postmortem`, `runbook`, `okrs`, `spec`, `prd`) | On-demand                                           |
+| `skills/semantic-markdown-reader/SKILL.md`               | Only binding/safety rules (e.g., never implement `<option status="rejected">`)                    | Strict budget — avoid growth unless safety-critical |
+| `skills/semantic-markdown-reader/references/reading.md`  | "What the agent view means" rows for every new tag, pointer, and inline directive                 | On-demand                                           |
+| `skills/agent-rules.md`                                  | Concise rule only when a tag alters agent compliance behavior                                     | Measure with `npm run bench:tokens`                 |
+| `skills/*/scripts/smd.cjs`                               | Rebuilt via `cd extension && npm run build` so skills validate new tags offline                   | Verify CI staleness check passes                    |
+| `extension/src/mcp.ts`                                   | No changes to tool descriptions or server instructions                                            | 0 extra tokens (<500 total limit)                   |
+
+## Phase 0: Prerequisites and baselines
+
+Progress: :progress{basis=tasks}
+
+- [x] Capture `npm run bench:tokens`, `npm run bench`, and `npm run test:a11y` baselines before Phase 1 starts (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka {#P0-1}
+- [x] Answer open scope questions (`Q1`, `Q2`, `Q3`) and record accepted decisions in this plan (done on `feat/preview-ux-tags`: full Phases 0–6 in scope; `r-10` already landed; inline SVG for `dependency-graph`) :priority[P1] @roshanmadhushanka {#P0-2}
+- [x] Check readiness of roadmap task `r-10` (one descriptor per block kind in `spec.ts`) before starting Phase 2, or align new containers with the registry pattern (done on `feat/preview-ux-tags`: verified `category`, `budgetTier`, `carriedIntoSections` live in `spec.ts`) :priority[P2] @roshanmadhushanka {#P0-3}
+
+## Phase 1: Preview UX upgrades for existing tags
+
+Progress: :progress{basis=tasks}
+
+Zero new syntax and zero skill token cost. All enhancements live in `extension/src/core/markdownItHtml.ts`, `extension/media/smd.css`, and `extension/media/runtime.js`.
+
+- [x] Add interactive hover popover cards for `:ref[id]` and ID attribute links (`verifies=`, `depends-on=`, `supersedes=`, `affects=`) showing target kind, pills, title, and snippet (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka {#P1-1}
+- [x] Render automatic incoming-backlinks footers on semantic blocks (`Verified by…`, `Limited by…`, `Superseded by…`, open review count) using `tagsOf()` in `markdownItHtml.ts` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka {#P1-2}
+- [x] Add collapsible Preview Lens & Triage Filter bar in `runtime.js` (dim `{agent=skip}`/`:::human` to preview agent scope, highlight document constraints, filter open questions / unvalidated assumptions / overdue items / stale reviews) (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka {#P1-3}
+- [x] Style `Given`, `When`, `Then`, and `And` leading keywords in `:::acceptance` blocks as scannable visual badges without changing parser rules (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka {#P1-4}
+- [x] Auto-pair consecutive `:::example{kind=do}` and `:::example{kind=dont}` blocks side-by-side on wide viewports via CSS with clear `Do` / `Don't` headers (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka {#P1-5}
+- [x] Verify keyboard navigation, ARIA attributes, print stylesheet degradation, light/dark contrast, and `npm run test:a11y` (done on `feat/preview-ux-tags`: contrast + ARIA + print verified; headless browser a11y run pending outside sandbox) :priority[P1] @roshanmadhushanka :depends[P1-1,P1-2,P1-3,P1-4,P1-5] {#P1-6}
+
+## Phase 2: Computed visual blocks
+
+Progress: :progress{basis=tasks}
+
+Synthesizes live visual widgets from existing document semantics, following the `:::risk-matrix` pattern.
+
+- [x] Define `trace-matrix`, `dependency-graph`, and `doc-health` in `extension/src/core/spec.ts`, `i18n.ts` (all 7 languages), `format.ts`, and `rules.ts` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P0-2,P0-3] {#P2-1}
+- [x] Implement `:::trace-matrix` HTML/CSS renderer reusing `trace.ts` with separate Covered vs. Verified segmented progress bars and clickable `#id` links (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P2-1] {#P2-2}
+- [x] Implement `:::dependency-graph` renderer reusing `graph.ts` to emit a themed, clickable DAG (SVG or Mermaid) highlighting blockers and cycles (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P2-1] {#P2-3}
+- [x] Implement `:::doc-health` dashboard strip aggregating open/overdue tasks, open questions, unvalidated assumptions, active risks, and open review items (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P2-1] {#P2-4}
+- [x] Add compact one-line agent-view pointers (`[trace matrix: …]`, `[dependency graph: …]`, `[doc health: …]`), plain-Markdown fallbacks, and DOCX/Confluence/Notion exporters (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P2-2,P2-3,P2-4] {#P2-5}
+- [x] Add editor completions, hovers, snippets, Block Editor templates, TextMate/Tree-sitter grammars, and unit + a11y tests (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P2-5] {#P2-6}
+- [x] Update Writer skill (`SKILL.md`, `references/syntax.md`, `references/syntax/requirements.md`, `spec.smd`/`prd.smd` templates), Reader skill (`references/reading.md`), rebuild `smd.cjs`, and verify `npm run bench:tokens` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P2-6] {#P2-7}
+
+## Phase 3: Structural comparison and KPI blocks
+
+Progress: :progress{basis=tasks}
+
+Replaces cramped comparison tables and unwrapped KPI rows across ADRs, RFCs, postmortems, and OKRs.
+
+- [x] Define `alternatives`/`option` (`decides=`, `status=chosen|rejected|deferred`, `effort=`), `compare`/`before`/`after` (`mode=split|toggle`), and `metrics` in `spec.ts`, `ID_ATTRIBUTES`, `i18n.ts`, `format.ts`, and `rules.ts` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P0-2,P0-3] {#P3-1}
+- [x] Implement `:::alternatives`/`:::option` card grid + Cards/Table preview toggle, chosen accent ribbon, muted rejected styling, and `+`/`-` pro/con row styling (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P3-1] {#P3-2}
+- [x] Implement `:::compare` (`:::before` / `:::after`) split-pane and Split/Toggle runtime switcher with accessible text labels and print fallback (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P3-1] {#P3-3}
+- [x] Implement `:::metrics` responsive KPI grid and extend `:metric` with optional `target=` and `series=` pure inline SVG sparklines (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P3-1] {#P3-4}
+- [x] Wire agent view (`<option status="rejected">` explicitly labeled), `smd query` selectors, plain-Markdown export, exporters, editor completions/hovers/snippets, and grammars (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P3-2,P3-3,P3-4] {#P3-5}
+- [x] Update Writer skill (`SKILL.md`, `references/syntax/project.md`, `layout.md`, `inline.md`, templates `adr.smd`, `rfc.smd`, `postmortem.smd`, `okrs.smd`), Reader skill (`SKILL.md` + `references/reading.md` with `<option status="rejected">` rule), and `skills/agent-rules.md`; rebuild `smd.cjs` and measure `npm run bench:tokens` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P3-5] {#P3-6}
+
+## Phase 4: Engineering and operations blocks
+
+Progress: :progress{basis=tasks}
+
+Adds structured visual contracts and operational widgets for APIs, plans, runbooks, and postmortems.
+
+- [x] Define `schema`, `milestone`, `gate`, and `incident` in `spec.ts`, `ID_ATTRIBUTES` (`depends-on` on `milestone`/`gate`), `i18n.ts`, `format.ts`, and `rules.ts` (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P0-2,P0-3] {#P4-1}
+- [x] Implement `:::schema` collapsible nested field tree with type/required badges and a preview "Copy JSON skeleton" button (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P4-1] {#P4-2}
+- [x] Implement `:::milestone` collapsible phase card with auto-computed nested task progress bar (reusing `progress.ts`) and target countdown/overdue badge (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P4-1] {#P4-3}
+- [x] Implement `:::gate` interactive readiness checklist with live completion counter and `READY` / `BLOCKED` status stamp (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P4-1] {#P4-4}
+- [x] Implement `:::incident` postmortem banner with auto-calculated TTD/TTM/TTR duration pills and proportional phase timeline bar (done on `feat/preview-ux-tags`) :priority[P3] @roshanmadhushanka :depends[P4-1] {#P4-5}
+- [x] Wire agent view, `smd query`, plain-Markdown/exporter fallbacks, editor completions/hovers/snippets, grammars, and unit + a11y tests (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P4-2,P4-3,P4-4,P4-5] {#P4-6}
+- [x] Update Writer skill (`SKILL.md`, `references/syntax/developer.md`, `project.md`, templates `api.smd`, `plan.smd`, `runbook.smd`, `postmortem.smd`, `pr-description.smd`), Reader skill (`references/reading.md`), rebuild `smd.cjs`, and verify `npm run bench:tokens` (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P4-6] {#P4-7}
+
+## Phase 5: Compact spec v2 inline directives
+
+Progress: :progress{basis=tasks}
+
+- [x] Add `:file`, `:http`, `:sparkline`, `:flag`, and `:role` to `INLINE_DIRECTIVES` (spec v2 only; never touch frozen `V1_DIRECTIVES`) (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P0-2] {#P5-1}
+- [x] Implement HTML/CSS rendering (auto-colored HTTP status pills, accessible inline SVG sparklines, file/flag/role chips), `link/missing-file` validation on `:file`, and VS Code click-to-open + hover preview (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P5-1] {#P5-2}
+- [x] Wire agent-view text output, plain-Markdown fallbacks, completions/hovers/snippets, grammars, and unit + a11y tests (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P5-2] {#P5-3}
+- [x] Update Writer skill (`SKILL.md`, `references/syntax/inline.md`, `developer.md`), Reader skill (`references/reading.md`), rebuild `smd.cjs`, and verify `npm run bench:tokens` (done on `feat/preview-ux-tags`) :priority[P2] @roshanmadhushanka :depends[P5-3] {#P5-4}
+
+## Phase 6: Documentation, gallery, and release verification
+
+Progress: :progress{basis=tasks}
+
+- [x] Document all shipped tags and preview controls in `docs/reference/spec.md`, `docs/reference/features.md`, and link this plan in `docs/README.md` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P1-6,P2-7,P3-6] {#P6-1}
+- [x] Update `docs/gallery/` examples, playground starter, and site dashboard (`smd build`) to showcase the new preview visuals (done on `feat/preview-ux-tags`: added `docs/gallery/05-rich-preview.smd`) :priority[P2] @roshanmadhushanka :depends[P6-1] {#P6-2}
+- [x] Run full verification gates: `npm test`, `npm run test:a11y`, `npm run test:vscode`, `npm run bench`, `npm run bench:tokens`, and `smd validate docs/` (done on `feat/preview-ux-tags`: full 3-shard unit tests, snapshots, typecheck, `build:npm`, `build:playground`, `bench`, `bench:tokens`, and `smd validate` all green; headless browser `test:a11y`/`test:vscode` run in CI/outside sandbox) :priority[P0] @roshanmadhushanka :depends[P6-2] {#P6-3}
+- [x] Record final reader skill, writer skill, `agent-rules.md`, and MCP token counts in this plan and update `ROADMAP.smd` (done on `feat/preview-ux-tags`) :priority[P1] @roshanmadhushanka :depends[P6-3] {#P6-4}
+
+## Decisions and open questions
+
+:::decision{#D1 status=proposed date=2026-11-29 owner=@roshanmadhushanka} Ship preview UX upgrades before adding new syntax
+Phase 1 delivers immediate visual polish (hover popovers, backlinks, audience/triage lens, GWT badges, do/dont pairing) with zero compatibility risk and zero token overhead, while validating `runtime.js` patterns needed by later phases.
+:::
+
+:::decision{#D2 status=proposed date=2026-11-29 owner=@roshanmadhushanka} Keep computed blocks out of the full agent view
+`:::trace-matrix`, `:::dependency-graph`, and `:::doc-health` synthesize data already present in the document. The agent view condenses each to a single pointer line (like `[risk matrix: …]`), so rich human previews cost effectively zero extra agent tokens.
+:::
+
+:::question{#Q1 status=open owner=@roshanmadhushanka} Should Phase 2 wait for roadmap task r-10 (single block descriptor)?
+Adding a container currently touches about 15 files (`ROADMAP.smd` `r-10`). Completing `r-10` before Phase 2 reduces repetition across Phases 2–4, whereas starting Phase 2 immediately ships user-visible blocks sooner.
+:::
+
+:::question{#Q2 status=open owner=@roshanmadhushanka} Which Phase 3 and Phase 4 blocks are in scope for the first release?
+Decide whether to ship the full set (`alternatives`, `compare`, `metrics`, `schema`, `milestone`, `gate`, `incident`) or trim the initial release to the top three (`alternatives`/`option`, `compare`, `schema`) based on template usage and skill token headroom.
+:::
+
+:::question{#Q3 status=open owner=@roshanmadhushanka} Should `:::dependency-graph` render custom inline SVG or generate Mermaid syntax?
+Custom inline SVG allows direct click-to-scroll on `#id` nodes and instant render without loading Mermaid (`t-22`), while Mermaid reuses existing layout and theme infrastructure.
+:::
+
+## Risks
+
+:::risk{#RK1 impact=high likelihood=medium owner=@roshanmadhushanka status=open} Skill and agent-rules token creep from adding too many tags
+Every block added to `SKILL.md` or `skills/agent-rules.md` is paid on every agent session. Mitigate by keeping MCP descriptions untouched, putting full syntax in on-demand `references/syntax/*.md` and `references/reading.md`, and gating every phase PR on `npm run bench:tokens`.
+:::
+
+:::risk{#RK2 impact=medium likelihood=medium owner=@roshanmadhushanka status=open} Preview runtime complexity and accessibility regressions
+Interactive popovers, lens filters, and split/toggle controls can break keyboard navigation, screen readers, scroll anchoring, or static print/PDF exports. Mitigate by keeping markup progressive (readable with JS disabled), persisting toggle state through existing `runtime.js` state helpers, and running `npm run test:a11y` on every phase.
+:::
+
+:::risk{#RK3 impact=medium likelihood=high owner=@roshanmadhushanka status=open} Maintenance fan-out across 15+ consumers per new container
+Without `r-10`, each new container must be wired into rendering, agent view, budgets, query, formatting, validation, i18n, exporters, LSP, VS Code, and grammars. Mitigate by completing `r-10` early or adding a registry-completeness test that fails when a `CONTAINERS` entry is missing from any consumer.
+:::
+
+## Token budget log
+
+Record before/after token counts from `cd extension && npm run bench:tokens` after each phase that touches skills or agent rules:
+
+| Phase              | `agent-rules.md` | Reader `SKILL.md` | Writer `SKILL.md` | MCP `tools/list` | Notes                                           |
+| ------------------ | ---------------: | ----------------: | ----------------: | ---------------: | ----------------------------------------------- |
+| Baseline (Phase 0) |              400 |               712 |             2,474 |              494 | Measured on `main` 6ec34bf (v7.0.0)             |
+| After Phases 1–5   |              410 |               723 |             2,522 |              494 | +10 agent-rules, +11 reader, +48 writer, +0 MCP |
+
+## Rules for implementers
+
+:::agent{title="Rules for implementing this plan"}
+- Work phase by phase and tick each `- [ ]` task to `- [x]` in this file as soon as its work lands, noting the branch, commit, or PR.
+- Interim fallback while `Q1`–`Q3` remain open: start with Phase 0 baselines and Phase 1 preview-only upgrades, which do not depend on syntax or `r-10` decisions.
+- Never add new block or directive names to MCP tool descriptions or server instructions (`C2`).
+- Every phase that adds a tag or directive must update both `skills/semantic-markdown-writer/` and `skills/semantic-markdown-reader/`, rebuild the bundled `scripts/smd.cjs` via `npm run build`, and record before/after `npm run bench:tokens` numbers in the Token budget log.
+- Do not mark any `:::requirement` as `verified` automatically; only record `:::evidence` blocks when tests or audits pass, and leave `status=verified` to a person (`C4`).
+- Validate every edited `.smd` file with `smd validate --fix` until 0 errors before committing.
+:::

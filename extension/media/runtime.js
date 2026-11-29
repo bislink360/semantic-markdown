@@ -231,9 +231,27 @@
     }
   }
 
+  /** Leading Given/When/Then/And/But keyword of an acceptance line, or null. */
+  function gwtKeyword(text) {
+    const m = /^(\s*)(Given|When|Then|And|But)(\s+)/.exec(String(text || ''));
+    return m ? { lead: m[1], word: m[2], kind: m[2].toLowerCase(), rest: text.slice(m[0].length), space: m[3] } : null;
+  }
+
+  /** Keep a fixed popover box inside viewport bounds. */
+  function clampPopoverPos(rect, width, height, viewW, viewH) {
+    const gap = 8;
+    const left = Math.max(gap, Math.min(rect.left, viewW - width - gap));
+    const below = rect.bottom + gap;
+    const top = (below + height <= viewH - gap) ? below : Math.max(gap, rect.top - height - gap);
+    return { left: Math.round(left), top: Math.round(top) };
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
-      module.exports = { fragmentId, mapLine, mapAnchor, newerPlace, pickAnchor, findLine, stableKeys, carryState, lruCache, diagramKey, diagramTitle, diagramName, tabKeyTarget, buildTabs, uiLabel };
+      module.exports = {
+        fragmentId, gwtKeyword, clampPopoverPos,
+        mapLine, mapAnchor, newerPlace, pickAnchor, findLine, stableKeys, carryState, lruCache, diagramKey, diagramTitle, diagramName, tabKeyTarget, buildTabs, uiLabel,
+      };
     }
     return;
   }
@@ -252,7 +270,7 @@
   // UI state kept across re-renders (and, in VS Code, across the panel being hidden):
   // active tab per tab group and user-toggled <details>, keyed by content, not position.
   const saved = (vscode && vscode.getState()) || {};
-  const ui = { tabs: saved.tabs || {}, open: saved.open || {} };
+  const ui = { tabs: saved.tabs || {}, open: saved.open || {}, lens: saved.lens || 'all' };
   // State the page's other scripts keep with the runtime's (setState() replaces the whole state).
   let appState = saved.app;
   // Where the page is: the anchor at the top of the viewport (null at the very top) and the document
@@ -275,7 +293,9 @@
       return;
     }
     const at = place || { anchor: null, version: pageVersion };
-    vscode.setState(withApp({ anchor: at.anchor, version: at.version, tabs: ui.tabs, open: ui.open }));
+    const next = { anchor: at.anchor, version: at.version, tabs: ui.tabs, open: ui.open };
+    if (ui.lens && ui.lens !== 'all') next.lens = ui.lens;
+    vscode.setState(withApp(next));
     // The extension keeps a copy for a page that comes back without its state, and drops the edits this place includes.
     vscode.postMessage({ type: 'position', anchor: at.anchor, version: at.version });
   }
@@ -598,12 +618,401 @@
     keepAnchor(a, renderDiagrams(document, heights));
   }
 
+  // ---------- Phase 1 preview UX: GWT badges, do/dont pairing, ref popovers, lens bar ----------
+
+  /** Style leading Given/When/Then/And/But keywords in :::acceptance bodies without altering source or parser rules. */
+  function initAcceptanceGwt(scope) {
+    (scope || document).querySelectorAll('.smd-acceptance .smd-block-body p, .smd-acceptance .smd-block-body li').forEach((el) => {
+      if (el.dataset.smdGwtDone) return;
+      el.dataset.smdGwtDone = '1';
+      let lineStart = true;
+      const nodes = Array.from(el.childNodes);
+      for (const node of nodes) {
+        if (node.nodeType === 1 && node.tagName === 'BR') { lineStart = true; continue; }
+        if (node.nodeType !== 3) { lineStart = false; continue; }
+        const raw = node.nodeValue || '';
+        const lines = raw.split('\n');
+        let changed = false;
+        const frag = document.createDocumentFragment();
+        lines.forEach((line, idx) => {
+          if (idx > 0) { frag.appendChild(document.createTextNode('\n')); lineStart = true; }
+          const kw = lineStart ? gwtKeyword(line) : null;
+          if (kw) {
+            changed = true;
+            if (kw.lead) frag.appendChild(document.createTextNode(kw.lead));
+            const span = document.createElement('span');
+            span.className = 'smd-gwt smd-gwt-' + (kw.kind === 'but' ? 'and' : kw.kind);
+            span.textContent = kw.word;
+            frag.appendChild(span);
+            frag.appendChild(document.createTextNode(kw.space + kw.rest));
+            lineStart = false;
+          } else {
+            frag.appendChild(document.createTextNode(line));
+            if (line.trim()) lineStart = false;
+          }
+        });
+        if (changed && node.parentNode) node.parentNode.replaceChild(frag, node);
+      }
+    });
+  }
+
+  /** Wrap adjacent :::example{kind=do} and :::example{kind=dont} siblings side-by-side on wide viewports. */
+  function initExamplePairs(scope) {
+    (scope || document).querySelectorAll('.smd-example-do, .smd-example-dont').forEach((el) => {
+      if (!el.parentElement || el.parentElement.classList.contains('smd-example-pair')) return;
+      const next = el.nextElementSibling;
+      if (!next) return;
+      const isPair =
+        (el.classList.contains('smd-example-do') && next.classList.contains('smd-example-dont')) ||
+        (el.classList.contains('smd-example-dont') && next.classList.contains('smd-example-do'));
+      if (!isPair) return;
+      const pair = document.createElement('div');
+      pair.className = 'smd-example-pair';
+      el.parentElement.insertBefore(pair, el);
+      pair.appendChild(el);
+      pair.appendChild(next);
+    });
+  }
+
+  /** Mark sibling nodes inside an {agent=skip} heading section so the preview lens can dim the whole section. */
+  function markSkipSections(root) {
+    root.querySelectorAll('[data-smd-skip-section]').forEach((el) => el.removeAttribute('data-smd-skip-section'));
+    root.querySelectorAll('h1[data-agent="skip"], h2[data-agent="skip"], h3[data-agent="skip"], h4[data-agent="skip"], h5[data-agent="skip"], h6[data-agent="skip"]').forEach((h) => {
+      const level = Number(h.tagName.slice(1));
+      h.setAttribute('data-smd-skip-section', 'true');
+      let sib = h.nextElementSibling;
+      while (sib) {
+        if (/^H[1-6]$/.test(sib.tagName) && Number(sib.tagName.slice(1)) <= level) break;
+        sib.setAttribute('data-smd-skip-section', 'true');
+        sib = sib.nextElementSibling;
+      }
+    });
+  }
+
+  /** Mark triage-relevant items for the Open & overdue lens. */
+  function markTriageItems(root) {
+    root.querySelectorAll('[data-smd-triage]').forEach((el) => el.removeAttribute('data-smd-triage'));
+    const selector = [
+      '.smd-callout-question:not(:has(.smd-pill-status-answered)):not(:has(.smd-pill-status-incorporated)):not(:has(.smd-pill-status-withdrawn))',
+      '.smd-assumption-unvalidated',
+      '.smd-evidence-fail',
+      '.smd-limitation-open',
+      '.smd-review-open',
+      '.smd-review-stale',
+      '.smd-gate-blocked',
+      '.smd-task:has(.smd-due-overdue)',
+      '.smd-due-overdue',
+    ].join(', ');
+    try {
+      root.querySelectorAll(selector).forEach((el) => el.setAttribute('data-smd-triage', 'true'));
+    } catch {
+      // Fallback for engines without :has()
+      root.querySelectorAll('.smd-callout-question, .smd-assumption-unvalidated, .smd-evidence-fail, .smd-limitation-open, .smd-review-open, .smd-review-stale, .smd-due-overdue').forEach((el) => el.setAttribute('data-smd-triage', 'true'));
+    }
+  }
+
+  function applyLens(root, lens) {
+    ui.lens = lens || 'all';
+    if (ui.lens === 'all') root.removeAttribute('data-smd-lens');
+    else root.setAttribute('data-smd-lens', ui.lens);
+    const bar = root.querySelector('.smd-lens-bar');
+    if (bar) {
+      bar.querySelectorAll('button[data-lens]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-lens') === ui.lens));
+      });
+    }
+  }
+
+  /** Collapsible preview lens bar (only in preview mode, only when semantic/audience/triage cues exist). */
+  function initLensBar(scope) {
+    if (!isPreview) return;
+    const host = scope || document;
+    const docs = host.querySelectorAll ? host.querySelectorAll('.smd-doc') : [];
+    const root = docs[0] || (document.querySelectorAll ? document.querySelectorAll('.smd-doc')[0] : null);
+    if (!root || typeof root.querySelector !== 'function') return;
+    markSkipSections(root);
+    markTriageItems(root);
+    const hasCues = root.querySelector('.smd-human, [data-smd-skip-section], .smd-agent, .smd-constraint, .smd-non-goals, .smd-callout-danger, [data-smd-triage]');
+    const existing = root.querySelector('.smd-lens-bar');
+    if (!hasCues) {
+      if (existing) existing.remove();
+      root.removeAttribute('data-smd-lens');
+      return;
+    }
+    if (!existing) {
+      const bar = document.createElement('div');
+      bar.className = 'smd-lens-bar smd-u-no-print';
+      bar.setAttribute('role', 'toolbar');
+      bar.setAttribute('aria-label', 'Preview lens');
+      const labelEl = document.createElement('span');
+      labelEl.className = 'smd-lens-label';
+      labelEl.textContent = 'Lens';
+      bar.appendChild(labelEl);
+      const modes = [
+        ['all', 'All'],
+        ['agent', 'Agent scope'],
+        ['triage', 'Open & overdue'],
+        ['rules', 'Constraints & rules'],
+      ];
+      modes.forEach(([id, text]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'smd-lens-btn';
+        btn.setAttribute('data-lens', id);
+        btn.setAttribute('aria-pressed', String(ui.lens === id));
+        btn.textContent = text;
+        btn.addEventListener('click', () => {
+          applyLens(root, id);
+          saveState();
+          announce('Preview lens: ' + text);
+        });
+        bar.appendChild(btn);
+      });
+      const header = root.querySelector(':scope > .smd-doc-header');
+      if (header && header.nextSibling) root.insertBefore(bar, header.nextSibling);
+      else root.insertBefore(bar, root.firstChild);
+    }
+    applyLens(root, ui.lens);
+  }
+
+  /** Rich hover/focus popover card for internal :ref[id] and id-attribute links. */
+  let refPopover = null;
+  let refPopoverLink = null;
+  let refHideTimer = null;
+
+  function ensureRefPopover() {
+    if (refPopover && document.body.contains(refPopover)) return refPopover;
+    refPopover = document.createElement('div');
+    refPopover.id = 'smd-ref-popover';
+    refPopover.className = 'smd-ref-popover smd-u-no-print';
+    refPopover.setAttribute('role', 'tooltip');
+    refPopover.hidden = true;
+    document.body.appendChild(refPopover);
+    return refPopover;
+  }
+
+  function hideRefPopover() {
+    clearTimeout(refHideTimer);
+    if (refPopover) refPopover.hidden = true;
+    if (refPopoverLink) {
+      refPopoverLink.removeAttribute('aria-describedby');
+      refPopoverLink = null;
+    }
+  }
+
+  function showRefPopover(link) {
+    const href = link.getAttribute('href') || '';
+    if (!href.startsWith('#')) return;
+    const id = fragmentId(href.slice(1));
+    const target = id ? document.getElementById(id) : null;
+    if (!target) return;
+    const pop = ensureRefPopover();
+    const kind = target.querySelector('.smd-block-kind, .smd-decision-label, .smd-api-method')?.textContent?.trim()
+      || (/^H[1-6]$/.test(target.tagName) ? 'Section' : target.classList.contains('smd-risk') ? 'Risk' : '');
+    const title = target.querySelector('.smd-block-title, .smd-decision-title, .smd-risk-title, .smd-api-path, .smd-callout-title')?.textContent?.trim()
+      || (/^H[1-6]$/.test(target.tagName) ? target.textContent.trim() : '');
+    const bodyEl = target.querySelector('.smd-block-body, .smd-decision-body, .smd-risk-body, .smd-callout-body, .smd-api-body');
+    const bodyText = bodyEl ? bodyEl.textContent.replace(/\s+/g, ' ').trim() : '';
+    const snippet = bodyText.length > 180 ? bodyText.slice(0, 177) + '…' : bodyText;
+    const pills = Array.from(target.querySelectorAll(':scope > .smd-block-head .smd-pill, :scope > .smd-block-head .smd-priority, :scope > .smd-decision-head .smd-decision-status'))
+      .map((p) => p.textContent.trim()).filter(Boolean).slice(0, 3);
+    if (!title && !snippet) return;
+    clearTimeout(refHideTimer);
+    pop.innerHTML =
+      '<div class="smd-ref-popover-head">' +
+      (kind ? '<span class="smd-ref-popover-kind">' + escapeHtml(kind) + '</span>' : '') +
+      '<span class="smd-ref-popover-id">' + escapeHtml(id) + '</span>' +
+      pills.map((p) => '<span class="smd-ref-popover-pill">' + escapeHtml(p) + '</span>').join('') +
+      '</div>' +
+      (title ? '<div class="smd-ref-popover-title">' + escapeHtml(title) + '</div>' : '') +
+      (snippet ? '<div class="smd-ref-popover-body">' + escapeHtml(snippet) + '</div>' : '');
+    pop.hidden = false;
+    const linkRect = link.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const pos = clampPopoverPos(linkRect, popRect.width || 280, popRect.height || 96, window.innerWidth, window.innerHeight);
+    pop.style.left = pos.left + 'px';
+    pop.style.top = pos.top + 'px';
+    if (refPopoverLink && refPopoverLink !== link) refPopoverLink.removeAttribute('aria-describedby');
+    refPopoverLink = link;
+    link.setAttribute('aria-describedby', pop.id);
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a.smd-ref[href^="#"]') : null;
+    if (a) showRefPopover(a);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a.smd-ref[href^="#"]') : null;
+    if (a && a === refPopoverLink) refHideTimer = setTimeout(hideRefPopover, 120);
+  });
+  document.addEventListener('focusin', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a.smd-ref[href^="#"]') : null;
+    if (a) showRefPopover(a);
+  });
+  document.addEventListener('focusout', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a.smd-ref[href^="#"]') : null;
+    if (a && a === refPopoverLink) hideRefPopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && refPopover && !refPopover.hidden) hideRefPopover();
+  });
+
+  // ---------- Phases 3–4 preview widgets: alternatives, compare, schema JSON copy, live gate counters ----------
+
+  /** Style leading + / - pro/con list items inside :::option blocks and add a Cards/Table view toggle on ::::alternatives. */
+  function initAlternatives(scope) {
+    (scope || document).querySelectorAll('.smd-option .smd-block-body li').forEach((li) => {
+      if (li.dataset.smdProCon) return;
+      li.dataset.smdProCon = '1';
+      const txt = (li.textContent || '').trimStart();
+      if (txt.startsWith('+ ')) li.classList.add('smd-option-pro');
+      else if (txt.startsWith('- ') || txt.startsWith('− ')) li.classList.add('smd-option-con');
+    });
+    (scope || document).querySelectorAll('.smd-alternatives').forEach((alt) => {
+      const head = alt.querySelector && alt.querySelector(':scope > .smd-alternatives-head');
+      if (!head || head.querySelector('.smd-view-toggle')) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'smd-view-toggle smd-u-no-print';
+      btn.textContent = 'Table view';
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', () => {
+        const table = alt.classList.toggle('smd-alternatives-table');
+        btn.setAttribute('aria-pressed', String(table));
+        btn.textContent = table ? 'Card view' : 'Table view';
+      });
+      head.appendChild(btn);
+    });
+  }
+
+  /** Split / Toggle switcher on ::::compare containers. */
+  function initCompare(scope) {
+    (scope || document).querySelectorAll('.smd-compare').forEach((cmp) => {
+      if (cmp.querySelector && cmp.querySelector(':scope > .smd-compare-bar')) return;
+      const panes = Array.from(cmp.querySelectorAll(':scope > .smd-compare-panes > .smd-compare-pane'));
+      if (panes.length < 2) return;
+      const bar = document.createElement('div');
+      bar.className = 'smd-compare-bar smd-u-no-print';
+      const splitBtn = document.createElement('button');
+      splitBtn.type = 'button';
+      splitBtn.className = 'smd-compare-btn';
+      const setMode = (modeName, activeIdx) => {
+        cmp.classList.toggle('smd-compare-split', modeName === 'split');
+        cmp.classList.toggle('smd-compare-toggle', modeName === 'toggle');
+        splitBtn.textContent = modeName === 'split' ? 'Toggle view' : 'Split view';
+        splitBtn.setAttribute('aria-pressed', String(modeName === 'toggle'));
+        panes.forEach((p, idx) => p.classList.toggle('smd-compare-active', modeName === 'split' || idx === activeIdx));
+        bar.querySelectorAll('[data-pane]').forEach((b) => {
+          b.hidden = modeName === 'split';
+          b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-pane')) === activeIdx));
+        });
+      };
+      let active = 0;
+      panes.forEach((p, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'smd-compare-btn';
+        b.setAttribute('data-pane', String(idx));
+        b.textContent = p.getAttribute('data-title') || (idx === 0 ? 'Before' : 'After');
+        b.addEventListener('click', () => { active = idx; setMode('toggle', active); });
+        bar.appendChild(b);
+      });
+      splitBtn.addEventListener('click', () => {
+        const next = cmp.classList.contains('smd-compare-toggle') ? 'split' : 'toggle';
+        setMode(next, active);
+      });
+      bar.appendChild(splitBtn);
+      const panesEl = cmp.querySelector(':scope > .smd-compare-panes');
+      if (panesEl) cmp.insertBefore(bar, panesEl);
+      setMode(cmp.getAttribute('data-compare-mode') === 'toggle' ? 'toggle' : 'split', 0);
+    });
+  }
+
+  /** Build a JSON skeleton object from a nested UL inside :::schema. */
+  function schemaSkeleton(ul) {
+    const obj = {};
+    if (!ul) return obj;
+    Array.from(ul.children).forEach((li) => {
+      if (li.tagName !== 'LI') return;
+      const codes = Array.from(li.querySelectorAll(':scope > code, :scope > p > code')).map((c) => c.textContent.trim()).filter(Boolean);
+      const key = codes[0];
+      if (!key) return;
+      const type = (codes[1] || '').toLowerCase();
+      const childUl = li.querySelector(':scope > ul');
+      if (childUl) {
+        obj[key] = type.includes('array') || type.includes('[]') ? [schemaSkeleton(childUl)] : schemaSkeleton(childUl);
+      } else if (/int|num|float|double|decimal/.test(type)) {
+        obj[key] = 0;
+      } else if (/bool/.test(type)) {
+        obj[key] = false;
+      } else if (/array|\[\]/.test(type)) {
+        obj[key] = [];
+      } else if (/object|map|record/.test(type)) {
+        obj[key] = {};
+      } else {
+        obj[key] = '';
+      }
+    });
+    return obj;
+  }
+
+  function initSchemaWidgets(scope) {
+    (scope || document).querySelectorAll('.smd-schema').forEach((box) => {
+      const head = box.querySelector && box.querySelector(':scope > .smd-block-head');
+      const rootUl = box.querySelector && box.querySelector(':scope > .smd-block-body > ul');
+      if (!head || !rootUl || head.querySelector('.smd-schema-copy')) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'smd-view-toggle smd-schema-copy smd-u-no-print';
+      btn.textContent = 'Copy JSON';
+      btn.addEventListener('click', () => {
+        const json = JSON.stringify(schemaSkeleton(rootUl), null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(json).then(() => {
+            btn.textContent = 'Copied';
+            announce('JSON skeleton copied');
+            setTimeout(() => { btn.textContent = 'Copy JSON'; }, 1500);
+          }).catch(() => undefined);
+        }
+      });
+      head.appendChild(btn);
+    });
+  }
+
+  /** Live checkbox counter updates on :::gate containers in preview. */
+  function updateGateCounter(gate) {
+    const boxes = Array.from(gate.querySelectorAll('.smd-task-box'));
+    const counter = gate.querySelector && gate.querySelector(':scope > .smd-block-head .smd-gate-counter');
+    if (!counter || !boxes.length) return;
+    const checked = boxes.filter((b) => b.checked).length;
+    counter.textContent = checked + '/' + boxes.length;
+    counter.setAttribute('data-gate-checked', String(checked));
+    counter.setAttribute('data-gate-total', String(boxes.length));
+  }
+
+  function initGateCounters(scope) {
+    (scope || document).querySelectorAll('.smd-gate').forEach((gate) => {
+      if (gate.dataset.smdGateBound) return;
+      gate.dataset.smdGateBound = '1';
+      gate.addEventListener('change', (e) => {
+        if (e.target && e.target.classList && e.target.classList.contains('smd-task-box')) updateGateCounter(gate);
+      });
+    });
+  }
+
   /** Synchronous work (tabs, details, cached diagrams) is done when this returns; the promise settles after new diagrams render. */
   async function hydrate(scope, heights) {
     applyTheme();
     initTabs(scope);
     initDetails(scope);
     addCopyButtons(scope);
+    initAcceptanceGwt(scope);
+    initExamplePairs(scope);
+    initAlternatives(scope);
+    initCompare(scope);
+    initSchemaWidgets(scope);
+    initGateCounters(scope);
+    initLensBar(scope);
     refreshScrollers();
     await renderDiagrams(scope, heights);
     refreshScrollers();

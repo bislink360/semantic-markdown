@@ -145,6 +145,88 @@ export const EN = {
   'tag.affects': 'affects {ids}',
   'tag.since': 'since {version}',
   'tag.use': 'use {replacement}',
+  'backlinks.label': 'Referenced by',
+  'tag.verifiedBy': 'verified by {ids}',
+  'tag.supportedBy': 'supported by {ids}',
+  'tag.contradictedBy': 'contradicted by {ids}',
+  'tag.limitedBy': 'limited by {ids}',
+  'tag.openReviews': '{count} open review(s)',
+
+  // Computed visual blocks (Phase 2)
+  'traceMatrix.label': 'Traceability Matrix',
+  'traceMatrix.empty': 'No requirements found in this document.',
+  'traceMatrix.covered': 'Covered by acceptance',
+  'traceMatrix.verified': 'With passing evidence',
+  'traceMatrix.humanAccepted': 'Accepted',
+  'traceMatrix.colId': 'ID',
+  'traceMatrix.colRequirement': 'Requirement',
+  'traceMatrix.colStatus': 'Status',
+  'traceMatrix.colAcceptance': 'Acceptance',
+  'traceMatrix.colEvidence': 'Evidence',
+  'traceMatrix.colSignoff': 'Sign-off',
+  'traceMatrix.uncovered': 'Uncovered',
+  'traceMatrix.none': 'None',
+  'traceMatrix.outdated': 'outdated',
+  'traceMatrix.unsupported': 'unverified claim',
+  'traceMatrix.accepted': 'accepted',
+  'depGraph.label': 'Dependency Graph',
+  'depGraph.empty': 'No block dependencies found in this document.',
+  'depGraph.aria': 'Dependency graph with {nodes} block(s) and {edges} edge(s)',
+  'depGraph.cycles': '{count} cycle edge(s) detected',
+  'docHealth.label': 'Document Health',
+  'docHealth.tasks': 'Open tasks',
+  'docHealth.overdue': '{count} overdue',
+  'docHealth.questions': 'Open questions',
+  'docHealth.assumptions': 'Unvalidated assumptions',
+  'docHealth.risks': 'Open risks',
+  'docHealth.high': '{count} high/critical',
+  'docHealth.reviews': 'Open reviews',
+  'docHealth.stale': '{count} stale',
+  'docHealth.blockedGates': 'Blocked gates',
+
+  // Comparison & KPI blocks (Phase 3)
+  'alternatives.label': 'Alternatives',
+  'alternatives.decides': 'for {ids}',
+  'option.label': 'Option',
+  'option.effort': 'effort: {effort}',
+  'optionStatus.considered': 'considered',
+  'optionStatus.chosen': 'chosen',
+  'optionStatus.rejected': 'rejected',
+  'optionStatus.deferred': 'deferred',
+  'effort.low': 'low',
+  'effort.medium': 'medium',
+  'effort.high': 'high',
+  'compare.before': 'Before',
+  'compare.after': 'After',
+  'metric.target': 'target {target}',
+
+  // Engineering & ops blocks (Phase 4)
+  'schema.label': 'Schema',
+  'milestone.label': 'Milestone',
+  'milestone.target': 'target {date}',
+  'milestoneStatus.planned': 'planned',
+  'milestoneStatus.in-progress': 'in progress',
+  'milestoneStatus.completed': 'completed',
+  'milestoneStatus.at-risk': 'at risk',
+  'milestoneStatus.delayed': 'delayed',
+  'gate.label': 'Gate',
+  'gateStatus.open': 'open',
+  'gateStatus.ready': 'ready',
+  'gateStatus.blocked': 'blocked',
+  'gateStatus.waived': 'waived',
+  'incident.label': 'Incident',
+  'incident.commander': 'Commander {name}',
+  'incident.detected': 'Detected {time}',
+  'incident.mitigated': 'Mitigated {time}',
+  'incident.resolved': 'Resolved {time}',
+  'incident.ttm': 'TTM {duration}',
+  'incident.ttr': 'TTR {duration}',
+  'incidentStatus.active': 'active',
+  'incidentStatus.mitigated': 'mitigated',
+  'incidentStatus.resolved': 'resolved',
+
+  // Inline directives (Phase 5)
+  'sparkline.aria': 'Sparkline from {first} to {last} ({count} points)',
 
   // Inline directives
   'progress.label': 'Progress',
@@ -237,7 +319,8 @@ export type Messages = Readonly<Record<MessageKey, string>>;
  */
 export type TermGroup =
   'audience' | 'docStatus' | 'decisionStatus' | 'impact' | 'likelihood' | 'riskStatus' | 'priority' | 'trend' | 'tone' | 'color'
-  | 'requirementStatus' | 'constraintLevel' | 'assumptionStatus' | 'evidenceResult' | 'questionStatus' | 'exampleKind' | 'limitationStatus';
+  | 'requirementStatus' | 'constraintLevel' | 'assumptionStatus' | 'evidenceResult' | 'questionStatus' | 'exampleKind' | 'limitationStatus'
+  | 'optionStatus' | 'effort' | 'milestoneStatus' | 'gateStatus' | 'incidentStatus';
 
 /** The language when a document names none. */
 export const DEFAULT_LANG = 'en';

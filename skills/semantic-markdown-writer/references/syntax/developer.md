@@ -17,6 +17,20 @@ Part of the syntax reference (`../syntax.md` lists the topics).
 - `method` (required): GET · POST · PUT · PATCH · DELETE · HEAD · OPTIONS · WS · RPC · EVENT
 - `path` (required), `auth` (optional).
 
+## Data schemas
+
+```markdown
+:::schema{#Order format=json version=1} Order payload
+- `id` `string` :badge[required]{color=red} — UUID v4
+- `amount_cents` `int64` — Integer cents
+- `customer` `object`
+  - `email` `string` — Normalized lowercase
+:::
+```
+
+- `format`: json (default) · yaml · protobuf · graphql · sql · avro.
+- Preview renders nested lists as a guided field tree with a **Copy JSON** skeleton button.
+
 ## Code fences
 
 | Info | Effect |

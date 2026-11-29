@@ -44,3 +44,19 @@ Part of the syntax reference (`../syntax.md` lists the topics). Layout is for pe
 - `column` `width`: a percentage (`30%`) or a ratio (`2`).
 - `card` `accent`: a color.
 - `steps` and `timeline` style the list they wrap. In a timeline, `[x]` items show as done.
+
+## Before/after comparison
+
+```markdown
+::::compare{mode=split} Spec migration
+:::before{label="Spec v1"}
+Previous behavior.
+:::
+:::after{label="Spec v2"}
+New behavior.
+:::
+::::
+```
+
+- `before` and `after` must be directly inside `compare`.
+- `compare` `mode`: `split` (default, side-by-side) or `toggle` (switchable panes in preview; both print).

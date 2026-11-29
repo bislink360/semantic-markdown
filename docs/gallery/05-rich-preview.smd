@@ -1,0 +1,95 @@
+---
+smd: 2
+title: Rich Preview Showcase
+summary: Demonstrates computed visual blocks, option comparisons, before/after diffs, KPI grids with sparklines, schemas, milestones, gates, incidents, and spec v2 inline directives.
+status: approved
+owners: ["@roshanmadhushanka"]
+tags: [gallery, preview-ux]
+updated: 2026-11-29
+accent: indigo
+---
+
+:::doc-health Document Health
+:::
+
+## Requirements and traceability
+
+:::trace-matrix Coverage
+:::
+
+:::dependency-graph Dependencies
+:::
+
+:::requirement{#R1 priority=P0 status=accepted owner=@platform} Preserve plain-Markdown fallback
+Every semantic block exports cleanly without raw container fences.
+:::
+
+:::requirement{#R2 priority=P1 status=accepted owner=@platform depends-on=R1} Provide instant preview feedback
+Preview renders computed views and inline SVG without external chart libraries.
+:::
+
+:::acceptance{#AC1 verifies=R1}
+Given a document using rich semantic blocks
+When exported with `smd export --to md`
+Then no raw `:::` fences remain
+:::
+
+:::evidence{#E1 supports=R1 method=test result=pass date=2026-11-29 by=@ci} Unit suite green
+:::
+
+## Architecture decision and comparison
+
+:::decision{#D1 status=accepted date=2026-11-29 owner=@platform} Render dependency graphs as inline SVG
+Zero external runtime dependencies and direct `#id` click navigation.
+:::
+
+::::alternatives{decides=D1} Graph rendering options
+:::option{status=chosen effort=medium} Inline SVG layout
+- + Instant render and clickable `#id` nodes
+- - Custom topological layout code
+:::
+
+:::option{status=rejected effort=low} Generated Mermaid syntax
+- + Reuses Mermaid renderer
+- - Loads Mermaid bundle on every graph page
+:::
+::::
+
+::::compare{mode=split} Preview reference inspection
+:::before{label="Before"}
+Plain browser tooltip via HTML `title` attribute.
+:::
+
+:::after{label="After"}
+Rich hover popover card with status pills, title, snippet, and incoming backlinks footer.
+:::
+::::
+
+## Metrics, schema, delivery, and operations
+
+:::metrics Key metrics
+:metric[42%]{label="Activation" delta="+3%" trend=up target=50% series="31,34,36,39,42"} :metric[180ms]{label="p95 Latency" delta="-15ms" trend=down good=down series="220,210,198,190,180"}
+:::
+
+:::schema{#Order format=json version=1} Order payload
+- `id` `string` :badge[required]{color=red} — UUID v4
+- `amount_cents` `int64` :badge[required]{color=red} — Integer cents
+- `customer` `object`
+  - `email` `string` — Normalized lowercase
+:::
+
+:::milestone{#M1 status=in-progress target=2026-12-15 owner=@platform} Release milestone
+- [x] Core vocabulary and renderers
+- [ ] Full browser accessibility sign-off
+:::
+
+:::gate{#G1 kind=release status=ready owner=@qa depends-on=M1} Release readiness
+- [x] Unit and snapshot tests passing
+- [x] Skill token budgets verified
+:::
+
+:::incident{#INC-1 severity=sev2 status=resolved detected="2026-11-20 00:05Z" mitigated="2026-11-20 00:20Z" resolved="2026-11-20 01:00Z" commander=@alice} Checkout pool saturation
+Connection pool cap restored service in 15 minutes.
+:::
+
+See :file[../reference/spec.md:1] returning :http[200 OK] with trend :sparkline[10,14,12,18,22]{color=green label="Throughput"} under :flag[rich_preview]{state=on} owned by @roshanmadhushanka :role[DRI].

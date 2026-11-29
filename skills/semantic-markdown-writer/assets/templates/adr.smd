@@ -8,7 +8,7 @@ tags: [adr]
 updated: {{today}}
 ---
 
-:::decision{status=proposed date={{today}} owner=@owner} {{title}}
+:::decision{#D1 status=proposed date={{today}} owner=@owner} {{title}}
 State the decision in one or two sentences.
 :::
 
@@ -18,11 +18,17 @@ The forces at play: requirements, constraints, and what is true today that makes
 
 ## Options considered
 
-| Option         | Pros | Cons |
-| -------------- | ---- | ---- |
-| **A — chosen** | …    | …    |
-| B              | …    | …    |
-| C              | …    | …    |
+::::alternatives{decides=D1}
+:::option{status=chosen effort=medium} Option A
+- + Key benefit
+- - Accepted trade-off
+:::
+
+:::option{status=rejected effort=high} Option B
+- + Alternative benefit
+- - Reason rejected
+:::
+::::
 
 ## Consequences
 

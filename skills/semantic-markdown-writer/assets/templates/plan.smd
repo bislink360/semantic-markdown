@@ -34,10 +34,13 @@ How we reduce it, or how we notice it early.
 
 ## Phases
 
-:::steps
-1. **Phase 1: Foundation.** The smallest slice that works end to end. Done when AC1 passes.
-2. **Phase 2: Complete.** The remaining requirements and the failure cases. Done when every acceptance criterion passes.
-3. **Phase 3: Release.** Rollout, monitoring and docs. Done when it is live for every user.
+:::milestone{#M1 status=planned owner=@owner} Phase 1: Foundation
+- [ ] Smallest slice that works end to end (done when AC1 passes)
+:::
+
+:::milestone{#M2 status=planned owner=@owner depends-on=M1} Phase 2: Complete and release
+- [ ] Remaining requirements and failure cases
+- [ ] Rollout, monitoring and docs
 :::
 
 The tasks for each phase are in the task list (`tasks.smd`).

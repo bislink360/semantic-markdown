@@ -119,6 +119,20 @@ It still works and prints a warning. It goes away in 3.0. Added :since[1.6].
 | limitation | `affects`, `owner` | ids of the blocks it limits; @name |
 | deprecated | `since`, `use` | the version that deprecated it; what to use instead (inline Markdown) |
 
+## Computed views: trace matrix and dependency graph
+
+```markdown
+:::trace-matrix Coverage
+:::
+
+:::dependency-graph{root=R1} Dependencies
+:::
+```
+
+- `:::trace-matrix` synthesizes a coverage and verification table from the document's `:::requirement`, `:::acceptance`, and `:::evidence` blocks, keeping acceptance coverage separate from passing evidence. Leave its body empty.
+- `:::dependency-graph` renders a clickable SVG dependency graph from the document's `depends-on`, `applies-to`, `verifies`, `supersedes`, `supports`, `contradicts`, `affects`, and `decides` edges. Optional `root=id` filters to that block's connected component.
+- Both condense to a one-line pointer in agent views so they cost negligible tokens.
+
 - Use `:::non-goals` instead of a bold **Non-goals** paragraph. Agents see it in every section view and a token budget never drops it. Write it as a list (`non-goals/list` hints otherwise).
 - Mark every bad example `kind=dont`. Agents see `<example kind="dont">` and don't copy it.
 - A limitation says something does not work, does not hold or has not been checked: known issues in release notes, threats to validity in research. A constraint is a rule the work must follow, so don't use one for the other.

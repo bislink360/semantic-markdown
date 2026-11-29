@@ -12,13 +12,18 @@ Part of the syntax reference (`../syntax.md` lists the topics). Math is in `deve
 | `:status[On track]{color=green}` | Status dot + label (`color`) |
 | `:priority[P1]` | Priority pill: P0–P4 or critical/high/medium/low |
 | `:due[2026-10-15]` | Due date: amber within 7 days, red when overdue |
-| `:metric[42%]{label="Activation" delta="+3%" trend=up good=up}` | KPI tile. `trend`: up/down/flat; `good`: up/down (default up). `label` is expected. |
+| `:metric[42%]{label="Activation" delta="+3%" trend=up good=up}` | KPI tile. `trend`: up/down/flat; `good`: up/down (default up); optional `target` and `series="10,14,18"` inline sparkline. `label` is expected. |
 | `:progress{value=60 color=green label="6/10"}` | Progress bar (value 0–100) |
 | `:progress{basis=tasks}` | Counts the checked tasks of its section ("8 of 10 tasks checked") |
 | `:progress{value=40 basis=estimate}`, `basis=measured`, `value=unknown` | Says how the value was found, or that nobody knows it. A value without `basis` gets the hint `progress/basis` |
 | `:kbd[Ctrl+Shift+P]` | Keyboard keys |
 | `:mention[@team]` | Mention |
 | `:ref[fig-checkout]` | "Figure 2", linked to the `:::figure{#fig-checkout}` (see `figures-and-notes.md`) |
+| `:file[src/core/spec.ts:42]` | Spec v2: workspace file chip (optional `:line` or `:start-end`), checked by `link/missing-file` |
+| `:http[201 Created]` | Spec v2: auto-colored HTTP status pill (`2xx` green, `3xx` blue, `4xx` amber, `5xx` red) |
+| `:sparkline[12,15,14,19,24]{color=green label="Latency"}` | Spec v2: inline SVG trend sparkline |
+| `:flag[saved_searches]{state=rollout}` | Spec v2: feature-flag pill (`state`: off · rollout · on · removed) |
+| `:role[DRI]` | Spec v2: ownership/RACI role pill (optional `color`) |
 
 A directive's `:` must follow whitespace or opening punctuation, so `10:30` is safe.
 

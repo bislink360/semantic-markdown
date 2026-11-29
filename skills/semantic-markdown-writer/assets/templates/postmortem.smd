@@ -15,11 +15,13 @@ This review is about systems and processes, not people. Describe what happened a
 
 ## Summary
 
-**Severity:** :badge[SEV-2]{color=orange} · **Status:** :status[Resolved]{color=green}
-
-:metric[—]{label="Time to detect"} :metric[—]{label="Time to mitigate"} :metric[—]{label="Users affected"}
-
+:::incident{#INC-1 severity=sev2 status=resolved detected="{{today}} 00:05Z" mitigated="{{today}} 00:20Z" resolved="{{today}} 01:00Z" commander=@incident-commander} {{title}}
 One paragraph: what broke, who was affected, and how it ended.
+:::
+
+:::metrics Impact metrics
+:metric[—]{label="Time to detect"} :metric[—]{label="Time to mitigate"} :metric[—]{label="Users affected"}
+:::
 
 ## Impact
 

@@ -99,7 +99,7 @@
       }
     },
     "directive": {
-      "match": "(?<=^|[\\s(\\[{>*_~\"'-])(:)(badge|kbd|progress|mention|status|priority|due|metric|ref|depends|since)(?![\\w-])(?:(\\[)([^\\]\\n]*)(\\]))?(\\{[^}\\n]*\\})?",
+      "match": "(?<=^|[\\s(\\[{>*_~\"'-])(:)(badge|kbd|progress|mention|status|priority|due|metric|ref|depends|since|file|http|sparkline|flag|role)(?![\\w-])(?:(\\[)([^\\]\\n]*)(\\]))?(\\{[^}\\n]*\\})?",
       "captures": {
         "1": {
           "name": "punctuation.definition.directive.smd"
