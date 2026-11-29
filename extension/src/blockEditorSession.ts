@@ -26,6 +26,7 @@ import { shownValues, substituteLine, type Variables } from './core/variables';
 /** Where a template goes when it isn't put after a block. */
 export type InsertPosition = 'start' | 'end';
 export type MoveDirection = 'up' | 'down';
+export type { TableAlign };
 /** Where a dropped block goes when it isn't put before a sibling: after the last one. */
 export const END = 'end';
 

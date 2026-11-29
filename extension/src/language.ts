@@ -8,7 +8,7 @@ import { loadMermaidParser } from './mermaidLoader';
 import {
   CALLOUT_TYPES, CONTAINERS, INLINE_DIRECTIVES, NAMED_COLORS, SIZE_VALUES,
   STYLE_KEYS, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, MERMAID_TYPES, VARIABLE_SYNTAX,
-  checkMermaid, formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, validateSmd, type Diagnostic, type SpecVersion,
+  checkMermaid, hasMermaidFence, formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, validateSmd, type Diagnostic, type SpecVersion,
 } from './core';
 import { closeContainers } from './core/containers';
 import {
@@ -103,7 +103,7 @@ export class SmdDiagnostics implements vscode.Disposable {
     const items = validateSmd(text, { fileExists, readFile: readerFor(document), rules, staleAfterDays: config.get<number>('staleAfterDays', 180) }).map(toVscodeDiagnostic);
     this.collection.set(document.uri, items);
 
-    const parse = config.get<boolean>('mermaid', true) && /^\s{0,3}(```|~~~)\s*mermaid/im.test(text) ? loadMermaidParser() : undefined;
+    const parse = config.get<boolean>('mermaid', true) && hasMermaidFence(text) ? loadMermaidParser() : undefined;
     if (parse) {
       const mermaid = (await checkMermaid(text, parse, rules)).map(toVscodeDiagnostic);
       if (document.isClosed || document.version !== version) return 0;

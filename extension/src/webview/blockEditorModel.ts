@@ -1,7 +1,7 @@
 // The Block Editor page's logic that needs no DOM: labels, which blocks to keep, the order to put them in, keys.
 // The page (blockEditor.ts) does the DOM work; the unit tests import this module directly. Types only from the
 // session module: nothing of the .smd engine reaches the page.
-import type { BlockProblems, BlockView, FixView, FormField, InlineView, RenderMessage, ReviewAction } from '../blockEditorSession';
+import type { BlockProblems, BlockView, FixView, FormField, InlineView, RenderMessage, ReviewAction, TableAlign } from '../blockEditorSession';
 
 export interface LineRange {
   start: number;
@@ -468,7 +468,7 @@ export type GridAction = 'rowAbove' | 'rowBelow' | 'delRow' | 'colLeft' | 'colRi
 /** A grid change as the page asks for it (tableRow, tableCol, tableAlign, without key and editId). */
 export type GridRequest =
   | { type: 'tableRow'; op: 'insert' | 'delete'; at: number }
-  | { type: 'tableCol'; op: 'insert' | 'delete' | 'align'; at: number; align?: string }
+  | { type: 'tableCol'; op: 'insert' | 'delete' | 'align'; at: number; align?: TableAlign }
   | { type: 'tableAlign' };
 
 /** Whether an action can be taken from a cell: no row above the header, and the header and last column stay. */

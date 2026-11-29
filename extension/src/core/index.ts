@@ -75,7 +75,7 @@ export type { IndexOptions, SmdIndex, SmdIndexEntry, SmdIndexSection, SmdIndexCo
 export { decisionLog, decisionLogMarkdown, isInactiveDecision, DECISION_STATUS_FILTERS } from './decisions';
 export type { DecisionEntry, DecisionLogOptions, DecisionLogMarkdownOptions } from './decisions';
 export { parseFenceInfo } from './fence';
-export { checkMermaid, mermaidBlocks } from './mermaid';
+export { checkMermaid, hasMermaidFence, mermaidBlocks } from './mermaid';
 export type { MermaidParse, MermaidBlock } from './mermaid';
 export { formatSmd } from './format';
 export { dueState } from './render';

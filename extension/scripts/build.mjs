@@ -28,6 +28,9 @@ const previewCss = readFileSync(join(root, 'media', 'smd.css'), 'utf8')
   .replace(/^(\.hljs[^{]*)\{/gm, (_, selectors) => selectors.split(',').map((s) => '.smd-code ' + s.trim()).join(', ') + ' {');
 writeFileSync(join(vendor, 'smd-markdown-preview.css'), previewCss);
 
+const latestSpecMatch = readFileSync(join(root, 'src', 'core', 'specVersion.ts'), 'utf8').match(/export const LATEST_SPEC = (\d+)/);
+const latestSpec = latestSpecMatch ? latestSpecMatch[1] : '2';
+
 const common = {
   bundle: true,
   platform: 'node',
@@ -37,6 +40,7 @@ const common = {
   loader: { '.md': 'text', '.smd': 'text' },
   define: {
     __SMD_PKG_VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version),
+    __SMD_LATEST_SPEC__: JSON.stringify(latestSpec),
     __SMD_CSS__: JSON.stringify(readFileSync(join(root, 'media', 'smd.css'), 'utf8')),
     __SMD_RUNTIME__: JSON.stringify(readFileSync(join(root, 'media', 'runtime.js'), 'utf8')),
     __SMD_SITE_CSS__: JSON.stringify(readFileSync(join(root, 'media', 'site.css'), 'utf8')),

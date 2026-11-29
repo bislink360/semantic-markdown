@@ -7,7 +7,7 @@
 // forms, the source editor, notices, problem badges) live in closed shadow roots and are built with createElement
 // and textContent only.
 import type {
-  BlockProblems, BlockView, FixesMessage, FixView, FocusRequest, FormField, FrontMatterView, HostMessage, InlineView, RenderMessage, ReviewAction, TableView,
+  BlockProblems, BlockView, EditorMessage, FixesMessage, FixView, FocusRequest, FormField, FrontMatterView, HostMessage, InlineView, RenderMessage, ReviewAction, TableAlign, TableView,
 } from '../blockEditorSession';
 import {
   FROZEN, blockLabel, cellLabel, childNaming, cellSource, clampCell, desiredOrder, editLabel, findView, followEdit, formRequest, gridActionEnabled,
@@ -131,7 +131,7 @@ const runtime = (globalThis as { smdRuntime?: Runtime }).smdRuntime;
 if (typeof document !== 'undefined' && runtime?.mode === 'block-editor') start(runtime);
 
 function start(rt: Runtime): void {
-  const post = (message: unknown) => rt.vscode?.postMessage(message);
+  const post = (message: EditorMessage) => rt.vscode?.postMessage(message);
   const rootEl = document.getElementById('smd-root')!;
   const toolbarHost = document.getElementById('smd-ed-toolbar')!;
 
@@ -1196,7 +1196,7 @@ function start(rt: Runtime): void {
     // Each goes right after the block: sent last first, they end up in the order given.
     for (const file of [...images].reverse()) {
       const data = toBase64(new Uint8Array(await file.arrayBuffer()));
-      const place = atKey ? { atKey } : { position: 'end' };
+      const place = atKey ? { atKey } : { position: 'end' as const };
       post({ type: 'image', mime: file.type, data, ...(named && file.name ? { name: file.name } : {}), ...place, editId: nextId() });
     }
   }
@@ -1576,7 +1576,7 @@ function start(rt: Runtime): void {
     const align = h('select', { attrs: { [ARIA_LABEL]: 'Column alignment' } });
     for (const [value, text] of ALIGN_CHOICES) align.append(h('option', { text, attrs: { value } }));
     align.addEventListener('change', () => {
-      if (grid) sendGridOp(grid, { type: 'tableCol', op: 'align', at: grid.cell.col, align: align.value });
+      if (grid) sendGridOp(grid, { type: 'tableCol', op: 'align', at: grid.cell.col, align: align.value as TableAlign });
     });
     const buttons = Object.values(tools);
     const bar = h(DIV, { className: 'toolbar', attrs: { role: 'toolbar', [ARIA_LABEL]: 'Table rows and columns' } }, [

@@ -16,6 +16,11 @@ export interface MermaidBlock {
   source: string;
 }
 
+/** Fast check for whether a document contains any fenced `mermaid` diagram block. */
+export function hasMermaidFence(text: string): boolean {
+  return /^\s{0,3}(?:`{3,}|~{3,})\s*mermaid\b/im.test(text);
+}
+
 /**
  * ```mermaid blocks whose diagram type is known. Empty blocks and unknown types are left out,
  * since `validateSmd` already reports them as `mermaid/empty` and `mermaid/type`.

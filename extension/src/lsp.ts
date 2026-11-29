@@ -9,7 +9,7 @@ import {
   idDefinitionLines, idReferences, idUseAt, idUses as idUsesOf, namingUses, renameIdEdits, useTarget, type IdDocument, type IdTargetRef, type IdUse,
 } from './core/idRefs';
 import { isDocumentPath, linkAt, splitTarget } from './core/links';
-import type { MermaidParse } from './core/mermaid';
+import { hasMermaidFence, type MermaidParse } from './core/mermaid';
 import { documentSymbols, fuzzyMatch, type SmdSymbol } from './core/symbols';
 import { loadRuleConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
@@ -176,7 +176,7 @@ export class SmdLanguageServer {
     const options = this.validateOptions(file);
     const found = validateSmd(document.text, options);
     this.publish(document, found);
-    if (!this.mermaid || !/^\s{0,3}(```|~~~)\s*mermaid/im.test(document.text)) return;
+    if (!this.mermaid || !hasMermaidFence(document.text)) return;
     checkMermaid(document.text, this.mermaid, options.rules).then((diagrams) => {
       if (diagrams.length && this.documents.get(document.uri) === document) this.publish(document, [...found, ...diagrams]);
     }).catch((e: Error) => this.log(`[smd lsp] Mermaid check failed: ${e.stack ?? e}`));
