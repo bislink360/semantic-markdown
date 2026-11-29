@@ -57,3 +57,49 @@ Mitigation.
 - Each heading directly inside is a release: version, ` — ` (or ` - `), date as `YYYY-MM-DD`. `## Unreleased` needs no date; Keep a Changelog's `## [1.2.0] - 2026-03-01` works as written. Deeper headings (`### Fixed`) group a release's notes.
 - Newest first. A date that isn't a real date is `changelog/date`, an older version above a newer one `changelog/order`, a version listed twice `changelog/duplicate` (all warnings).
 - The headings stay normal headings (same ids and outline entries), so link to a release with its heading id.
+
+## Health, alternatives, metrics, milestones, gates and incidents
+
+```markdown
+:::doc-health Document Health
+:::
+
+::::alternatives{decides=D1} Options considered
+:::option{status=chosen effort=medium} PostgreSQL JSONB
+- + Zero new infrastructure
+- - Harder ad-hoc analytics
+:::
+:::option{status=rejected effort=high} Separate document store
+- + Flexible schema
+- - Doubles operational overhead
+:::
+::::
+
+:::metrics Key KPIs
+:metric[42%]{label="Activation" delta="+3%" trend=up target="50%" series="31,34,36,39,42"} :metric[180ms]{label="p95 Latency" delta="-15ms" trend=down good=down}
+:::
+
+:::milestone{#M1 status=in-progress target=2026-12-15 owner=@platform depends-on=M0} Foundation
+- [x] Parser
+- [ ] Snapshot suite
+:::
+
+:::gate{#G1 kind=release status=blocked owner=@qa} Production readiness
+- [x] Unit tests pass
+- [ ] Accessibility sign-off
+:::
+
+:::incident{#INC-42 severity=sev2 status=resolved detected="2026-11-20 00:05Z" mitigated="2026-11-20 00:20Z" resolved="2026-11-20 01:00Z" commander=@alice} Checkout timeout
+Pool exhaustion after deploy; rolled back and capped connections.
+:::
+```
+
+| Block | Attribute | Values (default first) |
+|---|---|---|
+| doc-health | title after the name | — (no body; counts open/overdue tasks, questions, assumptions, risks, reviews and blocked gates) |
+| alternatives | `decides` | decision id(s) |
+| option | `status`, `effort`, `owner` | considered · chosen · rejected · deferred; low · medium · high; @name (parent: `alternatives`) |
+| metrics | `columns` | 1–6 (optional fixed grid columns around `:metric` tiles) |
+| milestone | `status`, `target`, `owner`, `depends-on` | planned · in-progress · completed · at-risk · delayed; YYYY-MM-DD; @name; ids |
+| gate | `kind`, `status`, `owner`, `depends-on` | release · security · privacy · rollback · launch · review; open · ready · blocked · waived; @name; ids |
+| incident | `severity`, `status`, `detected`, `mitigated`, `resolved`, `commander` | sev1 · sev2 · sev3 · sev4; active · mitigated · resolved; ISO timestamps; @name |

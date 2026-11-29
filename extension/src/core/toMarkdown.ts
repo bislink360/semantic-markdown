@@ -15,6 +15,7 @@ import { sectionTaskCounts } from './progressCounts';
 import { quoteCite } from './quote';
 import { renderSmd } from './render';
 import { riskMatrixMarkdown } from './risks';
+import { dependencyGraphMarkdown, docHealthMarkdown, traceMatrixMarkdown } from './computedHtml';
 import { REVIEW_CONTAINERS } from './revision';
 import { withoutHeadingAttrs } from './sections';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
@@ -541,6 +542,39 @@ const CONTAINER_MARKDOWN = new Map<string, (c: ContainerSource) => ContainerMark
   })],
   ['card', ({ title }) => ({ prefix: '> ', inside: title ? [`**${title}**`, ''] : [] })],
   ['risk-matrix', ({ title, text }) => ({ before: riskMatrixMarkdown(text, title), prefix: '' })],
+  ['trace-matrix', ({ title, text }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...traceMatrixMarkdown(text), ''], prefix: '' })],
+  ['dependency-graph', ({ title, text, values }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...dependencyGraphMarkdown(text, values.root), ''], prefix: '' })],
+  ['doc-health', ({ title, text }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...docHealthMarkdown(text), ''], prefix: '' })],
+  ['alternatives', ({ title, values }) => ({ before: [withTitle(`Alternatives${values.decides ? ` (for ${values.decides})` : ''}`, title), ''], prefix: '' })],
+  ['option', ({ title, values, id }) => {
+    const status = (values.status ?? 'considered').toLowerCase();
+    const kind = status === 'chosen' ? 'TIP' : status === 'rejected' ? 'WARNING' : 'NOTE';
+    const facts = [`**Option${id ? ` ${id}` : ''}**`, status, values.effort ? `effort ${values.effort}` : '', values.owner ?? ''].filter(Boolean).join(' · ');
+    return { ...alert(kind, ''), inside: [facts, '', ...(title ? [`**${title}**`, ''] : [])] };
+  }],
+  ['compare', ({ title }) => titledContent(title)],
+  ['before', ({ title, values }) => ({ prefix: '> ', inside: [`**Before${values.label || title ? `: ${values.label || title}` : ''}**`, ''] })],
+  ['after', ({ title, values }) => ({ prefix: '> ', inside: [`**After${values.label || title ? `: ${values.label || title}` : ''}**`, ''] })],
+  ['metrics', ({ title }) => titledContent(title)],
+  ['schema', ({ title, values, id }) => {
+    const facts = [`**Schema${id ? ` ${id}` : ''}**`, (values.format ?? 'json').toUpperCase(), values.version ? `v${values.version}` : ''].filter(Boolean).join(' · ');
+    return { ...alert('NOTE', ''), inside: [facts, '', ...(title ? [`**${title}**`, ''] : [])] };
+  }],
+  ['milestone', ({ title, values, id }) => {
+    const facts = [`**Milestone${id ? ` ${id}` : ''}**`, values.status ?? 'planned', values.target ? `target ${values.target}` : '', values.owner ?? '', dependsOn(values)].filter(Boolean).join(' · ');
+    return { ...alert('IMPORTANT', ''), inside: [facts, '', ...(title ? [`**${title}**`, ''] : [])] };
+  }],
+  ['gate', ({ title, values, id }) => {
+    const status = (values.status ?? 'open').toLowerCase();
+    const kind = status === 'blocked' ? 'CAUTION' : status === 'ready' ? 'TIP' : 'IMPORTANT';
+    const facts = [`**Gate${id ? ` ${id}` : ''}**`, values.kind ?? '', status, values.owner ?? '', dependsOn(values)].filter(Boolean).join(' · ');
+    return { ...alert(kind, ''), inside: [facts, '', ...(title ? [`**${title}**`, ''] : [])] };
+  }],
+  ['incident', ({ title, values, id }) => {
+    const sev = values.severity?.toUpperCase();
+    const facts = [`**Incident${id ? ` ${id}` : ''}**`, sev ?? '', values.status ?? 'active', values.commander ? `commander ${values.commander}` : '', values.detected ? `detected ${values.detected}` : ''].filter(Boolean).join(' · ');
+    return { ...alert(sev === 'SEV1' || sev === 'SEV2' ? 'CAUTION' : 'WARNING', ''), inside: [facts, '', ...(title ? [`**${title}**`, ''] : [])] };
+  }],
   ['tab', ({ title }) => ({ before: [`**${title || 'Tab'}**`, ''], prefix: '', close: '' })],
   ['figure', figureMarkdown],
   // The `- **Term**: definition` list reads well as it is.
@@ -664,7 +698,22 @@ function directiveMarkdown(m: string, pre: string, name: string, content: string
     case 'since': return `${pre}(since ${content.trim()})`;
     case 'priority': return `${pre}**${content}**`;
     case 'due': return `${pre}📅 ${content}`;
-    case 'metric': return `${pre}**${content}**${v.label ? ` ${v.label}` : ''}${v.delta ? ` (${v.delta})` : ''}`;
+    case 'metric': return `${pre}**${content}**${v.label ? ` ${v.label}` : ''}${v.delta ? ` (${v.delta})` : ''}${v.target ? ` · target ${v.target}` : ''}`;
+    case 'file': {
+      const raw = content.trim();
+      const fm = /^(.*?):(\d+(?:-\d+)?)$/.exec(raw);
+      const path = fm ? fm[1] : raw;
+      const line = fm ? `#L${fm[2].replace('-', '-L')}` : '';
+      const safe = quoteCite(path);
+      return safe ? `${pre}[\`${raw}\`](${safe}${line})` : `${pre}\`${raw}\``;
+    }
+    case 'http': return `${pre}\`${content.trim()}\``;
+    case 'sparkline': {
+      const nums = content.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n));
+      return `${pre}${nums.length >= 2 ? `${nums[0]} → ${nums.at(-1)}` : content.trim()}`;
+    }
+    case 'flag': return `${pre}\`${content.trim()}\`${v.state ? ` (${v.state})` : ''}`;
+    case 'role': return `${pre}*(${content.trim()})*`;
     case 'status': return `${pre}${own(STATUS_EMOJI, v.color ?? '') ?? '⚪'} ${content}`;
     case 'progress': {
       const based = progressMarkdown(v, content, counts);

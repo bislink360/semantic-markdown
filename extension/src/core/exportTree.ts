@@ -705,6 +705,19 @@ const CONTAINERS = new Map<string, (c: ContainerCall) => Block[]>([
   ['deprecated', deprecated],
   ['api', api],
   ['risk-matrix', riskMatrixBlocks],
+  ['trace-matrix', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['traceMatrix.label'], blocks: c.body() }]],
+  ['dependency-graph', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['depGraph.label'], blocks: c.body() }]],
+  ['doc-health', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['docHealth.label'], blocks: c.body() }]],
+  ['alternatives', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['alternatives.label'], c.title), blocks: c.body() }]],
+  ['option', (c) => [{ kind: 'panel', type: 'decision', title: withTitle(c.messages['option.label'], c.title), blocks: c.body() }]],
+  ['compare', titled],
+  ['before', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['compare.before'], c.meta.attrs.values.label || c.title), blocks: c.body() }]],
+  ['after', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['compare.after'], c.meta.attrs.values.label || c.title), blocks: c.body() }]],
+  ['metrics', titled],
+  ['schema', (c) => [{ kind: 'panel', type: 'api', title: withTitle(c.messages['schema.label'], c.title), blocks: c.body() }]],
+  ['milestone', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['milestone.label'], c.title), blocks: c.body() }]],
+  ['gate', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['gate.label'], c.title), blocks: c.body() }]],
+  ['incident', (c) => [{ kind: 'panel', type: 'risk', title: withTitle(c.messages['incident.label'], c.title), blocks: c.body() }]],
   ['include', include],
   ['figure', figure],
   ['quote', quote],
@@ -861,6 +874,17 @@ const DIRECTIVES = new Map<string, DirectiveExport>([
   ['progress', (d, b, marks) => [text(progressText(d, b.m), marks)]],
   ['metric', metric],
   ['since', (d, b, marks) => [text(label(b.m, 'tag.since', { version: d.content.trim() }), marks)]],
+  ['file', (d, _b, marks) => [text(d.content.trim(), { ...marks, code: true })]],
+  ['http', (d, _b, marks) => [text(d.content.trim(), { ...marks, code: true, bold: true })]],
+  ['sparkline', (d, _b, marks) => {
+    const nums = d.content.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n));
+    return [text(nums.length >= 2 ? `${nums[0]} → ${nums.at(-1)}` : d.content.trim(), marks)];
+  }],
+  ['flag', (d, _b, marks) => [
+    text(d.content.trim(), { ...marks, code: true }),
+    ...(d.values.state ? [text(` (${d.values.state})`, marks)] : []),
+  ]],
+  ['role', (d, _b, marks) => [text(d.content.trim(), { ...marks, italic: true })]],
 ]);
 
 function directive(d: DirectiveMeta, b: TreeBuilder, marks: Marks): Inline[] {

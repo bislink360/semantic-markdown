@@ -142,7 +142,7 @@ test('directives: agent view, to-md and exports show an unknown directive\'s con
 test('directives: validator reports every unknown name with a fix for a near one', () => {
   const text = doc('Read :abbr[HTML], :badg[x] and :tag[y]{color=bleu}.');
   const found = validateSmd(text, { today: TODAY }).map((d) => `${d.code}:${d.severity}:${d.fix?.replacement ?? ''}`);
-  assert.deepEqual(found, ['directive/unknown:warning:', 'directive/unknown:warning:badge', 'directive/unknown:warning:', 'attrs/value:error:blue']);
+  assert.deepEqual(found, ['directive/unknown:warning:', 'directive/unknown:warning:badge', 'directive/unknown:warning:flag', 'attrs/value:error:blue']);
   assert.deepEqual(codes(doc('Read :abbr[HTML]{title="HyperText"}.')), ['directive/unknown']);
 });
 

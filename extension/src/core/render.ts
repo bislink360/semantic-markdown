@@ -12,6 +12,7 @@ import {
 } from './markdownItFactory';
 import { renderFrontMatterError, renderHeader } from './markdownItHtml';
 import { reviewItems } from './review';
+import { documentDependencyGraphHtml, documentHealthHtml, documentTraceMatrixHtml } from './computedHtml';
 import { documentRiskMatrixHtml } from './riskHtml';
 import { LATEST_SPEC, specEnv, type SpecVersion } from './specVersion';
 import { typographyOf } from './typography';
@@ -35,6 +36,9 @@ export interface RenderResult {
 /** Every .smd rule, reading its options from the env (renderSmd and parseSmd put them there). */
 const SMD_CONTEXT = baseSmdContext({
   riskMatrix: (source, messages) => documentRiskMatrixHtml(source, messages),
+  traceMatrix: (source, messages, today) => documentTraceMatrixHtml(source, messages, today),
+  dependencyGraph: (source, messages, root, today) => documentDependencyGraphHtml(source, messages, root, today),
+  docHealth: (source, messages, today) => documentHealthHtml(source, messages, today),
   reviewItems,
 });
 

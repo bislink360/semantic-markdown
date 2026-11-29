@@ -47,6 +47,18 @@ export const LIMITATION_STATUS: readonly string[] = ['open', 'mitigated', 'resol
 /** `:progress{basis=…}`: what a percentage counts (research AF25). `tasks` counts the checked tasks of the section. */
 export const PROGRESS_BASES: readonly string[] = ['tasks', 'measured', 'estimate'];
 
+// Rich preview UX tags & inline directives (preview-ux-tags RFC phases 2–5).
+export const OPTION_STATUS: readonly string[] = ['considered', 'chosen', 'rejected', 'deferred'];
+export const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high'];
+export const COMPARE_MODES: readonly string[] = ['split', 'toggle'];
+export const SCHEMA_FORMATS: readonly string[] = ['json', 'yaml', 'protobuf', 'graphql', 'sql', 'avro'];
+export const MILESTONE_STATUS: readonly string[] = ['planned', 'in-progress', 'completed', 'at-risk', 'delayed'];
+export const GATE_KINDS: readonly string[] = ['release', 'security', 'privacy', 'rollback', 'launch', 'review'];
+export const GATE_STATUS: readonly string[] = ['open', 'ready', 'blocked', 'waived'];
+export const INCIDENT_SEVERITIES: readonly string[] = ['sev1', 'sev2', 'sev3', 'sev4'];
+export const INCIDENT_STATUS: readonly string[] = ['active', 'mitigated', 'resolved'];
+export const FLAG_STATES: readonly string[] = ['off', 'rollout', 'on', 'removed'];
+
 export const CALLOUT_TYPES = ['note', 'info', 'tip', 'success', 'warning', 'danger', 'question'] as const;
 
 /** `:::figure{kind=…}` values. Each kind has its own label and counter: Figure 1, Table 1, Listing 1. */
@@ -315,6 +327,124 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     required: ['method', 'path'],
     defaults: { method: 'GET' },
   },
+
+  // Computed visual blocks (preview-ux-tags phase 2)
+  'trace-matrix': {
+    description: 'Auto-synthesized requirement traceability matrix of requirements, acceptance criteria, evidence and sign-offs. Usually no body.',
+    category: 'semantic',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title'],
+  },
+  'dependency-graph': {
+    description: 'Auto-synthesized clickable SVG graph of block dependencies, constraints and verification edges. Optional root=id filters to its connected component.',
+    category: 'semantic',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title', 'root'],
+  },
+  'doc-health': {
+    description: 'Auto-synthesized health summary strip of open/overdue tasks, open questions, unvalidated assumptions, open risks and open reviews. Usually no body.',
+    category: 'project',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title'],
+  },
+
+  // Comparison & KPI structural blocks (preview-ux-tags phase 3)
+  alternatives: {
+    description: 'Option comparison group (ADR/RFC). Contains :::option children; decides=… links to the :::decision it informs.',
+    category: 'project',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title', 'decides'],
+    showsId: true,
+  },
+  option: {
+    description: 'One evaluated option inside ::::alternatives. status=chosen marks the selected option; status=rejected tells agents never to implement it.',
+    category: 'project',
+    budgetTier: 'key',
+    parent: 'alternatives',
+    title: true,
+    attrs: ['title', 'status', 'effort', 'owner'],
+    values: { status: OPTION_STATUS, effort: EFFORT_LEVELS },
+    defaults: { status: 'considered' },
+    showsId: true,
+  },
+  compare: {
+    description: 'Before/after comparison container. Contains :::before and :::after children, rendered side-by-side or toggled.',
+    category: 'layout',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title', 'mode'],
+    values: { mode: COMPARE_MODES },
+    defaults: { mode: 'split' },
+  },
+  before: {
+    description: 'The "before" pane inside ::::compare.',
+    category: 'layout',
+    budgetTier: 'normal',
+    parent: 'compare',
+    title: true,
+    attrs: ['title', 'label'],
+  },
+  after: {
+    description: 'The "after" pane inside ::::compare.',
+    category: 'layout',
+    budgetTier: 'normal',
+    parent: 'compare',
+    title: true,
+    attrs: ['title', 'label'],
+  },
+  metrics: {
+    description: 'Responsive KPI grid wrapping :metric[…] tiles into equal-height dashboard cards.',
+    category: 'project',
+    budgetTier: 'normal',
+    title: true,
+    attrs: ['title', 'columns'],
+  },
+
+  // Engineering & operations blocks (preview-ux-tags phase 4)
+  schema: {
+    description: 'Data model or payload contract with nested field tree and JSON skeleton copy in preview.',
+    category: 'developer',
+    budgetTier: 'key',
+    title: true,
+    attrs: ['title', 'format', 'version'],
+    values: { format: SCHEMA_FORMATS },
+    defaults: { format: 'json' },
+    showsId: true,
+  },
+  milestone: {
+    description: 'Delivery phase or milestone with status, target date, owner, dependencies and auto-computed nested task progress.',
+    category: 'project',
+    budgetTier: 'key',
+    title: true,
+    attrs: ['title', 'status', 'target', 'owner', 'depends-on'],
+    values: { status: MILESTONE_STATUS },
+    defaults: { status: 'planned' },
+    showsId: true,
+  },
+  gate: {
+    description: 'Readiness or sign-off checklist (release, security, rollback…) with live completion count and READY/BLOCKED status.',
+    category: 'project',
+    budgetTier: 'key',
+    title: true,
+    attrs: ['title', 'kind', 'status', 'owner', 'depends-on'],
+    values: { kind: GATE_KINDS, status: GATE_STATUS },
+    defaults: { status: 'open' },
+    showsId: true,
+  },
+  incident: {
+    description: 'Incident summary banner with severity, status, commander and timestamps (detected, mitigated, resolved) for auto-computed TTM/TTR.',
+    category: 'project',
+    budgetTier: 'key',
+    title: true,
+    attrs: ['title', 'severity', 'status', 'detected', 'mitigated', 'resolved', 'commander'],
+    values: { severity: INCIDENT_SEVERITIES, status: INCIDENT_STATUS },
+    defaults: { status: 'active' },
+    showsId: true,
+  },
 };
 
 /** Style keys accepted on any attribute list: [text]{...}, :::box{...}, etc. */
@@ -371,9 +501,9 @@ export const INLINE_DIRECTIVES: Readonly<Record<string, InlineDirectiveSpec>> = 
   priority: { description: 'Priority pill, colored automatically (P0–P4 or critical/high/medium/low)', content: true, attrs: [], example: ':priority[P1]' },
   due: { description: 'Due date (YYYY-MM-DD); shown red when overdue, amber when due within 7 days', content: true, attrs: [], example: ':due[2026-10-15]' },
   metric: {
-    description: 'KPI tile: value, label and optional delta/trend',
+    description: 'KPI tile: value, label and optional delta/trend, target and inline sparkline series',
     content: true,
-    attrs: ['label', 'delta', 'trend', 'good'],
+    attrs: ['label', 'delta', 'trend', 'good', 'target', 'series'],
     values: { trend: ['up', 'down', 'flat'], good: ['up', 'down'] },
     example: ':metric[42%]{label="Activation" delta="+3%" trend=up}',
   },
@@ -395,6 +525,37 @@ export const INLINE_DIRECTIVES: Readonly<Record<string, InlineDirectiveSpec>> = 
     attrs: [],
     example: ':since[1.6]',
   },
+  file: {
+    description: 'Workspace file reference (spec v2), optionally with :line (e.g. src/app.ts:42); validated for existence and clickable in VS Code',
+    content: true,
+    attrs: [],
+    example: ':file[src/core/spec.ts:42]',
+  },
+  http: {
+    description: 'HTTP status code pill (spec v2), auto-colored by status class (2xx green, 3xx blue, 4xx amber, 5xx red)',
+    content: true,
+    attrs: [],
+    example: ':http[201 Created]',
+  },
+  sparkline: {
+    description: 'Inline SVG trend sparkline (spec v2) from comma-separated numbers',
+    content: true,
+    attrs: ['color', 'label'],
+    example: ':sparkline[12,15,14,19,24]{color=green}',
+  },
+  flag: {
+    description: 'Feature-flag reference pill (spec v2) with optional rollout state',
+    content: true,
+    attrs: ['state'],
+    values: { state: FLAG_STATES },
+    example: ':flag[saved_searches]{state=rollout}',
+  },
+  role: {
+    description: 'Ownership or RACI role pill (spec v2), such as DRI, Approver, Reviewer or Informed',
+    content: true,
+    attrs: ['color'],
+    example: ':role[DRI]',
+  },
 };
 
 /**
@@ -413,13 +574,14 @@ export const V1_DIRECTIVES: readonly string[] = ['badge', 'kbd', 'progress', 'me
 export const ID_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
   verifies: ['acceptance'],
   'applies-to': ['constraint', 'decision'],
-  'depends-on': ['requirement', 'constraint', 'decision', 'risk', 'assumption'],
+  'depends-on': ['requirement', 'constraint', 'decision', 'risk', 'assumption', 'milestone', 'gate'],
   supports: ['evidence'],
   contradicts: ['evidence'],
   supersedes: ['decision'],
   between: ['question'],
   for: ['comment', 'suggestion'],
   affects: ['limitation'],
+  decides: ['alternatives'],
 };
 
 /**
@@ -441,6 +603,7 @@ export const EDGE_KINDS: Readonly<Record<string, 'navigation' | 'mandatory' | 'e
   between: 'lifecycle',
   for: 'review',
   affects: 'evidence',
+  decides: 'navigation',
 };
 
 /**
@@ -459,6 +622,13 @@ export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
   ':::example': ['kind'],
   ':::limitation': ['status'],
   ':progress': ['basis'],
+  ':::option': ['status', 'effort'],
+  ':::compare': ['mode'],
+  ':::schema': ['format'],
+  ':::milestone': ['status'],
+  ':::gate': ['kind', 'status'],
+  ':::incident': ['severity', 'status'],
+  ':flag': ['state'],
 };
 
 /** The severity of an invalid enumerated value: a warning on the attributes added in 4.1, an error elsewhere. */
@@ -530,6 +700,7 @@ deepFreeze([
   NAMED_COLORS, DECISION_STATUS, RISK_LEVELS, RISK_STATUS, HTTP_METHODS, PRIORITY_VALUES, CALLOUT_TYPES, FIGURE_KINDS, CONTAINERS,
   REQUIREMENT_STATUS, CONSTRAINT_SCOPES, CONSTRAINT_LEVELS, ASSUMPTION_STATUS, EVIDENCE_RESULTS, EVIDENCE_METHODS, QUESTION_STATUS,
   COMMENT_KINDS, COMMENT_STATUS, SUGGESTION_STATUS, PROGRESS_BASES, EDGE_KINDS, NEW_VALUE_KEYS,
+  OPTION_STATUS, EFFORT_LEVELS, COMPARE_MODES, SCHEMA_FORMATS, MILESTONE_STATUS, GATE_KINDS, GATE_STATUS, INCIDENT_SEVERITIES, INCIDENT_STATUS, FLAG_STATES,
   STYLE_KEYS, SIZE_VALUES, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, INLINE_DIRECTIVES, V1_DIRECTIVES, ID_ATTRIBUTES, VARIABLE_SYNTAX,
   FRONTMATTER_KEYS, STATUS_VALUES, AUDIENCE_VALUES, MERMAID_TYPES,
 ]);

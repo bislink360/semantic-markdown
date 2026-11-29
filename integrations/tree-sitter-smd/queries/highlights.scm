@@ -18,7 +18,10 @@
     "details" "card" "box" "tabs" "tab" "columns" "column" "steps"
     "agent" "human" "include" "decision" "risk" "risk-matrix" "timeline"
     "changelog" "figure" "quote" "glossary" "requirement" "constraint"
-    "acceptance" "assumption" "evidence" "non-goals" "example" "limitation" "deprecated" "comment" "suggestion" "api"))
+    "acceptance" "assumption" "evidence" "non-goals" "example" "limitation" "deprecated" "comment" "suggestion" "api"
+    "trace-matrix" "dependency-graph" "doc-health"
+    "alternatives" "option" "compare" "before" "after" "metrics"
+    "schema" "milestone" "gate" "incident"))
 
 ((container_name) @tag
   (#not-any-of? @tag
@@ -26,7 +29,10 @@
     "details" "card" "box" "tabs" "tab" "columns" "column" "steps"
     "agent" "human" "include" "decision" "risk" "risk-matrix" "timeline"
     "changelog" "figure" "quote" "glossary" "requirement" "constraint"
-    "acceptance" "assumption" "evidence" "non-goals" "example" "limitation" "deprecated" "comment" "suggestion" "api"))
+    "acceptance" "assumption" "evidence" "non-goals" "example" "limitation" "deprecated" "comment" "suggestion" "api"
+    "trace-matrix" "dependency-graph" "doc-health"
+    "alternatives" "option" "compare" "before" "after" "metrics"
+    "schema" "milestone" "gate" "incident"))
 
 (container_title) @markup.heading
 
@@ -53,12 +59,12 @@
 ((directive_name) @function.builtin
   (#any-of? @function.builtin
     "badge" "kbd" "progress" "mention" "status" "priority" "due" "metric" "ref"
-    "depends" "since"))
+    "depends" "since" "file" "http" "sparkline" "flag" "role"))
 
 ((directive_name) @function
   (#not-any-of? @function
     "badge" "kbd" "progress" "mention" "status" "priority" "due" "metric" "ref"
-    "depends" "since"))
+    "depends" "since" "file" "http" "sparkline" "flag" "role"))
 
 (directive
   [

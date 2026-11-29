@@ -65,6 +65,11 @@ If the `smd` MCP server is registered, use its tools instead of the shell. Paths
 | `<comment for="R1">`, `<suggestion for="R1">` | Open review remarks and proposed replacements. `stale="true"` means R1 changed since. Apply a suggestion only through `smd review accept`, which a person runs |
 | `(depends on R1; BLOCKED by R1)` | The task waits for R1 |
 | `[risk matrix: …]` | A grid of the document's risks for people; the risks themselves are the `<risk>` blocks |
+| `[trace matrix: …]`, `[dependency graph: …]`, `[doc health: …]` | Synthesized visual summaries for people; the underlying requirements, edges, tasks and risks appear as their own blocks |
+| `<alternatives decides="D1">`, `<option status="chosen\|rejected">` | Evaluated options for a decision. Follow `chosen`; never implement a `rejected` option |
+| `<before>`, `<after>` | Before/after comparison panes |
+| `<schema format="json">`, `<milestone status=…>`, `<gate status=…>`, `<incident severity=…>` | Data payload contract, delivery milestone, readiness gate (`blocked` means a gate is not met) and incident summary |
+| `` `path:42` ``, `HTTP 201`, `[flag: …]`, `[sparkline: …]`, `(DRI)` | Spec v2 inline directives (`:file`, `:http`, `:flag`, `:sparkline`, `:role`) |
 | `API POST /v1/x — …` | Endpoint definition; the following lines describe it |
 | `<glossary>` … `</glossary>` | The document's defined terms and abbreviations, listed once; the text uses them as written (not expanded) |
 | `<changelog>` with `## 1.2.0 (2026-03-01)` lines | Release history, newest first: each line is a version and its release date, followed by what changed in it |

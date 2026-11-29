@@ -51,6 +51,12 @@ export interface SmdContext {
   title(text: string, env: unknown): string;
   /** The computed grid of `:::risk-matrix` for a document's source, labelled with `messages`; left out when absent. */
   riskMatrix?: (source: string, messages: Messages) => string;
+  /** The computed traceability matrix of `:::trace-matrix` for a document's source. */
+  traceMatrix?: (source: string, messages: Messages, today?: string) => string;
+  /** The computed SVG dependency graph of `:::dependency-graph` for a document's source. */
+  dependencyGraph?: (source: string, messages: Messages, root?: string, today?: string) => string;
+  /** The computed health summary strip of `:::doc-health` for a document's source. */
+  docHealth?: (source: string, messages: Messages, today?: string) => string;
   /** Reads a document's review items (targets, revisions, staleness); left out for standalone markdown-it hosts. */
   reviewItems?: (source: string) => ReviewItem[];
   /** Optional hook called whenever `smd_span`, `smd_mark`, or `smd_directive` accepts a non-silent inline match. */

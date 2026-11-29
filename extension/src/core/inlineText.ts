@@ -151,9 +151,18 @@ function directiveText(
       return `${pre}(due ${content}${late ? ', OVERDUE' : ''})`;
     }
     case 'metric': {
-      const notes = [v.delta, ...metricMeaning(v)].filter(Boolean);
+      const notes = [v.delta, v.target ? `target ${v.target}` : '', ...metricMeaning(v)].filter(Boolean);
       return `${pre}${v.label ? `${v.label}: ` : ''}${content}${notes.length ? ` (${notes.join(', ')})` : ''}`;
     }
+    case 'file': return `${pre}\`${content.trim()}\``;
+    case 'http': return `${pre}HTTP ${content.trim()}`;
+    case 'sparkline': {
+      const nums = content.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n));
+      const summary = nums.length >= 2 ? `${nums[0]} → ${nums.at(-1)} (${nums.length} pts)` : content.trim();
+      return `${pre}[${v.label ? `${v.label}: ` : 'sparkline: '}${summary}]`;
+    }
+    case 'flag': return `${pre}[flag: ${content.trim()}${v.state ? ` (${v.state})` : ''}]`;
+    case 'role': return `${pre}(${content.trim()})`;
     default: return m;
   }
 }

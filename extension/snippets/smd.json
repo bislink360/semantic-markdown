@@ -501,5 +501,126 @@
       "",
       "$0"
     ]
+  },
+  "Traceability matrix": {
+    "prefix": "trace-matrix",
+    "description": "Auto-synthesized requirement coverage and evidence matrix",
+    "body": [
+      ":::trace-matrix ${1:Coverage}",
+      ":::"
+    ]
+  },
+  "Dependency graph": {
+    "prefix": "dependency-graph",
+    "description": "Auto-synthesized SVG graph of block dependencies",
+    "body": [
+      ":::dependency-graph ${1:Dependencies}",
+      ":::"
+    ]
+  },
+  "Document health": {
+    "prefix": "doc-health",
+    "description": "Auto-synthesized strip of open tasks, questions, assumptions, risks and reviews",
+    "body": [
+      ":::doc-health ${1:Document Health}",
+      ":::"
+    ]
+  },
+  "Alternatives": {
+    "prefix": "alternatives",
+    "description": "Compare evaluated options side-by-side for a decision",
+    "body": [
+      "::::alternatives{decides=${1:D1}} ${2:Options considered}",
+      ":::option{status=chosen effort=${3|low,medium,high|}} ${4:Option A}",
+      "- + ${5:Key benefit}",
+      "- - ${6:Trade-off}",
+      ":::",
+      "",
+      ":::option{status=rejected effort=${7|high,medium,low|}} ${8:Option B}",
+      "- + ${9:Benefit}",
+      "- - ${10:Why rejected}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Compare before/after": {
+    "prefix": "compare",
+    "description": "Side-by-side or toggleable before/after comparison",
+    "body": [
+      "::::compare{mode=${1|split,toggle|}} ${2:Comparison}",
+      ":::before ${3:Before}",
+      "${4:Previous behavior.}",
+      ":::",
+      "",
+      ":::after ${5:After}",
+      "${6:New behavior.}",
+      ":::",
+      "::::"
+    ]
+  },
+  "Metrics grid": {
+    "prefix": "metrics",
+    "description": "Responsive KPI dashboard grid around :metric tiles",
+    "body": [
+      ":::metrics ${1:Key Metrics}",
+      ":metric[${2:42%}]{label=\"${3:Activation}\" delta=\"${4:+3%}\" trend=up series=\"31,34,36,39,42\"} :metric[${5:180ms}]{label=\"${6:p95 Latency}\" delta=\"-15ms\" trend=down good=down}",
+      ":::"
+    ]
+  },
+  "Schema": {
+    "prefix": "schema",
+    "description": "Data model or payload contract with nested fields",
+    "body": [
+      ":::schema{#${1:Model} format=${2|json,yaml,protobuf,graphql,sql,avro|} version=${3:1}} ${4:Payload}",
+      "- `id` `string` :badge[required]{color=red} — ${5:Unique identifier}",
+      ":::"
+    ]
+  },
+  "Milestone": {
+    "prefix": "milestone",
+    "description": "Delivery milestone with target date and nested task progress",
+    "body": [
+      ":::milestone{#${1:M1} status=${2|planned,in-progress,completed,at-risk,delayed|} target=${3:$CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE} owner=${4:@team}} ${5:Phase 1}",
+      "- [ ] ${6:Deliverable}",
+      ":::"
+    ]
+  },
+  "Readiness gate": {
+    "prefix": "gate",
+    "description": "Release, security, or rollback readiness checklist",
+    "body": [
+      ":::gate{#${1:G1} kind=${2|release,security,privacy,rollback,launch,review|} status=${3|open,ready,blocked,waived|} owner=${4:@owner}} ${5:Production readiness}",
+      "- [ ] ${6:Checklist item}",
+      ":::"
+    ]
+  },
+  "Incident banner": {
+    "prefix": "incident",
+    "description": "Incident summary with severity, commander and timestamps",
+    "body": [
+      ":::incident{#${1:INC-1} severity=${2|sev2,sev1,sev3,sev4|} status=${3|resolved,mitigated,active|} detected=\"${4:$CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE 00:05Z}\" mitigated=\"${5:$CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE 00:20Z}\" resolved=\"${6:$CURRENT_YEAR-$CURRENT_MONTH-$CURRENT_DATE 01:00Z}\" commander=${7:@commander}} ${8:Incident summary}",
+      "${9:Impact and resolution summary.}",
+      ":::"
+    ]
+  },
+  "File reference": {
+    "prefix": "file",
+    "body": ":file[${1:src/index.ts}:${2:1}]"
+  },
+  "HTTP status": {
+    "prefix": "http",
+    "body": ":http[${1|200 OK,201 Created,400 Bad Request,401 Unauthorized,404 Not Found,429 Too Many Requests,500 Internal Server Error|}]"
+  },
+  "Sparkline": {
+    "prefix": "sparkline",
+    "body": ":sparkline[${1:10,14,12,18,22}]{color=${2|green,blue,amber,red|}}"
+  },
+  "Feature flag": {
+    "prefix": "flag",
+    "body": ":flag[${1:feature_name}]{state=${2|rollout,on,off,removed|}}"
+  },
+  "Role pill": {
+    "prefix": "role",
+    "body": ":role[${1|DRI,Approver,Reviewer,Informed|}]"
   }
 }

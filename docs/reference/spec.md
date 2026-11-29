@@ -148,9 +148,22 @@ Any Markdown content, including other containers.
 | `glossary` | Glossary: a `**Term**: definition` list, rendered as a definition list; the first use of each term per section shows its definition (§3.5) | `title` (or title text after the name) |
 | `changelog` | Release history: each heading directly inside is a release, `## 1.2.0 — 2026-03-01`, newest first, followed by its notes; rendered as a timeline (§3.6) | `title` (or title text after the name) |
 | `quote` | Quotation; the body is the quoted text, rendered with a `— Author, Source` line (§3.7) | `author` (recommended), `source`, `cite` (an `http(s)` or relative URL) |
+| `trace-matrix` | Auto-synthesized requirement coverage and evidence matrix; keeps acceptance coverage and passing evidence distinct | `title` (or title text after the name) |
+| `dependency-graph` | Auto-synthesized clickable inline SVG graph of block dependencies (`depends-on`, `applies-to`, `verifies`, `supersedes`, `supports`, `contradicts`, `affects`, `decides`) | `title`, `root` (optional block id filter) |
+| `doc-health` | Auto-synthesized health strip of open/overdue tasks, open questions, unvalidated assumptions, open risks, open reviews and blocked gates | `title` (or title text after the name) |
+| `alternatives` | Option comparison group (ADR/RFC); contains `option` children | `title`, `decides` (decision id(s)) |
+| `option` | Evaluated option inside `alternatives`; `status=rejected` tells agents never to implement it | `title`, `status` (`considered` `chosen` `rejected` `deferred`; default `considered`), `effort` (`low` `medium` `high`), `owner` |
+| `compare` | Before/after comparison container; contains `before` and `after` children | `title`, `mode` (`split` `toggle`; default `split`) |
+| `before` | "Before" pane inside `compare` | `title`, `label` |
+| `after` | "After" pane inside `compare` | `title`, `label` |
+| `metrics` | Responsive KPI dashboard grid wrapping `:metric` tiles | `title`, `columns` (`1`–`6`) |
+| `schema` | Data model or payload contract with guided nested field tree and JSON skeleton copy in preview | `title`, `format` (`json` `yaml` `protobuf` `graphql` `sql` `avro`; default `json`), `version` |
+| `milestone` | Delivery phase with target date, dependencies and auto-computed nested task progress bar | `title`, `status` (`planned` `in-progress` `completed` `at-risk` `delayed`; default `planned`), `target` (`YYYY-MM-DD`), `owner`, `depends-on` |
+| `gate` | Readiness or sign-off checklist with live completion count and status stamp | `title`, `kind` (`release` `security` `privacy` `rollback` `launch` `review`), `status` (`open` `ready` `blocked` `waived`; default `open`), `owner`, `depends-on` |
+| `incident` | Incident summary banner with severity, status, commander and auto-calculated TTM/TTR from timestamps | `title`, `severity` (`sev1` `sev2` `sev3` `sev4`), `status` (`active` `mitigated` `resolved`; default `active`), `detected`, `mitigated`, `resolved`, `commander` |
 
 All containers additionally accept the style attributes in §5. Attributes in **bold** are required.
-`tab` must be a direct child of `tabs`; `column` of `columns`.
+`tab` must be a direct child of `tabs`; `column` of `columns`; `option` of `alternatives`; `before` and `after` of `compare`.
 Unknown container names render as a plain `box` that keeps its title (§3), and produce a warning.
 A `risk` without `impact` has impact `medium`. Risk registers (`smd risks`, `:::risk-matrix`) score a risk as impact × likelihood, each ranked `low` 1, `medium` 2, `high` 3, `critical` 4; a missing or unknown likelihood also counts as `medium`, and a missing `status` means `open`.
 The attributes `verifies`, `applies-to`, `depends-on`, `supports`, `contradicts`, `supersedes`, `between` and `for` name blocks by id, one id or a comma-separated list (`verifies=R1,R2`). Each id must name exactly one block of the document (`ref/unknown`, `ref/ambiguous`, §7).
@@ -471,10 +484,15 @@ The content, like CommonMark link text and a styled span's text (§4.1), may run
 | `progress` | — | `value` (0–100 or `unknown`), `color`, `label`, `basis` (`tasks` `measured` `estimate`) | `:progress{value=60 basis=estimate}` |
 | `priority` | required: `P0`–`P4` or `critical` `high` `medium` `low` | — | `:priority[P1]` |
 | `due` | required: `YYYY-MM-DD` | — | `:due[2026-10-15]` (overdue = red, ≤ 7 days = amber) |
-| `metric` | required: the value | `label` (recommended), `delta`, `trend` (`up` `down` `flat`), `good` (`up` `down`) | `:metric[42%]{label="Activation" delta="+3%" trend=up}` |
+| `metric` | required: the value | `label` (recommended), `delta`, `trend` (`up` `down` `flat`), `good` (`up` `down`), `target`, `series` | `:metric[42%]{label="Activation" delta="+3%" trend=up target="50%" series="31,34,39,42"}` |
 | `ref` | required: the id of a `figure` or another block, or `other.smd#id` for a block of another document | — | `:ref[fig-checkout]` → *Figure 2*, linked; `:ref[R1]` → *R1*, linked; `:ref[spec.smd#R1]` → *spec.smd#R1*, linked to that document (§3.3) |
 | `depends` | required: block ids, comma-separated, each may be `other.smd#id`. Spec v2 only, on a task | — | `:depends[R1,Q1]` → *depends on R1, Q1*, each linked (§3.9) |
 | `since` | required: a version. Spec v2 only | — | `:since[1.6]` → *since 1.6* (§3.9) |
+| `file` | required: relative workspace path with optional `:line` or `:start-end`. Spec v2 only | — | `:file[src/core/spec.ts:42]` (checked by `link/missing-file`) |
+| `http` | required: HTTP status code and optional reason phrase. Spec v2 only | — | `:http[201 Created]` (auto-colored by status class) |
+| `sparkline` | required: comma-separated numeric values. Spec v2 only | `color`, `label` | `:sparkline[12,15,14,19,24]{color=green}` |
+| `flag` | required: feature-flag name. Spec v2 only | `state` (`off` `rollout` `on` `removed`) | `:flag[saved_searches]{state=rollout}` |
+| `role` | required: ownership or RACI role. Spec v2 only | `color` | `:role[DRI]` |
 
 ### 4.2.1 Task metadata
 

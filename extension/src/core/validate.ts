@@ -245,7 +245,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
       pushText(i, due.index, due.index + due[0].length, 'info', 'task/overdue', `Open task is overdue (due ${due[1]}).`);
     }
 
-    checkInline(raw, i, pushText, { variables: fm.data, spec }, multiLineEnds.get(i));
+    checkInline(raw, i, pushText, { variables: fm.data, spec, fileExists: options.fileExists }, multiLineEnds.get(i));
   }
 
   if (fence) {
@@ -263,7 +263,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
       'The front matter title is already rendered as the document heading; this "# heading" duplicates it.');
   }
 
-  for (const d of multiLine) checkDirective({ line: d.line, text: withoutCode(lines[d.line]), push: pushText, spec }, d, fm.data);
+  for (const d of multiLine) checkDirective({ line: d.line, text: withoutCode(lines[d.line]), push: pushText, spec, fileExists: options.fileExists }, d, fm.data);
   checkTablePipes(text, lines, push);
   // The ids and rendered HTML the document gives once its includes are read, shared across link, figure and glossary checks.
   let index: DocumentIds | undefined;
@@ -625,11 +625,11 @@ const withoutCode = maskCodeSpans;
  * The inline checks of one line. `ending` is the part of a directive that runs on from the lines above and ends here
  * (see multiLineDirectives): it is checked whole, so its `]{…}` is not a styled span.
  */
-function checkInline(raw: string, line: number, push: Push, read: { variables: Variables; spec: SpecVersion }, ending?: [number, number]): void {
+function checkInline(raw: string, line: number, push: Push, read: { variables: Variables; spec: SpecVersion; fileExists?: (p: string) => boolean }, ending?: [number, number]): void {
   const text = withoutCode(raw);
-  const { spec } = read;
+  const { spec, fileExists } = read;
 
-  const at: InlineAt = { line, text, push, spec };
+  const at: InlineAt = { line, text, push, spec, fileExists };
 
   // :directive[content]{attrs}; any case in spec v2, where `:Badge[x]` is `:badge[x]` (RFC proposal 11)
   const directiveSpans: Array<[number, number]> = ending ? [[ending[0] - 1, ending[1]]] : [];
@@ -675,7 +675,7 @@ function multiLineDirectives(text: string, lines: string[], spec: SpecVersion): 
 }
 
 /** Where an inline check reports: the line, its text with inline code blanked out, the push, and the spec version. */
-interface InlineAt { line: number; text: string; push: Push; spec: SpecVersion }
+interface InlineAt { line: number; text: string; push: Push; spec: SpecVersion; fileExists?: (relativePath: string) => boolean }
 
 /** One `:name[content]{attrs}` on the line: `content` and `attrList` keep their brackets. */
 interface DirectiveUse { name: string; col: number; end: number; content?: string; attrList?: string }
@@ -704,7 +704,8 @@ function unknownDirective(at: InlineAt, d: DirectiveUse): void {
   const { line, push, spec } = at;
   const { name, col, end } = d;
   const hint = suggest(name, spec < 2 ? [...V1_DIRECTIVES] : Object.keys(INLINE_DIRECTIVES));
-  const fix: Fix | undefined = hint ? { line, column: col + 1, endColumn: col + 1 + name.length, replacement: hint, title: `Change to ":${hint}"` } : undefined;
+  const hintNeedsContent = Boolean(hint && own(INLINE_DIRECTIVES, hint)?.content && !d.content);
+  const fix: Fix | undefined = hint && !hintNeedsContent ? { line, column: col + 1, endColumn: col + 1 + name.length, replacement: hint, title: `Change to ":${hint}"` } : undefined;
   if (spec < 2) {
     if (hint) push(line, col, end, 'warning', 'directive/unknown', `Unknown inline directive ":${name}" — did you mean ":${hint}"?`, fix);
     return;
@@ -716,7 +717,7 @@ function unknownDirective(at: InlineAt, d: DirectiveUse): void {
   for (const p of attrs ? attrsToStyle(attrs).problems : []) push(line, col, end, p.severity, 'attrs/value', p.message, styleFix(line, at.text, col, end, p));
 }
 
-function checkDirectiveContent({ line, text, push }: InlineAt, { name, col, end }: DirectiveUse, content: string, attrs: Attrs | null): void {
+function checkDirectiveContent({ line, text, push, fileExists }: InlineAt, { name, col, end }: DirectiveUse, content: string, attrs: Attrs | null): void {
   if (name === 'priority' && content && !PRIORITY_VALUES.some((v) => v.toLowerCase() === content.toLowerCase())) {
     push(line, col, end, 'warning', 'attrs/value', `Unknown priority "${content}". Use one of: ${PRIORITY_VALUES.join(', ')}.`,
       contentFix(line, text, col, name, content, uniqueSuggestion(content, PRIORITY_VALUES)));
@@ -726,6 +727,12 @@ function checkDirectiveContent({ line, text, push }: InlineAt, { name, col, end 
   }
   if (name === 'metric' && !attrs?.values.label) {
     push(line, col, end, 'warning', 'attrs/required', `":metric" should have a label, e.g. :metric[${content || '42%'}]{label="Activation"}.`);
+  }
+  if (name === 'file' && content && fileExists) {
+    const filePath = content.replace(/:\d+(?:-\d+)?$/, '');
+    if (filePath && !/^[a-z][a-z0-9+.-]*:/i.test(filePath) && !fileExists(filePath)) {
+      push(line, col, end, 'warning', 'link/missing-file', `File "${filePath}" does not exist.`);
+    }
   }
 }
 
