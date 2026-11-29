@@ -6,6 +6,7 @@ import { blockActiveContent, contentPolicyMeta, withPageNonce } from './activeCo
 import { cdnNeeds, katexStylesheetTag, mermaidScriptTag } from './cdnAssets';
 import { escapeHtml, resolveColor } from './attrs';
 import { type FrontMatter, parseFrontMatter, unreadFrontMatter } from './frontmatter';
+import { readOnce } from './include';
 import { documentLanguage, EN, isEnglish, isEnglishMessages, messagesFor, runtimeLabels, type Messages } from './i18n';
 import { addTableRules, applySmd, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
 import { renderFrontMatterError, renderHeader } from './markdownItHtml';
@@ -104,19 +105,36 @@ const SMD_CONTEXT: SmdContext = {
 
 const ALL_SYNTAX = smdFeatures({ codeFrames: true, headingIds: true, sourceLines: true });
 
+const MAX_HLJS_CACHE = 256;
+const hljsCache = new Map<string, string>();
+
+function highlightCode(code: string, lang: string): string {
+  if (!lang || !hljs.getLanguage(lang)) return '';
+  const key = `${lang}\0${code}`;
+  const cached = hljsCache.get(key);
+  if (cached !== undefined) {
+    hljsCache.delete(key);
+    hljsCache.set(key, cached);
+    return cached;
+  }
+  let out = '';
+  try {
+    out = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+  } catch { /* fall through to default escaping */ }
+  if (hljsCache.size >= MAX_HLJS_CACHE) {
+    const oldest = hljsCache.keys().next().value;
+    if (oldest !== undefined) hljsCache.delete(oldest);
+  }
+  hljsCache.set(key, out);
+  return out;
+}
+
 export function createMarkdownIt(options: RenderOptions = {}): MarkdownIt {
   const md = new MarkdownIt({
     html: options.allowHtml ?? true,
     linkify: true,
     typographer: true,
-    highlight: (code, lang) => {
-      if (lang && hljs.getLanguage(lang)) {
-        try {
-          return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-        } catch { /* fall through to default escaping */ }
-      }
-      return '';
-    },
+    highlight: highlightCode,
   });
   applySmd(md, ALL_SYNTAX, SMD_CONTEXT);
   // Tables scroll on narrow previews, and their header cells head their columns.
@@ -124,16 +142,22 @@ export function createMarkdownIt(options: RenderOptions = {}): MarkdownIt {
   return md;
 }
 
-// A shared instance for rendering titles inside containers (raw HTML off).
-let titleMd: MarkdownIt | undefined;
+// Two shared instances (raw HTML on/off): construction depends only on allowHtml; every other option reads from env.
+let mdAllowHtml: MarkdownIt | undefined;
+let mdNoHtml: MarkdownIt | undefined;
+function sharedMarkdownIt(allowHtml: boolean): MarkdownIt {
+  if (allowHtml) return (mdAllowHtml ??= createMarkdownIt({ allowHtml: true }));
+  return (mdNoHtml ??= createMarkdownIt({ allowHtml: false }));
+}
+
 function titleMarkdown(): MarkdownIt {
-  titleMd ??= createMarkdownIt({ allowHtml: false });
-  return titleMd;
+  return sharedMarkdownIt(false);
 }
 
 /** Render a complete .smd document (front matter + body) to an HTML fragment. */
 export function renderSmd(text: string, options: RenderOptions = {}): RenderResult {
-  return renderParsed(text, parseFrontMatter(text), options);
+  const opts = options.readFile ? { ...options, readFile: readOnce(options.readFile) } : options;
+  return renderParsed(text, parseFrontMatter(text), opts);
 }
 
 /** The front matter of a document and the body after it, however they were split (with the error, when it has one). */
@@ -205,7 +229,7 @@ function parseTokens(text: string, fm: ParsedDocument, options: RenderOptions): 
     today: options.today ?? new Date().toISOString().slice(0, 10),
     ...(options.file === undefined ? {} : { file: options.file }),
   };
-  const md = createMarkdownIt(opts);
+  const md = sharedMarkdownIt(opts.allowHtml);
   const data = fm.data;
   const lang = documentLanguage(data.lang, options.lang);
   const messages = messagesFor(lang);

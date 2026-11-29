@@ -260,9 +260,11 @@ function queryTool(box: Sandbox, args: Args): string {
   const selectors = selectorsOf(text(args, 'selector')!);
   const files = box.documents(list(args, 'paths'));
   if (flag(args, 'contract')) return contractQueryTool(box, text(args, 'selector')!, files, args);
+  const texts = new Map(files.map((f) => [f, read(f)]));
+  const readCached = (f: string) => texts.get(f) ?? read(f);
   // Content for people (an {agent=skip} section, a :::human block) is never a match; the result says how many were left out.
-  const rows = queryRows(files, selectors, { brief: flag(args, 'brief'), forAgents: true }, (f) => box.name(f));
-  const left = noPrefix(withheldNote(files.reduce((n, f) => n + withheldMatches(read(f), selectors), 0)));
+  const rows = queryRows(files, selectors, { brief: flag(args, 'brief'), forAgents: true }, (f) => box.name(f), readCached);
+  const left = noPrefix(withheldNote(files.reduce((n, f) => n + withheldMatches(readCached(f), selectors), 0)));
   return `${queryText(rows, flag(args, 'titles'))}${rows.length ? '\n' : ''}${querySummary(rows, files.length)}\n${left}`;
 }
 
@@ -272,11 +274,13 @@ function queryTool(box: Sandbox, args: Args): string {
  */
 function contractQueryTool(box: Sandbox, selector: string, files: string[], args: Args): string {
   if (flag(args, 'titles')) throw new ToolError('"contract" shows each match with what it needs, so it does not go with "titles".');
+  let withheld = 0;
   const views = files.flatMap((f) => {
-    const result = queryView(read(f), selector, { brief: flag(args, 'brief'), readFile: box.reader(f), file: box.name(f), ...box.view });
+    const content = read(f);
+    withheld += withheldMatches(content, selector);
+    const result = queryView(content, selector, { brief: flag(args, 'brief'), readFile: box.reader(f), file: box.name(f), ...box.view });
     return result ? [{ file: box.name(f), result }] : [];
   });
-  const withheld = files.reduce((n, f) => n + withheldMatches(read(f), selector), 0);
   const summary = noPrefix(contractSummary(views, files.length) + withheldNote(withheld));
   return `${contractText(views)}${views.length ? '\n' : ''}${summary}`;
 }

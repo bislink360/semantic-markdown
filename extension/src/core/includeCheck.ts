@@ -5,10 +5,10 @@ import {
 } from './include';
 import { includeSource } from './includeText';
 import { specVersion, type SpecVersion } from './specVersion';
-import { documentIdIndex } from './includedIds';
+import { documentIdIndex, type DocumentIds } from './includedIds';
 import { anchorIds } from './links';
 import { idOwners } from './parse';
-import { renderSmd } from './render';
+import { renderSmd, type RenderResult } from './render';
 import { attrValueFix } from './fixes';
 import { findSection, matchesExactly, sectionsOf } from './sections';
 import type { Fix, Severity } from './validate';
@@ -146,32 +146,45 @@ function problemOf(failure: IncludeFailure, options: IncludeCheckOptions): { cod
  * other blocks its includes bring in (t-15). An include's fallback text is not shown once the file is read, so ids
  * only it gives are left out then.
  */
-export function documentIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function documentIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  shared?: { index?: () => DocumentIds; rendered?: () => RenderResult },
+): Set<string> {
   const ids = anchorIds(text);
   if (!readFile || !hasIncludes(text)) return ids;
-  const index = documentIdIndex(text, readFile);
+  const index = shared?.index ? shared.index() : documentIdIndex(text, readFile);
   const hidden = (line: number) => index.fallback.some(([a, b]) => line >= a && line <= b);
   for (const [id, owners] of idOwners(text)) if (owners.every((o) => hidden(o.line))) ids.delete(id);
   for (const id of index.owners.keys()) ids.add(id);
-  for (const h of renderSmd(text, { readFile }).headings) ids.add(h.slug);
+  const rendered = shared?.rendered ? shared.rendered() : renderSmd(text, { readFile });
+  for (const h of rendered.headings) ids.add(h.slug);
   return ids;
 }
 
 const FIGURE_ID = /<figure id="([^"]+)" class="smd-figure /g;
 
 /** Ids of the figures the document's includes bring in, which `:ref[id]` may name (none without includes). */
-export function includedFigureIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function includedFigureIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  rendered?: () => RenderResult,
+): Set<string> {
   if (!readFile || !hasIncludes(text)) return new Set();
-  const html = renderSmd(text, { readFile }).html;
+  const html = (rendered ? rendered() : renderSmd(text, { readFile })).html;
   return new Set([...html.matchAll(FIGURE_ID)].map((m) => decodeHtml(m[1])));
 }
 
 const TERM_USE = /<a class="smd-term" href="#([^"]+)"/g;
 
 /** Ids of the glossary terms the rendered document uses, included text too (none without includes). */
-export function includedTermIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function includedTermIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  rendered?: () => RenderResult,
+): Set<string> {
   if (!readFile || !hasIncludes(text)) return new Set();
-  const html = renderSmd(text, { readFile }).html;
+  const html = (rendered ? rendered() : renderSmd(text, { readFile })).html;
   return new Set([...html.matchAll(TERM_USE)].map((m) => decodeHtml(m[1])));
 }
 

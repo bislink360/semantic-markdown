@@ -20,7 +20,7 @@ import { withoutHeadingAttrs } from './sections';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
-import { own } from './util';
+import { closesFenceLine, own } from './util';
 import { documentVariables, substituteLine, type Variables } from './variables';
 
 export interface ToMarkdownOptions {
@@ -89,14 +89,20 @@ export function smdToMarkdown(text: string, options: ToMarkdownOptions = {}): st
     const line = lines[i];
     if (fence) {
       emit(line);
-      if (new RegExp(`^\\s{0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`).test(line)) fence = null;
+      if (closesFenceLine(line, fence[0], fence.length)) fence = null;
       continue;
     }
     const fenceOpen = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceOpen) {
       const info = parseFenceInfo(fenceOpen[3]);
       const marker = fenceOpen[2];
-      const isClose = (l: string) => l.trim().startsWith(marker) && l.trim().replace(new RegExp(`^\\${marker[0]}+`), '') === '';
+      const markerChar = marker[0];
+      const isClose = (l: string) => {
+        const t = l.trim();
+        if (!t.startsWith(marker)) return false;
+        for (let k = marker.length; k < t.length; k++) if (t[k] !== markerChar) return false;
+        return true;
+      };
       if (info.file) {
         // GitHub cannot embed files: link to the file and inline its current content when readable.
         let j = i + 1;

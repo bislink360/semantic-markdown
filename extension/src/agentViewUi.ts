@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { agentView, parseSmd, type AgentViewOptions } from './core';
+import { readOnce } from './core/include';
+import { withParses } from './core/parse';
 import { readerFor } from './files';
 import { briefOnlyItems, omissionItems, omissionSummary, type OmissionItem } from './omissionPanel';
 import { studyRecord } from './study/session';
@@ -36,6 +38,10 @@ class AgentViewProvider implements vscode.TextDocumentContentProvider {
       if (uri.query === source.toString()) this.emitter.fire(uri);
     }
   }
+
+  close(uri: vscode.Uri): void {
+    this.open.delete(uri.toString());
+  }
 }
 
 export function registerAgentView(context: vscode.ExtensionContext): void {
@@ -51,11 +57,19 @@ export function registerAgentView(context: vscode.ExtensionContext): void {
     return undefined;
   };
 
+  let lastStatusKey = '';
   const updateStatus = () => {
     const doc = vscode.window.activeTextEditor?.document;
-    if (!doc || doc.languageId !== 'smd') { status.hide(); return; }
-    const full = agentView(doc.getText(), { readFile: readerFor(doc) });
-    const brief = agentView(doc.getText(), { brief: true, readFile: readerFor(doc) });
+    if (!doc || doc.languageId !== 'smd') { status.hide(); lastStatusKey = ''; return; }
+    const key = `${doc.uri.toString()}@${doc.version}`;
+    if (key === lastStatusKey) { status.show(); return; }
+    lastStatusKey = key;
+    const text = doc.getText();
+    const readFile = readOnce(readerFor(doc));
+    const { full, brief } = withParses(() => ({
+      full: agentView(text, { readFile }),
+      brief: agentView(text, { brief: true, readFile }),
+    }));
     const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
     status.text = `$(hubot) ≈${k(full.tokens)} tok`;
     status.tooltip = new vscode.MarkdownString(
@@ -148,6 +162,9 @@ export function registerAgentView(context: vscode.ExtensionContext): void {
         { canPickMany: true, placeHolder: 'Sections to copy for an agent (agent instructions are always included)' },
       );
       if (picks?.length) await copy({ sections: picks.map((p) => p.slug) }, `${picks.length} section(s)`);
+    }),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      if (doc.uri.scheme === SCHEME) provider.close(doc.uri);
     }),
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidChangeTextDocument((e) => {

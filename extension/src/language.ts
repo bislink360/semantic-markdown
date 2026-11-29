@@ -479,12 +479,14 @@ class CompletionProvider implements vscode.CompletionItemProvider {
 
 class HoverProvider implements vscode.HoverProvider {
   provideHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-    const text = document.getText();
-    const variable = variableHover(text, position.line, position.character, codeLineTest(document, text));
-    if (variable) {
-      return new vscode.Hover(new vscode.MarkdownString(variable.markdown), new vscode.Range(position.line, variable.start, position.line, variable.end));
-    }
     const line = document.lineAt(position.line).text;
+    const text = document.getText();
+    if (line.includes('{{')) {
+      const variable = variableHover(text, position.line, position.character, codeLineTest(document, text));
+      if (variable) {
+        return new vscode.Hover(new vscode.MarkdownString(variable.markdown), new vscode.Range(position.line, variable.start, position.line, variable.end));
+      }
+    }
     const container = /^(\s*:{3,}\s*)([\w-]+)/.exec(line);
     if (container) {
       const start = container[1].length;
@@ -503,8 +505,14 @@ class HoverProvider implements vscode.HoverProvider {
       const spec = own(INLINE_DIRECTIVES, name);
       if (spec) return new vscode.Hover(new vscode.MarkdownString(`**:${name}** — ${spec.description}\n\n\`${spec.example}\``), range);
     }
-    return footnoteHover(document, position) ?? glossaryHover(document, position) ?? linkHover(document, position)
-      ?? blockIdHover(document, position) ?? embedHover(document, position);
+    const mayHaveLink = line.includes('[') || line.includes('href=') || line.includes('src=') || position.line < 40;
+    const mayHaveId = line.includes(':') || line.includes('=') || line.includes('#');
+    const mayHaveEmbed = /^\s{0,3}(?:`{3,}|~{3,})/.test(line) && line.includes('file=');
+    return (line.includes('[^') ? footnoteHover(text, position) : undefined)
+      ?? glossaryHover(text, position)
+      ?? (mayHaveLink ? linkHover(document, text, position) : undefined)
+      ?? (mayHaveId ? blockIdHover(document, text, position) : undefined)
+      ?? (mayHaveEmbed ? embedHover(document, line) : undefined);
   }
 }
 
@@ -521,8 +529,8 @@ function idUseText(document: vscode.TextDocument, use: IdUse): { text: string; u
 }
 
 /** The block an id in an id attribute, `:ref` or `:depends` names: its kind, attributes, title and first lines (semantic tags R18). */
-function blockIdHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-  const use = idUseAt(document.getText(), position.line, position.character);
+function blockIdHover(document: vscode.TextDocument, text: string, position: vscode.Position): vscode.Hover | undefined {
+  const use = idUseAt(text, position.line, position.character);
   if (!use || use.kind === 'definition' || use.kind === 'link') return undefined;
   const target = idUseText(document, use);
   const markdown = target && idHover(target.text, use.id, use.path ? path.basename(use.path) : undefined);
@@ -530,8 +538,7 @@ function blockIdHover(document: vscode.TextDocument, position: vscode.Position):
 }
 
 /** A footnote reference `[^1]` previews its definition. */
-function footnoteHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-  const text = document.getText();
+function footnoteHover(text: string, position: vscode.Position): vscode.Hover | undefined {
   const hit = footnoteAt(text, position.line, position.character);
   if (!hit) return undefined;
   const markdown = new vscode.MarkdownString(`**[^${hit.definition.raw}]**\n\n${footnoteText(text, hit.definition)}`);
@@ -539,15 +546,14 @@ function footnoteHover(document: vscode.TextDocument, position: vscode.Position)
 }
 
 /** A defined glossary term: its definition. */
-function glossaryHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-  const hover = termHover(document.getText(), position.line, position.character);
+function glossaryHover(text: string, position: vscode.Position): vscode.Hover | undefined {
+  const hover = termHover(text, position.line, position.character);
   if (!hover) return undefined;
   return new vscode.Hover(new vscode.MarkdownString(hover.markdown), new vscode.Range(position.line, hover.start, position.line, hover.end));
 }
 
 /** Preview what a link points at: the start of a section, or a linked document's title and outline. */
-function linkHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-  const text = document.getText();
+function linkHover(document: vscode.TextDocument, text: string, position: vscode.Position): vscode.Hover | undefined {
   const hit = linkAt(text, position.line, position.character) ?? linkTextAt(text, position);
   const parts = hit && splitTarget(hit.link.target);
   if (!hit || !parts) return undefined;
@@ -598,8 +604,8 @@ function linkTextAt(text: string, position: vscode.Position): ReturnType<typeof 
 }
 
 /** Preview the code a ```lang file="…" lines="…"``` fence embeds. */
-function embedHover(document: vscode.TextDocument, position: vscode.Position): vscode.Hover | undefined {
-  const embed = embedPreview(document.lineAt(position.line).text, readerFor(document));
+function embedHover(document: vscode.TextDocument, line: string): vscode.Hover | undefined {
+  const embed = embedPreview(line, readerFor(document));
   if (!embed) return undefined;
   const md = new vscode.MarkdownString(`**${escapeMarkdown(embed.file)}**${embed.lines ? ` · lines ${embed.lines[0]}–${embed.lines[1]}` : ''}\n\n`);
   if (embed.problem) {
@@ -933,26 +939,42 @@ async function blockIdReferences(document: vscode.TextDocument, position: vscode
 }
 
 class RenameProvider implements vscode.RenameProvider {
+  private lastScan: { key: string; at: number; ws: Awaited<ReturnType<typeof idWorkspace>> } | undefined;
+
+  private async workspaceFor(document: vscode.TextDocument) {
+    const key = `${document.uri.toString()}@${document.version}`;
+    if (this.lastScan && this.lastScan.key === key && Date.now() - this.lastScan.at < 5_000) {
+      return this.lastScan.ws;
+    }
+    const ws = await idWorkspace(document);
+    this.lastScan = { key, at: Date.now(), ws };
+    return ws;
+  }
+
   async prepareRename(document: vscode.TextDocument, position: vscode.Position): Promise<{ range: vscode.Range; placeholder: string }> {
-    const use = idUseAt(document.getText(), position.line, position.character);
+    const text = document.getText();
+    const use = idUseAt(text, position.line, position.character);
     if (use) {
       // Refused up front, with the reason: a heading's id from its text, an id two blocks give, an unknown id.
-      const checked = await renameBlockId(document, position, use.id);
+      const ws = await this.workspaceFor(document);
+      const checked = renameBlockIdWith(ws, document, position, use.id);
       if ('error' in checked) throw new Error(checked.error);
       return { range: new vscode.Range(use.line, use.column, use.line, use.endColumn), placeholder: use.id };
     }
-    const heading = headingAt(document.getText(), position.line);
+    const heading = headingAt(text, position.line);
     if (!heading) throw new Error('Rename a heading or a block id ({#R1}, verifies=R1, :ref[R1]) to update every reference to it.');
     return { range: new vscode.Range(heading.line, heading.start, heading.line, heading.end), placeholder: heading.text };
   }
 
   async provideRenameEdits(document: vscode.TextDocument, position: vscode.Position, newName: string): Promise<vscode.WorkspaceEdit | undefined> {
-    if (idUseAt(document.getText(), position.line, position.character)) {
-      const renamed = await renameBlockId(document, position, newName.trim());
+    const text = document.getText();
+    if (idUseAt(text, position.line, position.character)) {
+      const ws = await this.workspaceFor(document);
+      this.lastScan = undefined;
+      const renamed = renameBlockIdWith(ws, document, position, newName.trim());
       if ('error' in renamed) throw new Error(renamed.error);
       return renamed.edit;
     }
-    const text = document.getText();
     const heading = headingAt(text, position.line);
     const renamed = heading && renameHeading(text, position.line, newName);
     if (!heading || !renamed) return undefined;
@@ -979,8 +1001,9 @@ class RenameProvider implements vscode.RenameProvider {
 }
 
 /** The workspace edit that renames the block id under the cursor and every reference to it (R18), or why it can't. */
-async function renameBlockId(document: vscode.TextDocument, position: vscode.Position, newId: string): Promise<{ edit: vscode.WorkspaceEdit } | { error: string }> {
-  const ws = await idWorkspace(document);
+function renameBlockIdWith(
+  ws: Awaited<ReturnType<typeof idWorkspace>>, document: vscode.TextDocument, position: vscode.Position, newId: string,
+): { edit: vscode.WorkspaceEdit } | { error: string } {
   const found = blockIdAt(document, position, ws);
   if (!found) return { error: 'This id names a document that can\'t be read.' };
   const result = renameIdEdits(ws.docs, found.target, newId, ws.resolve, { key: document.uri.toString(), line: position.line, column: position.character });

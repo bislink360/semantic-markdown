@@ -6,7 +6,7 @@ import {
 } from './containers';
 import { specVersion, type SpecVersion } from './specVersion';
 import { parseFrontMatter } from './frontmatter';
-import { dueState, HEADING_ATTRS, type Heading } from './render';
+import { dueState, HEADING_ATTRS, renderSmd, type Heading, type RenderResult } from './render';
 import { findFootnotes, type FootnoteDefinition, type FootnoteReference } from './footnotes';
 import { anchorIds, findLinks, isDocumentPath, splitTarget } from './links';
 import { checkIncludes, documentIds, includedFigureIds, includedTermIds } from './includeCheck';
@@ -25,7 +25,7 @@ import { dependencyProblems } from './graph';
 import { checkSemanticTags } from './semanticCheck';
 import { taskViewProblems } from './taskViews';
 import {
-  alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, type IdBlock, type InlineMathLines,
+  alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, withParses, type IdBlock, type InlineMathLines,
 } from './parse';
 import { openTaskLines, scanTasks } from './taskLines';
 import { dependsOnLine } from './codeSpans';
@@ -35,9 +35,9 @@ import { documentBlocks } from './query';
 import { checkTablePipes } from './tableCheck';
 import { hasAccTitle, mermaidTitle } from './mermaid';
 import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
-import { outsideCode } from './include';
+import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
-import { escapeRegExp, own, stripTrailingHashes, suggest } from './util';
+import { closesFenceLine, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
 import {
   checkCloser, checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
 } from './v2Hints';
@@ -106,6 +106,27 @@ export interface ValidateOptions {
 }
 
 export function validateSmd(text: string, options: ValidateOptions = {}): Diagnostic[] {
+  return withParses(() => validateSmdInner(text, memoizeValidateOptions(options)));
+}
+
+function memoizeValidateOptions(options: ValidateOptions): ValidateOptions {
+  if (!options.readFile && !options.fileExists) return options;
+  const readFile = readOnce(options.readFile);
+  let fileExists = options.fileExists;
+  if (fileExists) {
+    const raw = fileExists;
+    const seen = new Map<string, boolean>();
+    fileExists = (p: string) => {
+      if (seen.has(p)) return seen.get(p)!;
+      const v = raw(p);
+      seen.set(p, v);
+      return v;
+    };
+  }
+  return { ...options, ...(readFile ? { readFile } : {}), ...(fileExists ? { fileExists } : {}) };
+}
+
+function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const lines = text.split(/\r?\n/);
   const push: Push = (line, column, endColumn, severity, code, message, fix) =>
@@ -145,8 +166,7 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
 
     // Fenced code: nothing inside is SMD syntax, except we check diagrams and math.
     if (fence) {
-      const close = new RegExp(`^\\s{0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}\\s*$`);
-      if (close.test(raw)) {
+      if (closesFenceLine(raw, fence.char, fence.len)) {
         checkFence(fence.lang, fence.content, fence.line, push, wholeLine, stack.some((c) => c.name === 'figure'));
         checkEmbed(fence.info, fence.content, fence.line, lines[fence.line], push, options);
         fence = null;
@@ -243,14 +263,16 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
 
   for (const d of multiLine) checkDirective({ line: d.line, text: withoutCode(lines[d.line]), push: pushText, spec }, d, fm.data);
   checkTablePipes(text, lines, push);
-  checkLinks(text, pushText, options);
+  // The ids and rendered HTML the document gives once its includes are read, shared across link, figure and glossary checks.
+  let index: DocumentIds | undefined;
+  const sites = () => (index ??= documentIdIndex(text, options.readFile));
+  let rendered: RenderResult | undefined;
+  const getRendered = () => (rendered ??= renderSmd(text, { readFile: options.readFile }));
+  checkLinks(text, pushText, options, { index: sites, rendered: getRendered });
   checkIncludes(text, (line, column, endColumn, code, message, severity = 'warning', fix) => push(line, column, endColumn, severity, code, message, fix), options);
   // Documents that id attributes and `:ref` name (`other.smd#R1`), each read once.
   const others = otherDocuments(options);
-  // The ids the document gives once its includes are read, as rendering and reads see them (includedIds.ts), made once.
-  let index: DocumentIds | undefined;
-  const sites = () => (index ??= documentIdIndex(text, options.readFile));
-  checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile), others, sites });
+  checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile, getRendered), others, sites });
   checkDuplicateIds(text, lines, pushText);
   checkTaskIds(text, lines, pushText);
   checkIdAttributes(text, idAttrBlocks, pushText, others, sites);
@@ -262,7 +284,7 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
   checkFootnotes(text, pushText);
   // Release headings and glossary terms are read with their `{{name}}` values in, as they render.
   const expanded = lines.map((l) => substituteLine(l, fm.data, spec));
-  const terms = checkGlossary({ lines, expanded, spec }, fm.bodyStartLine, push, () => includedTermIds(text, options.readFile));
+  const terms = checkGlossary({ lines, expanded, spec }, fm.bodyStartLine, push, () => includedTermIds(text, options.readFile, getRendered));
   checkTermIds(terms, text, lines, fm.bodyStartLine, push);
   for (const block of findChangelogs(expanded, fm.bodyStartLine, spec)) checkChangelog(block.entries, lines, push);
   for (const quote of findQuotes(lines, fm.bodyStartLine, spec)) checkQuote(quote, lines[quote.line], push);
@@ -801,7 +823,12 @@ function checkStyledSpans({ line, text, push, spec }: InlineAt, directiveSpans: 
  * id in this document, relative paths to existing files and `file.smd#anchor` to an id in that file.
  * File checks run only when `fileExists` is given; anchors in other files also need `readFile`.
  */
-function checkLinks(text: string, push: Push, options: ValidateOptions): void {
+function checkLinks(
+  text: string,
+  push: Push,
+  options: ValidateOptions,
+  shared?: { index?: () => DocumentIds; rendered?: () => RenderResult },
+): void {
   const { links, references, definitions } = findLinks(text);
   let ownIds: Set<string> | undefined;
   const otherIds = new Map<string, Set<string> | undefined>();
@@ -823,7 +850,7 @@ function checkLinks(text: string, push: Push, options: ValidateOptions): void {
     const end = column + link.target.length;
     if (!parts.path) {
       if (!parts.anchor) continue;
-      ownIds ??= documentIds(text, options.readFile);
+      ownIds ??= documentIds(text, options.readFile, shared);
       if (!ownIds.has(parts.anchor)) {
         unresolvedAnchor({ anchor: parts.anchor, ids: ownIds, text, where: 'in this document', target: link.target, line, column, end }, push);
       } else ambiguousAnchor(parts.anchor, idOwners(text).get(parts.anchor), 'in this document', { line, column, end }, push);

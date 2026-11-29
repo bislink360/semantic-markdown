@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import { renderSmd, type RenderOptions } from './core';
 import { blockActiveContent } from './core/activeContent';
 import { escapeHtml } from './core/attrs';
+import { hasIncludes } from './core/include';
 import { readerFor } from './files';
 import { PreviewSync, readPosition } from './previewSync';
 import { studyPageMessage, studyRecord, studyRendered } from './study/session';
@@ -28,7 +29,7 @@ export class PreviewManager implements vscode.Disposable {
       // Embedded source files (```ts file="…") or included documents (:::include) may have changed.
       vscode.workspace.onDidSaveTextDocument((d) => {
         const saved = d.uri.toString();
-        this.previews.forEach((p, key) => { if (key !== saved) p.scheduleUpdate(); });
+        this.previews.forEach((p, key) => { if (key !== saved && p.hasExternalRefs()) p.scheduleUpdate(); });
       }),
     );
   }
@@ -103,6 +104,8 @@ class Preview {
   private readonly sync: PreviewSync;
   /** Document version the current `webview.html` was rendered from. */
   private htmlVersion: number;
+  /** True when edits arrived while hidden and the panel must re-render when shown again. */
+  private dirty = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -126,10 +129,19 @@ class Preview {
     this.panel.webview.html = this.shell();
     this.panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg));
     // Hidden webviews are torn down (no retainContextWhenHidden, to save memory) and reload from
-    // webview.html when shown again; the page keeps its scroll and UI state with setState(). Nothing here
-    // depends on when the page went away or came back: see previewSync.ts.
+    // webview.html when shown again; the page keeps its scroll and UI state with setState(). Snapshot the
+    // page once on hide so a reload without state keeps its host position, and defer edits while hidden.
     this.panel.onDidChangeViewState(() => {
-      if (!this.panel.visible) this.update();
+      if (!this.panel.visible) {
+        this.deferredScrollLine = undefined;
+        this.htmlVersion = this.document.version;
+        this.panel.webview.html = this.shell();
+      } else if (this.dirty) {
+        this.dirty = false;
+        this.deferredScrollLine = undefined;
+        this.htmlVersion = this.document.version;
+        this.panel.webview.html = this.shell();
+      }
     });
     this.panel.onDidDispose(() => {
       clearTimeout(this.timer);
@@ -138,9 +150,20 @@ class Preview {
     if (typeof __SMD_STUDY__ === 'boolean' && __SMD_STUDY__) studyRecord('preview.open', { view: 'preview' }, document.uri);
   }
 
+  /** True when the document references external files via `:::include` or `file=` fenced embeds. */
+  hasExternalRefs(): boolean {
+    const text = this.document.getText();
+    return hasIncludes(text) || /^\s{0,3}(?:`{3,}|~{3,})[^\n]*\bfile\s*=/m.test(text);
+  }
+
   scheduleUpdate(changes: readonly vscode.TextDocumentContentChangeEvent[] = []): void {
     this.sync.record(this.document.version, changes.map((c) => ({ startLine: c.range.start.line, endLine: c.range.end.line, text: c.text })));
     clearTimeout(this.timer);
+    if (!this.panel.visible) {
+      this.dirty = true;
+      this.deferredScrollLine = undefined;
+      return;
+    }
     this.timer = setTimeout(() => this.update(), 200);
   }
 
@@ -148,12 +171,12 @@ class Preview {
     clearTimeout(this.timer);
     this.timer = undefined;
     if (!this.panel.visible) {
-      // Nothing is listening; refresh the page the webview will reload from.
+      // Defer rendering until the panel becomes visible again instead of rebuilding on every hidden pause.
+      this.dirty = true;
       this.deferredScrollLine = undefined;
-      this.htmlVersion = this.document.version;
-      this.panel.webview.html = this.shell();
       return;
     }
+    this.dirty = false;
     const result = renderSmd(this.document.getText(), renderOptions(this.document));
     // The message is lost if the webview is being torn down or is still loading. The edits stay in `sync`
     // until the page says it has them, and a page that loads from an older `webview.html` asks again ("ready").
@@ -214,7 +237,7 @@ class Preview {
     switch (msg.type) {
       case 'ready':
         // The webview reloaded (e.g. moved to another group) from a page older than the document.
-        if (this.htmlVersion !== this.document.version) this.update();
+        if (this.dirty || this.htmlVersion !== this.document.version) this.update();
         break;
       case 'rendered':
         this.lastStatus = {

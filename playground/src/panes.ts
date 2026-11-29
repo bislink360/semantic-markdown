@@ -125,16 +125,27 @@ export function markdownPane(text: string): string {
   }
 }
 
-/** Every pane for a document. */
+/** Every pane for a document. Compare views are computed lazily on first read so hidden Compare tabs add zero typing cost. */
 export function renderPanes(text: string, options: PaneOptions = {}): Panes {
   const preview = previewPane(text, options);
   const markdown = markdownPane(text);
+  let ghExported: PreviewPane | undefined;
+  let ghPlain: PreviewPane | undefined;
+  let plainExported: PreviewPane | undefined;
+  let plainSource: PreviewPane | undefined;
+  const compare: Panes['compare'] = {
+    github: {
+      get exported() { return (ghExported ??= markdownSide(markdown, 'github', preview)); },
+      get plain() { return (ghPlain ??= markdownSide(text, 'github', preview)); },
+    },
+    plain: {
+      get exported() { return (plainExported ??= markdownSide(markdown, 'plain', preview)); },
+      get plain() { return (plainSource ??= markdownSide(text, 'plain', preview)); },
+    },
+  };
   return {
     preview,
-    compare: {
-      github: { exported: markdownSide(markdown, 'github', preview), plain: markdownSide(text, 'github', preview) },
-      plain: { exported: markdownSide(markdown, 'plain', preview), plain: markdownSide(text, 'plain', preview) },
-    },
+    compare,
     agent: agentPane(text, options),
     diagnostics: diagnosticsPane(text, options),
     markdown,

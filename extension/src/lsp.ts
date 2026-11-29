@@ -69,6 +69,8 @@ export class SmdLanguageServer {
   private readonly validations = new Map<string, Validation>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly symbolCache = new Map<string, { mtime: number; symbols: SmdSymbol[] }>();
+  private readonly configCache = new Map<string, { config: ReturnType<typeof loadRuleConfig>; mtime: number }>();
+  private lastWorkspaceScan: { key: string; at: number; docs: Map<string, WorkspaceText> } | undefined;
   private readonly reportedConfigs = new Set<string>();
   private readonly log: (message: string) => void;
   private readonly mermaid: MermaidParse | undefined;
@@ -179,9 +181,40 @@ export class SmdLanguageServer {
     }).catch((e: Error) => this.log(`[smd lsp] Mermaid check failed: ${e.stack ?? e}`));
   }
 
+  private cachedRuleConfig(file: string): ReturnType<typeof loadRuleConfig> {
+    const dir = path.dirname(path.resolve(file));
+    const cached = this.configCache.get(dir);
+    if (cached) {
+      const cfgFile = cached.config.file;
+      if (cfgFile) {
+        try {
+          if (fs.statSync(cfgFile).mtimeMs === cached.mtime) return cached.config;
+        } catch {
+          // Config file removed; reload below.
+        }
+      } else {
+        // No config existed in this dir tree on last check; verify neither config name appeared in `dir`.
+        if (!fs.existsSync(path.join(dir, 'smd.config.json')) && !fs.existsSync(path.join(dir, '.smdrc'))) {
+          return cached.config;
+        }
+      }
+    }
+    const config = loadRuleConfig(file);
+    let mtime = -1;
+    if (config.file) {
+      try { mtime = fs.statSync(config.file).mtimeMs; } catch { mtime = -1; }
+    }
+    if (this.configCache.size >= 64) {
+      const oldest = this.configCache.keys().next().value;
+      if (oldest !== undefined) this.configCache.delete(oldest);
+    }
+    this.configCache.set(dir, { config, mtime });
+    return config;
+  }
+
   private validateOptions(file: string | undefined): ValidateOptions {
     if (!file) return { today: this.options.today };
-    const config = loadRuleConfig(file);
+    const config = this.cachedRuleConfig(file);
     const problems = config.file && config.problems.length ? `${config.file}: ${config.problems.join('; ')}` : '';
     if (problems && !this.reportedConfigs.has(problems)) {
       this.reportedConfigs.add(problems);
@@ -338,10 +371,25 @@ export class SmdLanguageServer {
 
   // Find references and rename: block ids and headings, across the workspace
 
+  private hasRenameTargetAt(document: TextDocument, line: number, column: number): boolean {
+    return Boolean(idUseAt(document.text, line, column) || headingAt(document.text, line));
+  }
+
+  private workspaceTextsFor(document: TextDocument, reuse: boolean): Map<string, WorkspaceText> {
+    const key = `${document.uri}@${document.version}`;
+    if (reuse && this.lastWorkspaceScan && this.lastWorkspaceScan.key === key && Date.now() - this.lastWorkspaceScan.at < 5_000) {
+      return this.lastWorkspaceScan.docs;
+    }
+    const docs = this.workspaceTexts(document);
+    this.lastWorkspaceScan = { key, at: Date.now(), docs };
+    return docs;
+  }
+
   private references(params: TextDocumentParams & { context?: { includeDeclaration?: boolean } }) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
+    if (!this.hasRenameTargetAt(document, line, column)) return null;
     const docs = this.workspaceTexts(document);
     const found = this.renameTarget(document, line, column, docs);
     if (!found) return null;
@@ -366,7 +414,8 @@ export class SmdLanguageServer {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
-    const docs = this.workspaceTexts(document);
+    if (!this.hasRenameTargetAt(document, line, column)) return null;
+    const docs = this.workspaceTextsFor(document, false);
     const found = this.renameTarget(document, line, column, docs);
     if (!found) return null;
     if (found.kind === 'heading') return { range: document.range(line, found.start, found.end), placeholder: found.text };
@@ -380,7 +429,11 @@ export class SmdLanguageServer {
     const document = this.documents.get(params.textDocument.uri);
     if (!document || typeof params.newName !== 'string') return null;
     const { line, column } = document.locate(params.position);
-    const docs = this.workspaceTexts(document);
+    if (!this.hasRenameTargetAt(document, line, column)) {
+      throw new LspError(LSP_ERRORS.requestFailed, 'Rename a heading, or a block id ({#R1}, verifies=R1, :ref[R1]), to update every reference to it.');
+    }
+    const docs = this.workspaceTextsFor(document, true);
+    this.lastWorkspaceScan = undefined;
     const found = this.renameTarget(document, line, column, docs);
     if (!found) throw new LspError(LSP_ERRORS.requestFailed, 'Rename a heading, or a block id ({#R1}, verifies=R1, :ref[R1]), to update every reference to it.');
     const changes = new Map<string, Array<{ range: Range; newText: string }>>();

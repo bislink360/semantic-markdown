@@ -71,14 +71,14 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 
 :badge[Patch release]{color=amber} · :progress{basis=tasks}
 
-- [ ] Cache the two `MarkdownIt` instances (`P2`, with cross-render isolation tests) and hoist fence/HTML `new RegExp` loops (`P6`) :priority[P1] {#ph2-1}
-- [ ] Lazy-load `mermaid-parse.js`, conditional preview `mermaid.min.js`, lazy `hljs` and `katex`, and fast-path CLI `--version`/`--help` (`P1`, `t-22`, `t-42`) :priority[P1] {#ph2-2}
-- [ ] Deduplicate `validateSmd` and `renderSmd` include reads and HTML renders (`P3`, `t-19`, `t-21`) :priority[P1] {#ph2-3}
-- [ ] Skip hidden preview renders and unrelated saves (`P4`, `t-24`), add bounded `hljs` and `frontmatter` LRUs (`P5`), and prune `AgentViewProvider.open` (`P7`) :priority[P1] {#ph2-4}
-- [ ] Fix editor keystroke/hover/status-bar stalls (`P7`), cursor-first LSP/VS Code checks and single-scan rename, LSP config cache (`t-55`), and MCP single-read query (`P8`) :priority[P2] {#ph2-5}
-- [ ] Add `DocumentGraph` `idOwners`/`outgoing` cache + `withParses` (`P9`), pre-nonce `site.ts` shell and batched `evidenceFollower` (`P11`) :priority[P2] {#ph2-6}
-- [ ] Fix Block Editor single-pass `hydrate()`/unchanged shadow roots, `runtime.js` cache-hit guard and `uiLabel` cache, and Playground lazy Compare panes (`P10`) :priority[P2] {#ph2-7}
-- [ ] Balance `parseIncremental1`–`4` unit test suite (`P12`) :priority[P2] {#ph2-8}
+- [x] Cache the two `MarkdownIt` instances (`P2`, with cross-render isolation tests) and hoist fence/HTML `new RegExp` loops (`P6`) :priority[P1] {#ph2-1}
+- [x] Lazy-load `mermaid-parse.js`, conditional preview `mermaid.min.js`, lazy `hljs` and `katex`, and fast-path CLI `--version`/`--help` (`P1`, `t-22`, `t-42`) :priority[P1] {#ph2-2}
+- [x] Deduplicate `validateSmd` and `renderSmd` include reads and HTML renders (`P3`, `t-19`, `t-21`) :priority[P1] {#ph2-3}
+- [x] Skip hidden preview renders and unrelated saves (`P4`, `t-24`), add bounded `hljs` and `frontmatter` LRUs (`P5`), and prune `AgentViewProvider.open` (`P7`) :priority[P1] {#ph2-4}
+- [x] Fix editor keystroke/hover/status-bar stalls (`P7`), cursor-first LSP/VS Code checks and single-scan rename, LSP config cache (`t-55`), and MCP single-read query (`P8`) :priority[P2] {#ph2-5}
+- [x] Add `DocumentGraph` `idOwners`/`outgoing` cache + `withParses` (`P9`), pre-nonce `site.ts` shell and batched `evidenceFollower` (`P11`) :priority[P2] {#ph2-6}
+- [x] Fix Block Editor single-pass `hydrate()`/unchanged shadow roots, `runtime.js` cache-hit guard and `uiLabel` cache, and Playground lazy Compare panes (`P10`) :priority[P2] {#ph2-7}
+- [x] Balance `parseIncremental1`–`4` unit test suite (`P12`) :priority[P2] {#ph2-8}
 
 **Exit gate:** snapshots and view digests byte-identical; `test-unbuilt` passes; `bench:scenarios` and CLI startup timings confirm gains.
 

@@ -380,6 +380,9 @@ function start(rt: Runtime): void {
 
   const fresh = new Set<HTMLElement>();
 
+  const childState = new WeakMap<HTMLElement, { sig: string; lost?: BlockProblems }>();
+  const childrenSigOf = (view: BlockView) => JSON.stringify(view.children ?? []);
+
   function createTop(view: BlockView): HTMLElement {
     const node = h(DIV, { className: 'smd-ed-block' });
     const content = h(DIV, { className: CONTENT });
@@ -390,7 +393,9 @@ function start(rt: Runtime): void {
       content.innerHTML = view.html ?? '';
     }
     node.append(content);
-    decorateTop(node, view, annotateChildren(content, view.children));
+    const lost = annotateChildren(content, view.children);
+    decorateTop(node, view, lost);
+    childState.set(node, { sig: childrenSigOf(view), lost });
     fresh.add(node);
     return node;
   }
@@ -412,9 +417,18 @@ function start(rt: Runtime): void {
     const sig = signatureOf(view);
     if (old && signature.get(old) === sig && old.classList.contains(ITEM)) {
       const content = old.querySelector<HTMLElement>(`:scope > .${CONTENT}`) ?? old;
-      shiftLines(content, view.start - startOf(old));
+      const delta = view.start - startOf(old);
+      const nextChildSig = childrenSigOf(view);
+      const cached = childState.get(old);
+      if (delta === 0 && cached && cached.sig === nextChildSig) {
+        decorateTop(old, view, cached.lost);
+        return old;
+      }
+      shiftLines(content, delta);
       clearChildren(content);
-      decorateTop(old, view, annotateChildren(content, view.children));
+      const lost = annotateChildren(content, view.children);
+      decorateTop(old, view, lost);
+      childState.set(old, { sig: nextChildSig, lost });
       return old;
     }
     const node = createTop(view);
@@ -447,10 +461,10 @@ function start(rt: Runtime): void {
     });
     placeBlocks(desired);
     nodes = next;
-    fresh.forEach((node) => {
-      if (node.isConnected) void rt.hydrate(node);
-    });
-    fresh.clear();
+    if (fresh.size) {
+      fresh.clear();
+      void rt.hydrate(blocksEl);
+    }
   }
 
   /** Put the top-level elements in order, moving as few as possible (focus and state stay where they are). */

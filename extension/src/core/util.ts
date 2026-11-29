@@ -49,3 +49,15 @@ export function priorityRank(priority?: string): number {
 export function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(table, key) ? table[key] : undefined;
 }
+
+/** Whether `line` closes a fenced code block opened with `minLen` copies of `char` (up to 3 leading spaces). */
+export function closesFenceLine(line: string, char: string, minLen: number): boolean {
+  let i = 0;
+  const len = line.length;
+  while (i < len && i < 3 && (line[i] === ' ' || line[i] === '\t')) i++;
+  let count = 0;
+  while (i < len && line[i] === char) { count++; i++; }
+  if (count < minLen) return false;
+  while (i < len && (line[i] === ' ' || line[i] === '\t' || line[i] === '\r')) i++;
+  return i === len;
+}

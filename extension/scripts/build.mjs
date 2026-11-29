@@ -50,7 +50,7 @@ const common = {
 const builds = [
   // VS Code 1.97, the oldest the extension supports, runs extensions on Node.js 20.
   { ...common, target: 'node20', entryPoints: [join(root, 'src', 'extension.ts')], outfile: join(root, 'dist', 'extension.js'), external: ['vscode'] },
-  { ...common, entryPoints: [join(root, 'src', 'cli.ts')], outfile: join(root, 'dist', 'cli.js'), banner: { js: '#!/usr/bin/env node' } },
+  { ...common, entryPoints: [join(root, 'src', 'cliEntry.ts')], outfile: join(root, 'dist', 'cli.js'), banner: { js: '#!/usr/bin/env node' } },
   // The MkDocs plugin's renderer (integrations/mkdocs), shipped in its Python package.
   { ...common, entryPoints: [join(root, 'src', 'mkdocsBridgeMain.ts')], outfile: join(root, 'dist', 'mkdocs-bridge.cjs'), sourcemap: false },
   // Mermaid's parser for syntax diagnostics, loaded on demand by the extension and CLI.

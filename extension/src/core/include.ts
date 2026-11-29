@@ -21,6 +21,20 @@ import type { Heading } from './render';
 /** Includes nest at most `depth` deep; one document reads at most `count` includes and `chars` characters through them. */
 export const INCLUDE_LIMITS = { depth: 8, count: 200, chars: 2_000_000 };
 
+/** Memoize a file reader for the duration of a single render/validation pass (dies when the call returns). */
+export function readOnce<Args extends unknown[]>(
+  readFile: ((relativePath: string, ...rest: Args) => string | undefined) | undefined,
+): ((relativePath: string, ...rest: Args) => string | undefined) | undefined {
+  if (!readFile) return undefined;
+  const cache = new Map<string, string | undefined>();
+  return (relativePath: string, ...rest: Args) => {
+    if (cache.has(relativePath)) return cache.get(relativePath);
+    const value = readFile(relativePath, ...rest);
+    cache.set(relativePath, value);
+    return value;
+  };
+}
+
 export interface IncludeRequest {
   file: string;
   section?: string;

@@ -117,8 +117,10 @@ const readHtml: BlockReader = (b, i) => {
   if (!html || prevKind(b) === 'text') return null;
   const [, tag, comment] = html;
   let ends = (s: string) => s.trim() === '';
-  if (tag) ends = (s) => new RegExp(`</${tag}>`, 'i').test(s);
-  else if (comment) ends = (s) => s.includes('-->');
+  if (tag) {
+    const closeTag = new RegExp(`</${tag}>`, 'i');
+    ends = (s) => closeTag.test(s);
+  } else if (comment) ends = (s) => s.includes('-->');
   let j = i;
   for (; j < b.lines.length && !ends(b.lines[j]); j++) push(b, b.lines[j], 'raw');
   // `<pre>` and comments include their closing line; other blocks end before the blank line.

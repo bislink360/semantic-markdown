@@ -1,6 +1,7 @@
 import { parseFrontMatter } from './frontmatter';
 import { MERMAID_TYPES } from './spec';
 import { applyRuleSettings, applySuppressions, type RuleSettings } from './rules';
+import { closesFenceLine } from './util';
 import type { Diagnostic } from './validate';
 
 /**
@@ -26,8 +27,7 @@ export function mermaidBlocks(text: string): MermaidBlock[] {
   for (let i = parseFrontMatter(text).bodyStartLine; i < lines.length; i++) {
     const raw = lines[i];
     if (fence) {
-      const close = new RegExp(`^\\s{0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}\\s*$`);
-      if (!close.test(raw)) { fence.content.push(raw); continue; }
+      if (!closesFenceLine(raw, fence.char, fence.len)) { fence.content.push(raw); continue; }
       if (fence.mermaid && hasKnownType(fence.content)) blocks.push({ line: fence.line + 1, source: fence.content.join('\n') });
       fence = null;
       continue;

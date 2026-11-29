@@ -40,7 +40,7 @@ import { quoteCite } from './quote';
 import { hasReviewBlocks, reviewItems, type ReviewItem } from './review';
 import { REVIEW_CONTAINERS } from './revision';
 import { CALLOUT_TYPES, CONTAINERS, ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
-import { stripTrailingHashes } from './util';
+import { closesFenceLine, stripTrailingHashes } from './util';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagBlock, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
 import { openTaskLines } from './taskLines';
@@ -1300,7 +1300,7 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
     if (raw === undefined) continue;
 
     if (fence) {
-      if (new RegExp(`^\\s{0,3}${fence.marker[0] === '`' ? '`' : '~'}{${fence.marker.length},}\\s*$`).test(raw)) {
+      if (closesFenceLine(raw, fence.marker[0], fence.marker.length)) {
         const rendered = renderFence(fence, i, { ...options, brief: briefAt(fence.start) });
         if (rendered.omission && visibleAt(fence.start)) omit(rendered.omission, fence.start, i);
         for (const l of rendered.lines) emit(l, fence.start, true, i);
@@ -2033,18 +2033,19 @@ function costWidth(costs: string[], tokenizer?: Tokenizer): number {
  * block already holds it. A requirement with no record gets `[evidence: none for R1]`. Records are read on the first ask.
  */
 function evidenceFollower(lines: string[], options: TransformOptions): (name: string, start: number, end: number) => string[] {
-  let known: { blocks: DocumentBlock[]; records: EvidenceRecord[] } | undefined;
+  let known: { blocks: DocumentBlock[]; records: EvidenceRecord[]; rangeView: (start: number, end: number) => string } | undefined;
   const read = () => {
     if (!known) {
       const text = lines.join('\n');
       const blocks = documentBlocks(text, options.today);
-      known = { blocks, records: evidenceRecords(text, blocks) };
+      const rangeView = agentViewRanges(text, { today: options.today, lineRefs: options.lineRefs, includeHuman: options.includeHuman });
+      known = { blocks, records: evidenceRecords(text, blocks), rangeView };
     }
     return known;
   };
   return (name, start, end) => {
     if (name !== 'requirement' && name !== 'acceptance') return [];
-    const { blocks, records } = read();
+    const { blocks, records, rangeView } = read();
     const block = blocks.find((b) => b.line === start && b.type === name);
     const id = typeof block?.attrs.id === 'string' ? block.attrs.id : undefined;
     if (!id) return name === 'requirement' ? ['[evidence: none for this requirement, which has no id]'] : [];
@@ -2052,7 +2053,7 @@ function evidenceFollower(lines: string[], options: TransformOptions): (name: st
     if (!mine.length) return name === 'requirement' ? [`[evidence: none for ${id}]`] : [];
     return mine.flatMap((r) => {
       const inside = r.line > start && r.line <= end;
-      const view = inside ? [] : agentViewOfRange(lines, r.line, r.endLine, { today: options.today, lineRefs: options.lineRefs, includeHuman: options.includeHuman }).split('\n');
+      const view = inside ? [] : rangeView(r.line, r.endLine).split('\n');
       return [evidenceLine(r, id, inside), ...view];
     });
   };
