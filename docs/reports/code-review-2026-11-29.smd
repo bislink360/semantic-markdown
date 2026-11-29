@@ -89,7 +89,7 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 - [x] Break the 31-file `core/` runtime import cycle (`CE2`: leaf `markdownItFactory.ts`, `review`/`riskMatrix` via `SmdContext`, remove `parse.ts` `__rules__` `CE8`) and lock CI at 0 runtime SCCs (`t-36`, `t-37`) :priority[P1] :depends[ph0-1, ph0-3] {#ph3-1}
 - [x] Clean core hygiene: use `maskCodeSpans` everywhere, unify `todayOf(options)` (`r-08`), add internal `Result<T, E>`, and remove unused internal dead code (`CE7`, `CE8`) :priority[P2] {#ph3-2}
 - [x] Clean host hygiene: extract `jsonrpc.ts` (`t-44`), inject loggers / scoped stderr console instead of mutating `console.*` (`HL5`; `extension/src/study/` retained per [Q3](#Q3) until Study 2 concludes) :priority[P2] {#ph3-3}
-- [ ] Extract shared `services/{validation,export,query}.ts` (`HL2`) and CLI `CommandSpec` registry + `OptionResult<T>` parsers (preserving `--help` format, `HL3`, `t-41`) :priority[P2] :depends[ph0-1] {#ph3-4}
+- [x] Extract shared `services/{validation,export,query}.ts` (`HL2`) and CLI `CommandSpec` registry + `OptionResult<T>` parsers (preserving `--help` format, `HL3`, `t-41`) :priority[P2] :depends[ph0-1] {#ph3-4}
 - [ ] Unify VS Code (`language.ts`) and LSP (`lsp.ts`/`lspAssist.ts`) onto one host-agnostic `editor/` layer under `test/editor/` fixtures (`HL1`, `t-40`) :priority[P2] {#ph3-5}
 - [ ] Type Block Editor messages (`EditorMessage`), add `ActiveEditorMode`/`PopoverState`, and split `webview/blockEditor.ts` and `blockEditorSession.ts` into focused controllers (`HL4`, `t-43`) :priority[P2] {#ph3-6}
 

@@ -5,10 +5,11 @@ import { CONFIG_FILES, loadRuleConfig, type LoadedConfig } from './config';
 import { existsFor, readerFor } from './files';
 import { DiagnosticSchedule } from './diagnosticSchedule';
 import { loadMermaidParser } from './mermaidLoader';
+import { validateDocumentProgressive } from './services/validation';
 import {
   CALLOUT_TYPES, CONTAINERS, INLINE_DIRECTIVES, NAMED_COLORS, SIZE_VALUES,
   STYLE_KEYS, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, MERMAID_TYPES, VARIABLE_SYNTAX,
-  checkMermaid, hasMermaidFence, formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, validateSmd, type Diagnostic, type SpecVersion,
+  formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, type Diagnostic, type SpecVersion,
 } from './core';
 import { closeContainers } from './core/containers';
 import {
@@ -100,17 +101,25 @@ export class SmdDiagnostics implements vscode.Disposable {
     const text = document.getText();
     const version = document.version;
     const rules = document.uri.scheme === 'file' ? this.rulesFor(document.uri.fsPath) : undefined;
-    const items = validateSmd(text, { fileExists, readFile: readerFor(document), rules, staleAfterDays: config.get<number>('staleAfterDays', 180) }).map(toVscodeDiagnostic);
-    this.collection.set(document.uri, items);
-
-    const parse = config.get<boolean>('mermaid', true) && hasMermaidFence(text) ? loadMermaidParser() : undefined;
-    if (parse) {
-      const mermaid = (await checkMermaid(text, parse, rules)).map(toVscodeDiagnostic);
-      if (document.isClosed || document.version !== version) return 0;
-      if (mermaid.length) {
-        items.push(...mermaid);
+    let items: vscode.Diagnostic[] = [];
+    const result = await validateDocumentProgressive(
+      text,
+      {
+        fileExists,
+        readFile: readerFor(document),
+        rules,
+        staleAfterDays: config.get<number>('staleAfterDays', 180),
+        loadMermaid: config.get<boolean>('mermaid', true) ? loadMermaidParser : undefined,
+      },
+      (sync) => {
+        items = sync.map(toVscodeDiagnostic);
         this.collection.set(document.uri, items);
-      }
+      },
+    );
+    if (result.mermaid.length) {
+      if (document.isClosed || document.version !== version) return 0;
+      items = result.all.map(toVscodeDiagnostic);
+      this.collection.set(document.uri, items);
     }
     return items.filter((d) => d.severity === vscode.DiagnosticSeverity.Error).length;
   }

@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
-  checkMermaid, extractTasks, orderByPrerequisites, querySmd, validateSmd, type DecisionEntry, type Diagnostic, type DocumentRead, type MermaidParse,
+  extractTasks, orderByPrerequisites, querySmd, type DecisionEntry, type Diagnostic, type DocumentRead, type MermaidParse,
   type QueryMatch, type QueryOptions, type RuleSettings, type Selector, type StatusChanges, type TaskInfo,
 } from './core';
 import { agentText } from './core/applicability';
+import { validateDocument } from './services/validation';
 import { compareTasks } from './taskGroups';
 
 /** Reading .smd files from disk, shared by the CLI and the MCP server. */
@@ -128,12 +129,14 @@ export interface DiagnoseOptions {
 
 /** Every diagnostic for one document, in source order. */
 export async function diagnose(text: string, file: string, options: DiagnoseOptions): Promise<Diagnostic[]> {
-  const { rules, today, staleAfterDays, parse } = options;
-  const readFile = options.readFile ?? readerFor(file);
-  const fileExists = options.fileExists ?? existsFrom(file);
-  const found = validateSmd(text, { fileExists, readFile, today, staleAfterDays, rules });
-  if (parse) found.push(...await checkMermaid(text, parse, rules));
-  return found.sort((a, b) => a.line - b.line || a.column - b.column);
+  return validateDocument(text, {
+    rules: options.rules,
+    today: options.today,
+    staleAfterDays: options.staleAfterDays,
+    parse: options.parse,
+    readFile: options.readFile ?? readerFor(file),
+    fileExists: options.fileExists ?? existsFrom(file),
+  });
 }
 
 export interface TaskFilter {

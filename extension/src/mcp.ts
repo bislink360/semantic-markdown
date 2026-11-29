@@ -1,14 +1,15 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { agentView, outline, parseSelector, queryView, SelectorError, withheldMatches, type Diagnostic, type Selector } from './core';
+import { agentView, outline, parseSelector, SelectorError, type Diagnostic, type Selector } from './core';
 import { loadRuleConfig, type LoadedConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
+import { runContractQuery, runWorkspaceQuery } from './services/query';
 import { withStderrConsole } from './jsonrpc';
 import { McpServer, serveLines, ToolError, type McpTool, type ToolInputSchema } from './mcpProtocol';
 import { revisionOf, suggestTool, writeTools } from './mcpWrite';
 import { contractSummary, contractText, withheldNote } from './queryCommand';
 import { readDocument, READ_BUDGET, READ_MODES, type ReadMode } from './readView';
-import { collect, diagnose, existsFrom, isInside, queryRows, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
+import { collect, diagnose, existsFrom, isInside, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
 
 /**
  * `smd mcp`: the reading tools of the CLI as a Model Context Protocol server, so agents can query .smd
@@ -261,11 +262,11 @@ function queryTool(box: Sandbox, args: Args): string {
   const selectors = selectorsOf(text(args, 'selector')!);
   const files = box.documents(list(args, 'paths'));
   if (flag(args, 'contract')) return contractQueryTool(box, text(args, 'selector')!, files, args);
-  const texts = new Map(files.map((f) => [f, read(f)]));
-  const readCached = (f: string) => texts.get(f) ?? read(f);
+  const sources = files.map((f) => ({ path: box.name(f), text: read(f) }));
   // Content for people (an {agent=skip} section, a :::human block) is never a match; the result says how many were left out.
-  const rows = queryRows(files, selectors, { brief: flag(args, 'brief'), forAgents: true }, (f) => box.name(f), readCached);
-  const left = noPrefix(withheldNote(files.reduce((n, f) => n + withheldMatches(readCached(f), selectors), 0)));
+  const result = runWorkspaceQuery(sources, selectors, { brief: flag(args, 'brief') });
+  const rows = result.matches.map(({ ancestors: _, ...m }) => m);
+  const left = noPrefix(withheldNote(result.withheld));
   return `${queryText(rows, flag(args, 'titles'))}${rows.length ? '\n' : ''}${querySummary(rows, files.length)}\n${left}`;
 }
 
@@ -275,13 +276,8 @@ function queryTool(box: Sandbox, args: Args): string {
  */
 function contractQueryTool(box: Sandbox, selector: string, files: string[], args: Args): string {
   if (flag(args, 'titles')) throw new ToolError('"contract" shows each match with what it needs, so it does not go with "titles".');
-  let withheld = 0;
-  const views = files.flatMap((f) => {
-    const content = read(f);
-    withheld += withheldMatches(content, selector);
-    const result = queryView(content, selector, { brief: flag(args, 'brief'), readFile: box.reader(f), file: box.name(f), ...box.view });
-    return result ? [{ file: box.name(f), result }] : [];
-  });
+  const sources = files.map((f) => ({ path: box.name(f), text: read(f), readFile: box.reader(f) }));
+  const { views, withheld } = runContractQuery(sources, selector, { brief: flag(args, 'brief'), ...box.view });
   const summary = noPrefix(contractSummary(views, files.length) + withheldNote(withheld));
   return `${contractText(views)}${views.length ? '\n' : ''}${summary}`;
 }

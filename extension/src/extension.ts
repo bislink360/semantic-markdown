@@ -1,7 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { markdownToSmd, notionRequests, renderStandaloneHtml, smdToConfluence, smdToMarkdown, smdToNotion } from './core';
+import { markdownToSmd, renderStandaloneHtml } from './core';
+import { exportDocumentText } from './services/export';
 import { registerLanguageFeatures } from './language';
 import { readerFor } from './files';
 import { registerAgentView } from './agentViewUi';
@@ -125,22 +126,22 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
         filters: { Markdown: ['md'] },
       });
       if (!target) return;
-      await vscode.workspace.fs.writeFile(target, Buffer.from(smdToMarkdown(doc.getText(), { readFile: readerFor(doc), ...docFile(doc) }), 'utf8'));
+      await vscode.workspace.fs.writeFile(target, Buffer.from(exportDocumentText('md', doc.getText(), { readFile: readerFor(doc), ...docFile(doc) }), 'utf8'));
       await vscode.window.showTextDocument(target, { viewColumn: vscode.ViewColumn.Beside });
     }),
 
     vscode.commands.registerCommand('smd.exportConfluence', async () => {
       const doc = activeSmd();
       if (!doc) return;
-      const xml = smdToConfluence(doc.getText(), { readFile: readerFor(doc), ...docFile(doc) });
+      const xml = exportDocumentText('confluence', doc.getText(), { readFile: readerFor(doc), ...docFile(doc) });
       await exportBeside(doc, '.confluence.xml', { 'Confluence storage format': ['xml'] }, xml);
     }),
 
     vscode.commands.registerCommand('smd.exportNotion', async () => {
       const doc = activeSmd();
       if (!doc) return;
-      const requests = notionRequests(smdToNotion(doc.getText(), { readFile: readerFor(doc), ...docFile(doc) }));
-      await exportBeside(doc, '.notion.json', { 'Notion API blocks': ['json'] }, `${JSON.stringify(requests, null, 2)}\n`);
+      const json = exportDocumentText('notion', doc.getText(), { readFile: readerFor(doc), ...docFile(doc) });
+      await exportBeside(doc, '.notion.json', { 'Notion API blocks': ['json'] }, json);
     }),
 
     vscode.commands.registerCommand('smd.convertFromMarkdown', async (uri?: vscode.Uri) => {

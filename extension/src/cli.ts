@@ -21,7 +21,9 @@ import { loadMermaidParser } from './mermaidLoader';
 import { loadTokenizer, TokenizerError, TOKENIZERS } from './tokenizer';
 import { EXPORT_HELP, runExport } from './exportCommand';
 import { type Args, parseArgs, reads } from './cliOptions';
-import { fail, langOption, LANG_USAGE, reportCrash, requireFile, write } from './cliIo';
+import { parseIncludedInstructions, parseLang, parseMaxTokens, parseProvenanceTarget, parseStaleAfter } from './cli/options';
+import { CommandRegistry, type CliContext } from './cli/registry';
+import { fail, reportCrash, requireFile, write } from './cliIo';
 import { loadRuleConfig, readConfigFile, type LoadedConfig } from './config';
 import { runMcpServer } from './mcp';
 import { readDocument, READ_BUDGET, type ReadMode, type ReadResult } from './readView';
@@ -293,139 +295,137 @@ Agent skills:
 
 const SKILLS_USAGE = 'Usage: smd skills install [--dir <dir>] [--global] [--only reader|writer] [--target claude|cursor|copilot|agents]';
 
+function metaCommand({ positional, flags, value, today, staleAfterDays }: CliContext): number {
+  const file = requireFile(positional[0]);
+  const rules = configFor(file, value('--config')).rules;
+  const text = read(file);
+  const options = { fileExists: existsFrom(file), readFile: readerFor(file), today, rules, staleAfterDays };
+  // Agents get nothing written for people: the outline, tasks, decisions and risks come from the text with its
+  // {agent=skip} sections and :::human blocks blanked, and no diagnostic points into them (6.0.0).
+  const info = getDocumentInfo(agentText(text), options);
+  if (flags.has('--no-diagnostics')) delete (info as Partial<typeof info>).diagnostics;
+  else {
+    const people = peopleOnly(text);
+    const items = getDocumentInfo(text, options).diagnostics.items.filter((d) => !people.some(([a, b]) => d.line >= a && d.line <= b));
+    info.diagnostics = {
+      errors: items.filter((d) => d.severity === 'error').length,
+      warnings: items.filter((d) => d.severity === 'warning').length,
+      items,
+    };
+  }
+  process.stdout.write(JSON.stringify(info, null, 2) + '\n');
+  return 0;
+}
+
+function initCommand({ positional, args, value, today }: CliContext): number {
+  if (args.values.has('--agent')) return initAgents(args);
+  const file = positional[0];
+  if (!file) return fail('init needs a file name, e.g. smd init docs/plan.smd');
+  if (fs.existsSync(file)) return fail(`${file} already exists.`);
+  fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const name = value('--template') ?? 'prd';
+  const tpl = Object.hasOwn(TEMPLATES, name) ? TEMPLATES[name] : undefined;
+  if (!tpl) return fail(`Unknown template "${name}". Available: ${Object.keys(TEMPLATES).join(', ')}`);
+  fs.writeFileSync(file, fillTemplate(tpl.text, value('--title') ?? path.basename(file, '.smd'), today));
+  console.log(`Created ${file} from the "${name}" template. Fill in the placeholders, then run: smd validate ${file}`);
+  return 0;
+}
+
+const COMMAND_REGISTRY = new CommandRegistry([
+  { name: 'read', run: ({ positional, args, today }) => readCommand(requireFile(positional[0]), args, today) },
+  { name: 'savings', run: ({ positional, flags, value, today }) => runSavings(positional.length ? positional : ['.'], { json: flags.has('--json'), price: value('--price'), today }) },
+  { name: 'outline', run: ({ positional, flags, value, today }) => outlineFile(requireFile(positional[0]), flags.has('--related'), today, value('--tokenizer'), flags.has('--compact')) },
+  { name: 'agent', run: ({ positional, args, today }) => agentFile(requireFile(positional[0]), args, today) },
+  { name: 'tasks', run: ({ positional, args, today }) => tasks(positional.length ? positional : ['.'], args, today) },
+  { name: 'risks', run: ({ positional, args }) => risks(positional, args) },
+  { name: 'trace', run: ({ positional, args, today }) => trace(positional, args, today) },
+  {
+    name: 'query',
+    run: ({ positional, flags, value, args, today }) => {
+      const included = parseIncludedInstructions(args);
+      if (included.kind === 'invalid') return fail(included.message);
+      return query(positional[0], positional.slice(1), {
+        json: flags.has('--json'), titles: flags.has('--titles'), brief: flags.has('--brief'), lineRefs: !flags.has('--no-lines'), today,
+        constraints: flags.has('--constraints'), follow: value('--follow'), direction: value('--direction'), depth: value('--depth'),
+        contract: flags.has('--contract'), ...(included.kind === 'ok' ? { includedInstructions: included.value } : {}),
+      }, args);
+    },
+  },
+  {
+    name: 'rev',
+    run: ({ positional, flags }) => {
+      const out = runRev(positional[0], positional.slice(1), flags.has('--json'));
+      process.stdout.write(out.stdout);
+      process.stderr.write(out.stderr);
+      return out.code;
+    },
+  },
+  {
+    name: 'updates',
+    run: ({ positional, flags, value, today }) => {
+      const out = runUpdates(positional[0], value('--since'), { json: flags.has('--json'), today });
+      process.stdout.write(out.stdout);
+      process.stderr.write(out.stderr);
+      return out.code;
+    },
+  },
+  { name: 'diff', run: ({ positional, flags, value, today }) => diff(positional, value('--since'), { json: flags.has('--json'), brief: flags.has('--brief'), lineRefs: !flags.has('--no-lines'), exitCode: flags.has('--exit-code'), today }) },
+  { name: 'meta', run: metaCommand },
+  { name: 'decisions', run: ({ positional, args }) => decisions(positional, args) },
+  { name: 'report', run: ({ positional, args }) => report(positional, args) },
+  { name: 'issues', run: ({ positional, args }) => issues(positional, args) },
+  { name: 'index', run: ({ positional, flags, value, today }) => index(positional, value('-o'), flags.has('--compact'), today) },
+  { name: 'validate', run: ({ positional, args, today, staleAfterDays }) => validate(positional.length ? positional : ['.'], args, today, staleAfterDays) },
+  { name: 'fmt', run: ({ positional, flags }) => fmt(positional.length ? positional : ['.'], flags.has('--check'), flags.has('--stdout')) },
+  { name: 'merge', run: ({ positional, args }) => runMerge(positional, args) },
+  { name: 'review', run: ({ args }) => runReview(args) },
+  { name: 'migrate', run: ({ positional, args }) => runMigrate(positional.length ? positional : ['.'], args) },
+  { name: 'build', run: ({ positional, args }) => build(positional, args) },
+  // smd export, and the older names of its formats, kept as aliases (exportCommand.ts).
+  { name: 'export', aliases: ['render', 'to-md', 'pdf', 'docx'], run: ({ command, args }) => runExport(command, args) },
+  { name: 'from-md', run: ({ positional, value, today }) => fromMd(requireFile(positional[0]), value('--from'), value('-o'), today) },
+  { name: 'init', run: initCommand },
+  {
+    name: 'templates',
+    run: () => {
+      for (const [name, t] of Object.entries(TEMPLATES)) console.log(`${name.padEnd(15)} ${t.description}`);
+      return 0;
+    },
+  },
+  {
+    name: 'mcp',
+    run: ({ flags, value, args }) => {
+      const included = parseIncludedInstructions(args);
+      if (included.kind === 'invalid') return fail(included.message);
+      return mcp(value('--root'), {
+        allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'), legacyTools: flags.has('--legacy-tools'),
+        ...(included.kind === 'ok' ? { includedInstructions: included.value } : {}),
+      });
+    },
+  },
+  { name: 'lsp', run: ({ flags }) => lsp(flags) },
+  { name: 'skills', run: ({ args }) => skillsCommand(args) },
+  { name: 'help', aliases: ['--help', '-h'], run: () => { process.stdout.write(HELP); return 0; } },
+  { name: '--version', aliases: ['-v'], run: () => { console.log(`smd ${pkg.version} (Semantic Markdown spec v${LATEST_SPEC})`); return 0; } },
+]);
+
 function main(argv: string[]): number | Promise<number> {
   const args = parseArgs(argv, (message) => console.error(`[smd] warning: ${message}`));
   const { command, positional, flags } = args;
   const value = (name: string) => args.values.get(name)?.[0];
   const today = value('--today');
   // Only the commands that read --stale-after check it (t-07).
-  const staleAfter = reads(command, '--stale-after') ? value('--stale-after') : undefined;
-  const staleAfterDays = staleAfter === undefined ? undefined : Number(staleAfter);
-  if (staleAfterDays !== undefined && !(staleAfterDays >= 0)) return fail('--stale-after needs a number of days (0 turns the check off).');
+  const staleAfter = parseStaleAfter(reads(command, '--stale-after') ? value('--stale-after') : undefined);
+  if (staleAfter.kind === 'invalid') return fail(staleAfter.message);
+  const staleAfterDays = staleAfter.kind === 'ok' ? staleAfter.value : undefined;
 
-  switch (command) {
-    case 'read':
-      return readCommand(requireFile(positional[0]), args, today);
-    case 'savings':
-      return runSavings(positional.length ? positional : ['.'], { json: flags.has('--json'), price: value('--price'), today });
-    case 'outline':
-      return outlineFile(requireFile(positional[0]), flags.has('--related'), today, value('--tokenizer'), flags.has('--compact'));
-    case 'agent':
-      return agentFile(requireFile(positional[0]), args, today);
-    case 'tasks':
-      return tasks(positional.length ? positional : ['.'], args, today);
-    case 'risks':
-      return risks(positional, args);
-    case 'trace':
-      return trace(positional, args, today);
-    case 'query':
-      return query(positional[0], positional.slice(1), {
-        json: flags.has('--json'), titles: flags.has('--titles'), brief: flags.has('--brief'), lineRefs: !flags.has('--no-lines'), today,
-        constraints: flags.has('--constraints'), follow: value('--follow'), direction: value('--direction'), depth: value('--depth'),
-        contract: flags.has('--contract'), ...includedInstructions(args),
-      }, args);
-    case 'rev': {
-      const out = runRev(positional[0], positional.slice(1), flags.has('--json'));
-      process.stdout.write(out.stdout);
-      process.stderr.write(out.stderr);
-      return out.code;
-    }
-    case 'updates': {
-      const out = runUpdates(positional[0], value('--since'), { json: flags.has('--json'), today });
-      process.stdout.write(out.stdout);
-      process.stderr.write(out.stderr);
-      return out.code;
-    }
-    case 'diff':
-      return diff(positional, value('--since'), { json: flags.has('--json'), brief: flags.has('--brief'), lineRefs: !flags.has('--no-lines'), exitCode: flags.has('--exit-code'), today });
-    case 'meta': {
-      const file = requireFile(positional[0]);
-      const rules = configFor(file, value('--config')).rules;
-      const text = read(file);
-      const options = { fileExists: existsFrom(file), readFile: readerFor(file), today, rules, staleAfterDays };
-      // Agents get nothing written for people: the outline, tasks, decisions and risks come from the text with its
-      // {agent=skip} sections and :::human blocks blanked, and no diagnostic points into them (6.0.0).
-      const info = getDocumentInfo(agentText(text), options);
-      if (flags.has('--no-diagnostics')) delete (info as Partial<typeof info>).diagnostics;
-      else {
-        const people = peopleOnly(text);
-        const items = getDocumentInfo(text, options).diagnostics.items.filter((d) => !people.some(([a, b]) => d.line >= a && d.line <= b));
-        info.diagnostics = {
-          errors: items.filter((d) => d.severity === 'error').length,
-          warnings: items.filter((d) => d.severity === 'warning').length,
-          items,
-        };
-      }
-      process.stdout.write(JSON.stringify(info, null, 2) + '\n');
-      return 0;
-    }
-    case 'decisions':
-      return decisions(positional, args);
-    case 'report':
-      return report(positional, args);
-    case 'issues':
-      return issues(positional, args);
-    case 'index':
-      return index(positional, value('-o'), flags.has('--compact'), today);
-    case 'validate':
-      return validate(positional.length ? positional : ['.'], args, today, staleAfterDays);
-    case 'fmt':
-      return fmt(positional.length ? positional : ['.'], flags.has('--check'), flags.has('--stdout'));
-    case 'merge':
-      return runMerge(positional, args);
-    case 'review':
-      return runReview(args);
-    case 'migrate':
-      return runMigrate(positional.length ? positional : ['.'], args);
-    case 'build':
-      return build(positional, args);
-    // smd export, and the older names of its formats, kept as aliases (exportCommand.ts).
-    case 'export':
-    case 'render':
-    case 'to-md':
-    case 'pdf':
-    case 'docx':
-      return runExport(command, args);
-    case 'from-md':
-      return fromMd(requireFile(positional[0]), value('--from'), value('-o'), today);
-    case 'init': {
-      if (args.values.has('--agent')) return initAgents(args);
-      const file = positional[0];
-      if (!file) return fail('init needs a file name, e.g. smd init docs/plan.smd');
-      if (fs.existsSync(file)) return fail(`${file} already exists.`);
-      fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-      const name = value('--template') ?? 'prd';
-      const tpl = Object.hasOwn(TEMPLATES, name) ? TEMPLATES[name] : undefined;
-      if (!tpl) return fail(`Unknown template "${name}". Available: ${Object.keys(TEMPLATES).join(', ')}`);
-      fs.writeFileSync(file, fillTemplate(tpl.text, value('--title') ?? path.basename(file, '.smd'), today));
-      console.log(`Created ${file} from the "${name}" template. Fill in the placeholders, then run: smd validate ${file}`);
-      return 0;
-    }
-    case 'templates':
-      for (const [name, t] of Object.entries(TEMPLATES)) console.log(`${name.padEnd(15)} ${t.description}`);
-      return 0;
-    case 'mcp': {
-      const included = includedInstructionsOption(args);
-      if (included === null) return fail(INCLUDED_USAGE);
-      return mcp(value('--root'), { allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'), legacyTools: flags.has('--legacy-tools'), ...(included ? { includedInstructions: included } : {}) });
-    }
-    case 'lsp':
-      return lsp(flags);
-    case 'skills':
-      return skillsCommand(args);
-    case undefined:
-    case 'help':
-    case '--help':
-    case '-h':
-      process.stdout.write(HELP);
-      return 0;
-    case '--version':
-    case '-v':
-      console.log(`smd ${pkg.version} (Semantic Markdown spec v${LATEST_SPEC})`);
-      return 0;
-    default:
-      return fail(`Unknown command "${command}".\n\n${HELP}`);
+  if (command === undefined) {
+    process.stdout.write(HELP);
+    return 0;
   }
+  const spec = COMMAND_REGISTRY.get(command);
+  if (!spec) return fail(`Unknown command "${command}".\n\n${HELP}`);
+  return spec.run({ command, args, positional, flags, value, today, staleAfterDays });
 }
 
 /**
@@ -672,8 +672,9 @@ function risks(targets: string[], args: Args): number {
 
 function query(selector: string | undefined, targets: string[], flags: QueryFlags, args: Args): number {
   // --provenance goes with --contract; without it the option is ignored, as it always was.
-  const manifest = flags.contract ? provenanceTarget(args) : undefined;
-  if (manifest === null) return fail(PROVENANCE_USAGE);
+  const manifestRes = flags.contract ? parseProvenanceTarget(args) : ({ kind: 'absent' } as const);
+  if (manifestRes.kind === 'invalid') return fail(manifestRes.message);
+  const manifest = manifestRes.kind === 'ok' ? manifestRes.value : undefined;
   const { code, stdout, stderr, manifests } = runQuery(selector, targets, { ...flags, provenance: manifest !== undefined });
   if (manifest && manifests) writeProvenanceList(manifest, manifests);
   process.stdout.write(stdout);
@@ -716,50 +717,36 @@ function withTokenizer(name: string | undefined, run: (tokenizer?: Tokenizer) =>
   return run(tokenizer);
 }
 
-/** `--max-tokens`: undefined when not given, null when it isn't a positive whole number. */
-function maxTokensOption(args: Args): number | undefined | null {
-  const raw = args.values.get('--max-tokens')?.[0];
-  if (raw === undefined) return undefined;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-const MAX_TOKENS_USAGE = '--max-tokens needs a whole number of tokens, e.g. --max-tokens 2000.';
-const INCLUDED_USAGE = '--included-instructions takes carry or off.';
-
-/** `--included-instructions carry|off`: undefined when not given, null when the value is neither (4.1.0). */
-function includedInstructionsOption(args: Args): 'carry' | 'off' | undefined | null {
-  const v = args.values.get('--included-instructions')?.[0]?.trim().toLowerCase();
-  if (v === undefined) return undefined;
-  return v === 'carry' || v === 'off' ? v : null;
-}
-
-/** The view option for `--included-instructions`, or nothing (an invalid value is refused before a view is made). */
-function includedInstructions(args: Args): { includedInstructions?: 'carry' | 'off' } {
-  const v = includedInstructionsOption(args);
-  return v ? { includedInstructions: v } : {};
-}
-
 function agentFile(file: string, args: Args, today?: string): number {
-  const maxTokens = maxTokensOption(args);
-  if (maxTokens === null) return fail(MAX_TOKENS_USAGE);
-  if (includedInstructionsOption(args) === null) return fail(INCLUDED_USAGE);
-  return withTokenizer(args.values.get('--tokenizer')?.[0], (tokenizer) => printAgentView(file, args, { maxTokens, tokenizer, today, ...includedInstructions(args) }));
+  const maxTokens = parseMaxTokens(args);
+  if (maxTokens.kind === 'invalid') return fail(maxTokens.message);
+  const included = parseIncludedInstructions(args);
+  if (included.kind === 'invalid') return fail(included.message);
+  return withTokenizer(args.values.get('--tokenizer')?.[0], (tokenizer) => printAgentView(file, args, {
+    maxTokens: maxTokens.kind === 'ok' ? maxTokens.value : undefined,
+    tokenizer,
+    today,
+    ...(included.kind === 'ok' ? { includedInstructions: included.value } : {}),
+  }));
 }
 
 /** `smd read`: the whole agent view when it fits the budget, else the outline. */
 function readCommand(file: string, args: Args, today?: string): number {
-  const maxTokens = maxTokensOption(args);
-  if (maxTokens === null) return fail(MAX_TOKENS_USAGE);
-  if (includedInstructionsOption(args) === null) return fail(INCLUDED_USAGE);
+  const maxTokensRes = parseMaxTokens(args);
+  if (maxTokensRes.kind === 'invalid') return fail(maxTokensRes.message);
+  const maxTokens = maxTokensRes.kind === 'ok' ? maxTokensRes.value : undefined;
+  const includedRes = parseIncludedInstructions(args);
+  if (includedRes.kind === 'invalid') return fail(includedRes.message);
+  const included = includedRes.kind === 'ok' ? { includedInstructions: includedRes.value } : {};
   const { flags } = args;
   if (flags.has('--outline') && flags.has('--full')) return fail('Use either --outline or --full, not both.');
   let mode: ReadMode = 'auto';
   if (flags.has('--outline')) mode = 'outline';
   else if (flags.has('--full')) mode = 'full';
   const sections = args.values.get('--section');
-  const manifest = provenanceTarget(args);
-  if (manifest === null) return fail(PROVENANCE_USAGE);
+  const manifestRes = parseProvenanceTarget(args);
+  if (manifestRes.kind === 'invalid') return fail(manifestRes.message);
+  const manifest = manifestRes.kind === 'ok' ? manifestRes.value : undefined;
   const follow = args.values.get('--follow')?.[0];
   const graph = followOptions({ follow, direction: args.values.get('--direction')?.[0], depth: args.values.get('--depth')?.[0] });
   if ('error' in graph) return fail(graph.error);
@@ -778,7 +765,7 @@ function readCommand(file: string, args: Args, today?: string): number {
   return withTokenizer(args.values.get('--tokenizer')?.[0], (tokenizer) => {
     const result = readDocument(read(file), {
       mode, maxTokens, sections, exactSections: flags.has('--exact'), brief: flags.has('--brief'), lineRefs: !flags.has('--no-lines'),
-      readFile: readerFor(file), today, file, tokenizer, constraints: flags.has('--constraints'), provenance: manifest !== undefined, ...includedInstructions(args),
+      readFile: readerFor(file), today, file, tokenizer, constraints: flags.has('--constraints'), provenance: manifest !== undefined, ...included,
       ...(flags.has('--evidence') ? { evidence: 'full' as const } : {}),
       ...(follow !== undefined ? { follow, ...graph, readDocument: graphReader([folder]), ...(others ? { documents: others } : {}) } : {}),
     });
@@ -811,15 +798,6 @@ function followLines(result: ReadResult): string[] {
   return lines;
 }
 
-/** `--provenance <file>`: undefined when not given, null when it has no file name. */
-function provenanceTarget(args: Args): string | undefined | null {
-  const raw = args.values.get('--provenance')?.[0];
-  if (raw === undefined) return undefined;
-  return raw.trim() && !raw.startsWith('-') ? raw : null;
-}
-
-const PROVENANCE_USAGE = '--provenance needs a file to write the manifest to, e.g. --provenance view.json.';
-
 /** A view that could not carry or resolve what it must says so on stderr too, by part (t-63); the view lists them. */
 function warnIncomplete(mandatory: AgentViewResult['mandatory']): void {
   if (!mandatory?.unsatisfied.length) return;
@@ -848,10 +826,11 @@ function writeProvenanceList(target: string, manifests: Provenance[]): void {
   fs.writeFileSync(target, JSON.stringify(manifests.map((m) => ({ ...m, settings: { tool, ...m.settings } })), null, 2) + '\n');
 }
 
-function printAgentView(file: string, args: Args, extra: Pick<AgentViewOptions, 'maxTokens' | 'tokenizer' | 'today'>): number {
+function printAgentView(file: string, args: Args, extra: Pick<AgentViewOptions, 'maxTokens' | 'tokenizer' | 'today' | 'includedInstructions'>): number {
   const sections = args.values.get('--section');
-  const manifest = provenanceTarget(args);
-  if (manifest === null) return fail(PROVENANCE_USAGE);
+  const manifestRes = parseProvenanceTarget(args);
+  if (manifestRes.kind === 'invalid') return fail(manifestRes.message);
+  const manifest = manifestRes.kind === 'ok' ? manifestRes.value : undefined;
   if (args.values.has('--view') || args.flags.has('--views')) return printTaskView(file, args, extra, manifest);
   const result = agentView(read(file), {
     sections,
@@ -969,8 +948,9 @@ function index(targets: string[], out: string | undefined, compact: boolean, tod
 function build(positional: string[], args: Args): number {
   if (positional.length !== 1) return fail('Usage: smd build <dir> [--out site] [--title "…"] [--base /docs/] [--md] [--clean]');
   const value = (name: string) => args.values.get(name)?.[0];
-  const lang = langOption(value('--lang'));
-  if (lang === null) return fail(LANG_USAGE);
+  const langRes = parseLang(value('--lang'));
+  if (langRes.kind === 'invalid') return fail(langRes.message);
+  const lang = langRes.kind === 'ok' ? langRes.value : undefined;
   const url = value('--url');
   if (url !== undefined && !isHttpUrl(url)) return fail('--url must be an http(s) address, e.g. https://example.com/docs/');
   return runBuild({

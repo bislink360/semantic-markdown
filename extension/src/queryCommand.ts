@@ -1,9 +1,10 @@
 import {
-  constraintNote, EdgeTypeError, edgeTypes, formatQueryResult, parseSelector, queryDocuments, queryResultJson, queryResultSummary, queryView,
-  SelectorError, withheldMatches, type Provenance, type QueryDocumentsResult, type QueryViewResult, type Selector,
+  constraintNote, EdgeTypeError, edgeTypes, formatQueryResult, parseSelector, queryResultJson, queryResultSummary,
+  SelectorError, type Provenance, type QueryDocumentsResult, type QueryViewResult, type Selector,
 } from './core';
 import { completenessOf, incompleteLine } from './core/applicability';
 import { queryViewBlock } from './core/queryView';
+import { runContractQuery, runWorkspaceQuery } from './services/query';
 import { collect, graphReader, querySummary, read, readerFor } from './workspace';
 
 /** `smd query`'s options. `follow`, `direction` and `depth` are as written on the command line. */
@@ -57,8 +58,8 @@ export function runQuery(selector: string | undefined, targets: string[], flags:
   const files = roots.flatMap((t) => collect(t));
   if (!files.length) return fail('No .smd files found.');
   if (flags.contract) return contractQuery(selector, files, flags);
-  const result = queryDocuments(files.map((f) => ({ path: f, text: read(f) })), selectors, {
-    brief: flags.brief, lineRefs: flags.lineRefs, today: flags.today, constraints: flags.constraints, forAgents: true,
+  const result = runWorkspaceQuery(files.map((f) => ({ path: f, text: read(f) })), selectors, {
+    brief: flags.brief, lineRefs: flags.lineRefs, today: flags.today, constraints: flags.constraints,
     ...(flags.follow !== undefined ? { follow: flags.follow, direction, depth, readDocument: graphReader(roots) } : {}),
   });
   const extended = !!flags.constraints || flags.follow !== undefined;
@@ -120,18 +121,17 @@ interface ContractView { file: string; result: QueryViewResult }
  * carries (queryView). One document's view is printed as it is; with several, each follows a `==> file <==` line.
  */
 function contractQuery(selector: string, files: string[], flags: QueryFlags): QueryOutput {
-  const views: ContractView[] = [];
-  for (const file of files) {
-    const result = queryView(read(file), selector, {
-      brief: flags.brief, lineRefs: flags.lineRefs, today: flags.today, readFile: readerFor(file), file, provenance: !!flags.provenance,
-      ...(flags.includedInstructions ? { includedInstructions: flags.includedInstructions } : {}),
-    });
-    if (result) views.push({ file, result });
-  }
+  const sources = files.map((file) => ({ file, path: file, text: read(file), readFile: readerFor(file) }));
+  const { views, withheld } = runContractQuery(sources, selector, {
+    brief: flags.brief,
+    lineRefs: flags.lineRefs,
+    today: flags.today,
+    provenance: !!flags.provenance,
+    includedInstructions: flags.includedInstructions,
+  });
   const code = views.length ? 0 : 1;
   const stdout = flags.json ? JSON.stringify(contractJson(views), null, 2) + '\n' : contractText(views);
   const manifests = flags.provenance ? views.map((v) => v.result.provenance!) : undefined;
-  const withheld = files.reduce((n, f) => n + withheldMatches(read(f), selector, flags.today), 0);
   return { code, stdout, stderr: contractSummary(views, files.length) + withheldNote(withheld), ...(manifests ? { manifests } : {}) };
 }
 

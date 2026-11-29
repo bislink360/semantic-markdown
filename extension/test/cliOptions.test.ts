@@ -19,8 +19,10 @@ const parse = (...argv: string[]) => {
 
 test('t-07: every command main() dispatches has an option schema', () => {
   const source = fs.readFileSync(join(__dirname, '..', 'src', 'cli.ts'), 'utf8');
-  const body = source.slice(source.indexOf('function main('), source.indexOf('function fromMd('));
-  const commands = [...body.matchAll(/case '([a-z][\w-]*)':/g)].map((m) => m[1]).filter((c) => c !== 'help');
+  const body = source.slice(source.indexOf('const COMMAND_REGISTRY ='), source.indexOf('function main('));
+  const names = [...body.matchAll(/\bname:\s*'([a-z][\w-]*)'/g)].map((m) => m[1]);
+  const aliases = [...body.matchAll(/\baliases:\s*\[([^\]]+)\]/g)].flatMap((m) => [...m[1].matchAll(/'([a-z][\w-]*)'/g)].map((a) => a[1]));
+  const commands = [...names, ...aliases].filter((c) => c !== 'help');
   assert.ok(commands.length > 25);
   for (const command of commands) assert.ok(COMMAND_OPTIONS[command], `no schema for smd ${command}`);
 });

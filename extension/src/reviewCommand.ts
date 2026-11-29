@@ -4,6 +4,7 @@ import {
   resolveComment, reviewItems, targetText, withdrawItem, type ReviewItem, type ReviewResult,
 } from './core/review';
 import { fail } from './cliIo';
+import type { Args } from './cliOptions';
 import { collect, read } from './workspace';
 
 /**
@@ -12,7 +13,7 @@ import { collect, read } from './workspace';
  * A refused write exits 1 with the reason; a usage error exits 2.
  */
 
-export interface ReviewArgs { positional: string[]; flags: Set<string>; values: Map<string, string[]> }
+export type ReviewArgs = Pick<Args, 'positional' | 'flags' | 'values'>;
 
 export const REVIEW_HELP = `  smd review <files|dirs...> [--all] [--json]
       The open comments and suggestions (:::comment, :::suggestion) with their targets and whether each is

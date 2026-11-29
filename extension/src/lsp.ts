@@ -2,17 +2,18 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkMermaid, formatSmd, parseSmd, renderPage, validateSmd, type Diagnostic, type ValidateOptions } from './core';
+import { formatSmd, parseSmd, renderPage, type Diagnostic, type ValidateOptions } from './core';
 import { encodeAnchor, headingAt, linksToAnchor, renameHeading } from './core/anchors';
 import { anchorNames, anchorOrAliasLine } from './core/headingAliases';
 import {
   idDefinitionLines, idReferences, idUseAt, idUses as idUsesOf, namingUses, renameIdEdits, useTarget, type IdDocument, type IdTargetRef, type IdUse,
 } from './core/idRefs';
 import { isDocumentPath, linkAt, splitTarget } from './core/links';
-import { hasMermaidFence, type MermaidParse } from './core/mermaid';
+import type { MermaidParse } from './core/mermaid';
 import { documentSymbols, fuzzyMatch, type SmdSymbol } from './core/symbols';
 import { loadRuleConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
+import { validateDocumentProgressive } from './services/validation';
 import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './lspAssist';
 import { chooseEncoding, TextDocument, TextDocuments, type Position, type PositionEncoding, type Range } from './lspDocuments';
 import { withStderrConsole } from './jsonrpc';
@@ -174,12 +175,14 @@ export class SmdLanguageServer {
     this.timers.delete(document.uri);
     const file = filePath(document.uri);
     const options = this.validateOptions(file);
-    const found = validateSmd(document.text, options);
-    this.publish(document, found);
-    if (!this.mermaid || !hasMermaidFence(document.text)) return;
-    checkMermaid(document.text, this.mermaid, options.rules).then((diagrams) => {
-      if (diagrams.length && this.documents.get(document.uri) === document) this.publish(document, [...found, ...diagrams]);
-    }).catch((e: Error) => this.log(`[smd lsp] Mermaid check failed: ${e.stack ?? e}`));
+    void validateDocumentProgressive(
+      document.text,
+      { ...options, parse: this.mermaid },
+      (found) => this.publish(document, found),
+      (e) => this.log(`[smd lsp] Mermaid check failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`),
+    ).then((result) => {
+      if (result.mermaid.length && this.documents.get(document.uri) === document) this.publish(document, result.all);
+    });
   }
 
   private cachedRuleConfig(file: string): ReturnType<typeof loadRuleConfig> {
