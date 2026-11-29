@@ -238,7 +238,7 @@ function renderToc(headings: Heading[], m: Messages): string {
   if (!items.length) return '';
   const title = m['toc.title'];
   return `<nav class="smd-toc" aria-label="${escapeHtml(title)}"><div class="smd-toc-title">${title}</div><ul>${items
-    .map((h) => `<li class="smd-toc-l${h.level}"><a href="#${h.slug}">${escapeHtml(h.text)}</a></li>`)
+    .map((h) => `<li class="smd-toc-l${h.level}"><a href="#${escapeHtml(h.slug)}">${escapeHtml(h.text)}</a></li>`)
     .join('')}</ul></nav>`;
 }
 
@@ -309,7 +309,7 @@ function pageText(page: PageParts, policyNonce: string | undefined): string {
   const katex = page.cdn && needs.math ? katexStylesheetTag() : '';
   const mermaid = page.cdn && needs.diagrams ? mermaidScriptTag(policyNonce) : '';
   return `<!DOCTYPE html>
-<html lang="${escapeHtml(page.lang ?? 'en')}" data-smd-theme-pref="${page.theme}">
+<html lang="${escapeHtml(page.lang ?? 'en')}" data-smd-theme-pref="${escapeHtml(page.theme)}">
 <head>
 <meta charset="utf-8">
 ${policy}<meta name="viewport" content="width=device-width, initial-scale=1">

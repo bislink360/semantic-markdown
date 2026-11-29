@@ -56,7 +56,7 @@ function markdown(args: ExportArgs): number {
 async function pdf(args: ExportArgs): Promise<number> {
   const file = requireFile(args.positional[0]);
   try {
-    const options = pdfOptions(option(args, '--format'), args.flags.has('--landscape'));
+    const options = { ...pdfOptions(option(args, '--format'), args.flags.has('--landscape')), offline: args.flags.has('--offline') };
     const engine = loadPdfEngine({ browser: option(args, '--browser') });
     const out = option(args, '-o') ?? pdfPath(file);
     const lang = langOption(option(args, '--lang'));
@@ -160,6 +160,7 @@ export const EXPORT_HELP = `  smd export <file.smd> --to <format> [-o <file>] [-
                   Chrome, Microsoft Edge, Chromium or Brave. Without any, use
                   smd export <file.smd> --to html -o page.html and the browser's Print → Save as PDF.
                   --browser  a Chromium-based browser's executable (Chrome, Edge, Chromium, Brave)
+                  --offline  block outbound http/https requests while printing (local files remain confined to the document's folder)
       docx        [--engine builtin|pandoc] [--pandoc <path>] [--reference-doc <file.docx>] [--html-only]
                   Word document (opens in Word, LibreOffice, Pages and Google Docs). Converted by Pandoc 3 when
                   it is at --pandoc, the SMD_PANDOC environment variable or on the PATH; else written by smd's

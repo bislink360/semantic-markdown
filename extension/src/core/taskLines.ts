@@ -4,6 +4,7 @@ import { renderedTaskLines } from './parse';
 import { withoutHeadingAttrs } from './sections';
 import { specVersion, type SpecVersion } from './specVersion';
 import { splitTaskId } from './taskId';
+import { stripTrailingHashes } from './util';
 
 /**
  * The lines of a document that tasks are read from: headings (each task belongs to the one above it) and
@@ -15,9 +16,7 @@ export type TaskScanLine =
   | { kind: 'task'; line: number; mark: string; body: string; id?: string };
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+\{[^{}]*\})?\s*#*\s*$/;
-/** A heading with its trailing braces, for spec v2, where only an attribute list is left out (see withoutHeadingAttrs). */
-const HEADING_V2 = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const HEADING_OPEN = /^\s{0,3}#{1,6}\s+(.*)$/;
 /** A task-shaped line: the number of an ordered item, the mark and the text. */
 const TASK = /^\s*(?:[-*+]|(\d+)[.)])\s+\[([ xX])\]\s+(.*)$/;
 /** Four columns of indentation, or a tab: a task-shaped line there may be code or continue a paragraph. */
@@ -124,9 +123,11 @@ export function scanTasks(text: string, from = parseFrontMatter(text).bodyStartL
  * attribute list (`## Returns {ok}` is "Returns {ok}"). Undefined for a line that is not a heading.
  */
 function headingText(line: string, spec: SpecVersion): string | undefined {
-  if (spec < 2) return HEADING.exec(line)?.[1];
-  const h = HEADING_V2.exec(line);
-  return h ? withoutHeadingAttrs(h[1], spec) : undefined;
+  const h = HEADING_OPEN.exec(line);
+  if (!h) return undefined;
+  const raw = stripTrailingHashes(h[1]);
+  if (spec < 2) return raw.replace(/\s+\{[^{}]*\}$/, '');
+  return withoutHeadingAttrs(raw, spec);
 }
 
 /** The zero-based lines of a document's open tasks: the ones `extractTasks` (and so `smd tasks`) lists as open. */

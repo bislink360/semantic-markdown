@@ -31,15 +31,31 @@ export function collect(target: string): string[] {
   return out;
 }
 
-export function existsFrom(file: string) {
+/**
+ * Link-target existence check confined to `roots` (lexical and real path). External/network paths (`//`, `/\`, `\/`,
+ * `\\`) and paths outside `roots` count as unchecked (`true`), so validation neither probes Windows UNC shares nor
+ * leaks file existence outside the sandbox.
+ */
+export function existsFrom(file: string, roots = embedRoots(file)) {
   const dir = path.dirname(path.resolve(file));
-  return (rel: string) => fs.existsSync(path.resolve(dir, rel));
+  const realRoots = roots.map(realPath);
+  return (rel: string): boolean => {
+    if (/^[/\\]{2}/.test(rel)) return true;
+    const target = path.resolve(dir, rel);
+    if (!roots.some((r) => isInside(r, target))) return true;
+    let real: string;
+    try { real = fs.realpathSync.native(target); } catch { return false; }
+    if (!realRoots.some((r) => isInside(r, real))) return true;
+    return true;
+  };
 }
 
-/** Folders a document may embed files from: the working directory, its own folder and the enclosing Git repository. */
-function embedRoots(file: string): string[] {
+/** Folders a document may embed files from: its own folder, the enclosing Git repository, and cwd when inside cwd. */
+export function embedRoots(file: string): string[] {
   const dir = path.dirname(path.resolve(file));
-  const roots = [path.resolve(process.cwd()), dir];
+  const roots = [dir];
+  const cwd = path.resolve(process.cwd());
+  if (isInside(cwd, dir)) roots.push(cwd);
   // Also allow the enclosing Git repository (docs/ commonly embeds ../src/…).
   for (let d = dir; ; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, '.git'))) { roots.push(d); break; }
@@ -106,13 +122,16 @@ export interface DiagnoseOptions {
   parse?: MermaidParse;
   /** Reader for code embeds (default: readerFor(file)). */
   readFile?: (relativePath: string) => string | undefined;
+  /** Existence check for relative links (default: existsFrom(file)). */
+  fileExists?: (relativePath: string) => boolean;
 }
 
 /** Every diagnostic for one document, in source order. */
 export async function diagnose(text: string, file: string, options: DiagnoseOptions): Promise<Diagnostic[]> {
   const { rules, today, staleAfterDays, parse } = options;
   const readFile = options.readFile ?? readerFor(file);
-  const found = validateSmd(text, { fileExists: existsFrom(file), readFile, today, staleAfterDays, rules });
+  const fileExists = options.fileExists ?? existsFrom(file);
+  const found = validateSmd(text, { fileExists, readFile, today, staleAfterDays, rules });
   if (parse) found.push(...await checkMermaid(text, parse, rules));
   return found.sort((a, b) => a.line - b.line || a.column - b.column);
 }

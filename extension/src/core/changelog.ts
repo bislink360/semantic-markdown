@@ -1,5 +1,6 @@
 import { closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo } from './containers';
 import { withoutHeadingAttrs } from './sections';
+import { stripTrailingHashes } from './util';
 import type { SpecVersion } from './specVersion';
 
 /**
@@ -125,7 +126,7 @@ export interface ChangelogBlock {
 }
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*?)\s*#*\s*$/;
+const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*)$/;
 
 /**
  * Every `:::changelog` from line `from` on, with its entries; nested changelogs are blocks of their own. `spec` is the
@@ -195,6 +196,6 @@ class ChangelogScanner {
 }
 
 function entryOf(heading: RegExpExecArray, line: number, spec: SpecVersion): ChangelogEntry {
-  const text = withoutHeadingAttrs(heading[3], spec);
+  const text = withoutHeadingAttrs(stripTrailingHashes(heading[3]), spec);
   return { ...splitEntry(text), line, level: heading[2].length, column: heading[1].length };
 }

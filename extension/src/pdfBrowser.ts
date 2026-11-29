@@ -201,7 +201,23 @@ async function openPage(connection: Connection): Promise<PdfPage> {
   const { sessionId } = await connection.send('Target.attachToTarget', { targetId, flatten: true }) as { sessionId: string };
   const send = (method: string, params: Record<string, unknown> = {}) => connection.send(method, params, sessionId);
   await send('Page.enable');
+  let unlistenFilter: (() => void) | undefined;
   return {
+    async setRequestFilter(allow) {
+      unlistenFilter?.();
+      unlistenFilter = connection.onEvent('Fetch.requestPaused', sessionId, (params) => {
+        const requestId = typeof params.requestId === 'string' ? params.requestId : undefined;
+        const reqUrl = typeof (params.request as { url?: unknown } | undefined)?.url === 'string'
+          ? (params.request as { url: string }).url : '';
+        if (!requestId) return;
+        if (allow(reqUrl)) {
+          void send('Fetch.continueRequest', { requestId }).catch(() => undefined);
+        } else {
+          void send('Fetch.failRequest', { requestId, errorReason: 'AccessDenied' }).catch(() => undefined);
+        }
+      });
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    },
     async goto(url, { timeout }) {
       const loaded = connection.waitForEvent('Page.loadEventFired', sessionId);
       const result = await send('Page.navigate', { url }) as { errorText?: string };
@@ -278,6 +294,7 @@ export class Connection {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly waiters: Array<{ method: string; sessionId?: string; resolve: () => void }> = [];
+  private readonly listeners: Array<{ method: string; sessionId?: string; handler: (params: Record<string, unknown>) => void }> = [];
   private buffer = Buffer.alloc(0);
   private closed: Error | undefined;
 
@@ -300,6 +317,16 @@ export class Connection {
   waitForEvent(method: string, sessionId?: string): Promise<void> {
     if (this.closed) return Promise.reject(this.closed);
     return new Promise((resolve) => this.waiters.push({ method, sessionId, resolve }));
+  }
+
+  /** Subscribes to every event of this method (for this session); returns an unsubscribe callback. */
+  onEvent(method: string, sessionId: string | undefined, handler: (params: Record<string, unknown>) => void): () => void {
+    const entry = { method, sessionId, handler };
+    this.listeners.push(entry);
+    return () => {
+      const idx = this.listeners.indexOf(entry);
+      if (idx >= 0) this.listeners.splice(idx, 1);
+    };
   }
 
   /** Fails every command still waiting for a reply. */
@@ -335,6 +362,11 @@ export class Connection {
         w.resolve();
       }
     }
+    for (const listener of [...this.listeners]) {
+      if (listener.method === message.method && (listener.sessionId === undefined || listener.sessionId === message.sessionId)) {
+        listener.handler(message.params ?? {});
+      }
+    }
   }
 }
 
@@ -342,6 +374,7 @@ interface Message {
   id?: number;
   method?: string;
   sessionId?: string;
+  params?: Record<string, unknown>;
   result?: unknown;
   error?: { message: string };
 }

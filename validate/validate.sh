@@ -21,14 +21,21 @@ if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0
 fi
 if [ ! -f "$cli" ]; then usage_error "smd CLI not found: $cli"; fi
 
-args=(validate)
+paths=()
 # One path per line; blank lines and Windows line endings are ignored, spaces inside a path are kept.
+# Prefix relative paths starting with `-` with `./` so they are never parsed as CLI flags.
 while IFS= read -r line; do
   line="${line%$'\r'}"
-  if [ -n "${line//[[:space:]]/}" ]; then args+=("$line"); fi
+  if [ -n "${line//[[:space:]]/}" ]; then
+    case "$line" in
+      -*) paths+=("./$line") ;;
+      *) paths+=("$line") ;;
+    esac
+  fi
 done <<< "${SMD_PATHS:-.}"
-if [ "${#args[@]}" -eq 1 ]; then args+=(.); fi
-args+=(--format github)
+if [ "${#paths[@]}" -eq 0 ]; then paths+=(.); fi
+
+args=(validate --format github)
 
 case "${SMD_FAIL_ON:-error}" in
   error | never) ;;
@@ -43,7 +50,7 @@ if [ "${SMD_SUMMARY:-true}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; the
   args+=(--summary "$GITHUB_STEP_SUMMARY")
 fi
 
-node "$cli" "${args[@]}"
+node "$cli" "${args[@]}" "${paths[@]}"
 status=$?
 if [ "$status" -eq 1 ] && [ "${SMD_FAIL_ON:-error}" = "never" ]; then status=0; fi
 exit "$status"

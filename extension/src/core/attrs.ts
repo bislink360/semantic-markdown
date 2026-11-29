@@ -121,7 +121,9 @@ export function parseAttrs(src: string, spec: SpecVersion = 1): Attrs | null {
   for (const { match: m } of items) {
     if (m[1] === '.') attrs.classes.push(m[2]);
     else if (m[1] === '#') attrs.id = m[2];
-    else attrs.values[m[3]] = itemValue(m, spec).value ?? 'true';
+    else if (m[3] !== '__proto__' && m[3] !== 'constructor' && m[3] !== 'prototype') {
+      attrs.values[m[3]] = itemValue(m, spec).value ?? 'true';
+    }
   }
   return attrs;
 }

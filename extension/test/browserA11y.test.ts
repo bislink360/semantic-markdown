@@ -26,7 +26,7 @@ const scriptSrcs = (html: string) => [...html.matchAll(/<script nonce="n1" src="
 
 test('preview page: the shell the preview builds, stub first, local files, no remote loads', () => {
   const html = previewPage(showcase, join(samples, 'showcase.smd'), urls, 'n1');
-  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: https: data:; style-src file: 'unsafe-inline'; font-src file: data:; script-src 'nonce-n1'; form-action 'none'">/);
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: https: data:; style-src file: 'unsafe-inline'; font-src file: data:; script-src 'nonce-n1'; base-uri file:; form-action 'none'">/);
   assert.deepEqual(scriptSrcs(html), ['file:///tmp/vscode-stub.js', 'file:///ext/media/vendor/mermaid.min.js', 'file:///ext/media/runtime.js']);
   assert.match(html, /<link rel="stylesheet" href="file:\/\/\/ext\/media\/vendor\/katex\/katex.min.css">\n<link rel="stylesheet" href="file:\/\/\/ext\/media\/smd.css">/);
   assert.match(html, /<base href="file:\/\/\/[^"]+\/test\/samples\/">/);

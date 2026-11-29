@@ -37,7 +37,7 @@ import { hasAccTitle, mermaidTitle } from './mermaid';
 import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
 import { outsideCode } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
-import { escapeRegExp, own, suggest } from './util';
+import { escapeRegExp, own, stripTrailingHashes, suggest } from './util';
 import {
   checkCloser, checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
 } from './v2Hints';
@@ -209,8 +209,11 @@ export function validateSmd(text: string, options: ValidateOptions = {}): Diagno
       continue;
     }
 
-    const h1 = /^#\s+(.+?)\s*#*\s*$/.exec(raw);
-    if (h1 && !firstH1) firstH1 = { text: withoutHeadingAttrs(h1[1], spec), line: i };
+    const h1 = /^#\s+(.+)$/.exec(raw);
+    if (h1 && !firstH1) {
+      const h1Text = stripTrailingHashes(h1[1]);
+      if (h1Text) firstH1 = { text: withoutHeadingAttrs(h1Text, spec), line: i };
+    }
     if (/^\s{0,3}#{1,6}\s/.test(raw)) checkHeadingAttrs(raw, i, pushText, spec);
 
     // Open tasks that are past their due date: lines rendering shows with a checkbox (see scanTasks)

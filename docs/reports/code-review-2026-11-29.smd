@@ -51,19 +51,19 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 
 :badge[Patch release]{color=red} · :progress{basis=tasks}
 
-- [ ] Fix JetBrains preview CSP (`contentPolicy: true`, `{ html, nonce }`, `CefRequestHandler` allowlist, update `docs/guides/editors.md`) [S1](#S1) :priority[P0] {#ph1-1}
-- [ ] Gate `runtime.js` `postMessage` listener (`data-smd-mode` + Playground `MessageChannel` hook) [S10](#S10) :priority[P0] {#ph1-2}
-- [ ] Sanitize `:::api{method=...}` class suffix in `markdownItHtml.ts:546-550` [S11](#S11) :priority[P0] {#ph1-3}
-- [ ] Confine link checks with `isInside` + `realpathSync.native` and treat all two-slash paths as external in `splitTarget` [S2](#S2) :priority[P0] {#ph1-4}
-- [ ] Confine Word export image reads and allowlist `.docx` hyperlink URI schemes [S7](#S7) [S16](#S16) :priority[P1] {#ph1-5}
-- [ ] Fix parser DoS vectors: ZIP `maxOutputLength`/bounds, YAML front matter/alias cap, and the heading, `glossary.ts` and `variables.ts` ReDoS regexes [S18](#S18) :priority[P1] {#ph1-6}
-- [ ] Confine language server file and folder reads (`readText`, definitions, references, rename, `assistEnv`) [S3](#S3) :priority[P1] {#ph1-7}
-- [ ] Pin MkDocs CDN Mermaid/KaTeX assets with SHA-384 SRI hashes via `bridge.cjs` [S12](#S12) :priority[P1] {#ph1-8}
-- [ ] Harden MCP sandbox dotfiles/`:::include` boundary and add `stopAt` root limit to `loadRuleConfig` [S13](#S13) :priority[P1] {#ph1-9}
-- [ ] Fix `siteBuild.ts` symlink escapes in `removeFiles`, `writeSite` and `copyAssets` [S14](#S14) :priority[P1] {#ph1-10}
-- [ ] Set `"scope": "machine"` on `smd.export.contentPolicy` and add PDF Chromium `file:` request filtering [S15](#S15) [S17](#S17) :priority[P1] {#ph1-11}
-- [ ] Confine CLI `cwd` include roots, optional package lookup, image paste folder and MCP atomic `wx` temp files [S4](#S4) [S5](#S5) [S6](#S6) [S9](#S9) :priority[P2] {#ph1-12}
-- [ ] Close low-severity hardening items (JetBrains `OpenPreviewInBrowserAction` quote/path bug, `validate.sh` `--`, webview `base-uri`/`blockActiveContent`, escaping/prototype-key hygiene, `SECURITY.md` `6.0.x`) :priority[P2] {#ph1-13}
+- [x] Fix JetBrains preview CSP (`contentPolicy: true`, `{ html, nonce }`, `CefRequestHandler` allowlist, update `docs/guides/editors.md`) [S1](#S1) :priority[P0] {#ph1-1}
+- [x] Gate `runtime.js` `postMessage` listener (`data-smd-mode` + Playground `MessageChannel` hook) [S10](#S10) :priority[P0] {#ph1-2}
+- [x] Sanitize `:::api{method=...}` class suffix in `markdownItHtml.ts:546-550` [S11](#S11) :priority[P0] {#ph1-3}
+- [x] Confine link checks with `isInside` + `realpathSync.native` and treat all two-slash paths as external in `splitTarget` [S2](#S2) :priority[P0] {#ph1-4}
+- [x] Confine Word export image reads and allowlist `.docx` hyperlink URI schemes [S7](#S7) [S16](#S16) :priority[P1] {#ph1-5}
+- [x] Fix parser DoS vectors: ZIP `maxOutputLength`/bounds, YAML front matter/alias cap, and the heading, `glossary.ts` and `variables.ts` ReDoS regexes [S18](#S18) :priority[P1] {#ph1-6}
+- [x] Confine language server file and folder reads (`readText`, definitions, references, rename, `assistEnv`) [S3](#S3) :priority[P1] {#ph1-7}
+- [x] Pin MkDocs CDN Mermaid/KaTeX assets with SHA-384 SRI hashes via `bridge.cjs` [S12](#S12) :priority[P1] {#ph1-8}
+- [x] Harden MCP sandbox dotfiles/`:::include` boundary and add `stopAt` root limit to `loadRuleConfig` [S13](#S13) :priority[P1] {#ph1-9}
+- [x] Fix `siteBuild.ts` symlink escapes in `removeFiles`, `writeSite` and `copyAssets` [S14](#S14) :priority[P1] {#ph1-10}
+- [x] Set `"scope": "machine"` on `smd.export.contentPolicy` [S15](#S15) and add PDF Chromium `file:` request filtering + `--offline` [S17](#S17) :priority[P1] {#ph1-11}
+- [x] Confine CLI `cwd` include roots, optional package lookup, image paste folder and MCP atomic `wx` temp files [S4](#S4) [S5](#S5) [S6](#S6) [S9](#S9) :priority[P2] {#ph1-12}
+- [x] Close low-severity hardening items (JetBrains `OpenPreviewInBrowserAction` quote/path bug, `validate.sh` `--`, webview `base-uri`/`blockActiveContent`, escaping/prototype-key hygiene, `SECURITY.md` `6.0.x`) :priority[P2] {#ph1-13}
 
 **Exit gate:** `S1`–`S18` closed (`status=closed`) with regression tests (including `< 50 ms` ReDoS timing checks); no unintended snapshot diffs.
 
@@ -142,43 +142,43 @@ Per `docs/reference/compatibility.md`, Phases 0–3 are **Patch/Minor-safe**. On
 :::risk-matrix Security findings
 :::
 
-:::risk{#S1 impact=high likelihood=medium status=open} JetBrains preview runs document scripts with no content policy
+:::risk{#S1 impact=high likelihood=medium status=closed} JetBrains preview runs document scripts with no content policy
 `smd/renderHtml` in the language server returns the page with `contentPolicy: false` (`extension/src/lsp.ts:504`). The JetBrains plugin loads it in JCEF (`integrations/jetbrains/src/main/kotlin/com/bislink360/smd/SmdPreviewEditor.kt:115`) with raw HTML on and `setOpenLinksInExternalBrowser(true)`. A malicious `.smd` can run a script, include a workspace file such as `.env` and send its text out, or launch arbitrary external URI handlers.
 
 **Fix:** keep the content policy on. Return the page nonce in the response (`{ html, nonce }`) so the plugin can put it on its own scroll script (or restore scroll via `executeJavaScript`), add a `CefRequestHandler` allowlisting only `http:`, `https:` and `mailto:` on user gesture, and update `docs/guides/editors.md`.
 :::
 
-:::risk{#S2 impact=medium likelihood=medium status=open} Link checks touch any path, including Windows network shares
+:::risk{#S2 impact=medium likelihood=medium status=closed} Link checks touch any path, including Windows network shares
 `fileExists` is not confined to the workspace in `extension/src/language.ts:100`, `extension/src/lsp.ts:190` and `extension/src/workspace.ts:35` (CLI, MCP `validate`). On Windows a link such as `[x](/\host/share/a.smd)` resolves to a UNC path, so just opening the file makes Node connect to that share and can leak the user's NTLM hash. The MCP `validate` tool also reveals whether files outside `--root` exist.
 
 **Fix:** check both the lexical path (`isInside(root, target)`) and `realpathSync.native` (matching `readerFor`, and tightening `extension/src/mkdocsBridge.ts:142,162` to check real paths too) before `existsSync`. Treat links outside the roots as unchecked so they neither probe nor raise false errors, and update `splitTarget` in `extension/src/core/links.ts:162` so any decoded path starting with two slashes of either kind (`//`, `/\`, `\/`, `\\`) is treated as external.
 :::
 
-:::risk{#S3 impact=low likelihood=medium status=open} Language server reads files outside the workspace
+:::risk{#S3 impact=low likelihood=medium status=closed} Language server reads files outside the workspace
 `readText` in `extension/src/lsp.ts:524` is a plain `readFileSync`, and `fileDefinition`, `idDefinition`, `workspaceTexts` and `assistEnv` (`lsp.ts:313-332,451-457,512-513`) resolve paths without workspace containment. A rename can also produce edits for files outside the workspace.
 
 **Fix:** route these reads and directory listings through `this.reader(file)` or an `isInside` + `realpathSync.native` check against `[path.dirname(file), ...this.roots]`.
 :::
 
-:::risk{#S4 impact=low likelihood=low status=open} CLI include roots trust the working directory
+:::risk{#S4 impact=low likelihood=low status=closed} CLI include roots trust the working directory
 `embedRoots` in `extension/src/workspace.ts:41` adds `process.cwd()`. Running `smd export untrusted/doc.smd` from the home folder lets the document include `../../.ssh/id_rsa`.
 
 **Fix:** add cwd only when the document is inside it.
 :::
 
-:::risk{#S5 impact=low likelihood=low status=open} Optional packages load from the project's node_modules
+:::risk{#S5 impact=low likelihood=low status=closed} Optional packages load from the project's node_modules
 `extension/src/optionalPackage.ts:21` searches `process.cwd()` first and `extension/src/pdfExport.ts:66` adds the workspace folder, so PDF export and `--tokenizer` can run repository code. VS Code is covered by Workspace Trust; the CLI and MCP are not.
 
 **Fix:** prefer the extension folder and global folders, gate workspace `node_modules` resolution in `pdfExport.ts` on `vscode.workspace.isTrusted`, or document the behavior for CLI/MCP.
 :::
 
-:::risk{#S6 impact=low likelihood=low status=open} Image paste folder can point outside the workspace
+:::risk{#S6 impact=low likelihood=low status=closed} Image paste folder can point outside the workspace
 `smd.images.folder` is workspace-overridable and `imageFolder` uses `path.resolve` (`extension/src/editing.ts:105`). A workspace setting such as `../../x` writes pasted or dropped images outside the workspace (in both the Text Editor and Block Editor).
 
 **Fix:** enforce lexical `isInside` and `realpathSync.native` containment against the workspace (or document) root in `imageFolder()` / `targetFolder()` (keep workspace configurability only inside that root, or set `"scope": "machine"` if repo settings should not change the folder at all — see [Q1](#Q1)).
 :::
 
-:::risk{#S7 impact=medium likelihood=medium status=open} Word export reads images from any path
+:::risk{#S7 impact=medium likelihood=medium status=closed} Word export reads images from any path
 `readImage` in `extension/src/docx.ts:132` calls `fs.readFileSync(path.resolve(dir, rel))` with no root or symlink containment. Untrusted `.smd` files can embed arbitrary local PNG/JPEG/GIF files into the `.docx` and, on Windows, trigger outbound SMB / NTLM hash leakage via UNC paths (`//host/share/img.png`).
 
 **Fix:** apply the same lexical `isInside`, `realpathSync.native` and UNC rejection checks used by `readerFor` and `linkPolicy.ts`.
@@ -190,61 +190,61 @@ Per `docs/reference/compatibility.md`, Phases 0–3 are **Patch/Minor-safe**. On
 **Fix:** pin by SHA as `release.yml` does, set `persist-credentials: false`, and drop `cache: npm` from release build jobs.
 :::
 
-:::risk{#S9 impact=low likelihood=low status=open} MCP temp file follows symlinks
+:::risk{#S9 impact=low likelihood=low status=closed} MCP temp file follows symlinks
 `replaceFile` writes `.<name>.<pid>.tmp` with `writeFileSync` (`extension/src/mcpWrite.ts:218`). A planted symlink in the root could redirect the write, and concurrent JSON-RPC batch writes (`mcpProtocol.ts:108` `Promise.all`) can collide on the same temp file.
 
 **Fix:** open with `flag: 'wx'` and a random suffix, and serialize writes per file.
 :::
 
-:::risk{#S10 impact=high likelihood=medium status=open} Unauthenticated postMessage in runtime.js injects HTML into static sites and exports
+:::risk{#S10 impact=high likelihood=medium status=closed} Unauthenticated postMessage in runtime.js injects HTML into static sites and exports
 `extension/media/runtime.js:240,773-782` defaults `isPreview` to `true` whenever `<body data-smd-mode>` is absent — true on every `smd build` site (`site.ts:317`), standalone HTML export (`render.ts:322`), MkDocs page and the Playground preview frame. Line 774 listens to `window` `message` events with no `origin` or `source` check and assigns `document.getElementById('smd-root').innerHTML = msg.html` without `blockActiveContent()`. Any cross-origin page framing or opening a published docs site can replace `<main>` (phishing/spoofing), escalating to cross-origin DOM XSS whenever `--no-content-policy` is used or no nonce CSP is present.
 
 **Fix:** register the `window` `message` listener only when `vscode && isPreview`. Emit `data-smd-mode="static"` on sites and exported pages, and `data-smd-mode="playground"` in the Playground so `playground/src/previewLinks.ts:59-64` calls an explicit runtime update hook from its authenticated `MessageChannel` port.
 :::
 
-:::risk{#S11 impact=high likelihood=medium status=open} api container method attribute injects raw HTML bypassing allowHtml: false
+:::risk{#S11 impact=high likelihood=medium status=closed} api container method attribute injects raw HTML bypassing allowHtml: false
 `apiOpen` in `extension/src/core/markdownItHtml.ts:546-550` interpolates `method.toLowerCase()` raw into `class="smd-api-method smd-api-${method.toLowerCase()}"`. Because `parseAttrs()` allows single-quoted and escaped double-quoted values, a crafted `method` breaks out of `class="..."` and injects arbitrary attributes or tags even when `renderSmd` is called with `allowHtml: false`.
 
 **Fix:** sanitize the class suffix with `.replace(/[^a-z0-9-]/g, '')` (as `pill()` and `requirementOpen()` already do) and escape with `escapeHtml()`.
 :::
 
-:::risk{#S12 impact=medium likelihood=medium status=open} MkDocs plugin loads unpinned Mermaid CDN script without SRI
+:::risk{#S12 impact=medium likelihood=medium status=closed} MkDocs plugin loads unpinned Mermaid CDN script without SRI
 `integrations/mkdocs/mkdocs_semantic_markdown/plugin.py:28-29` hardcodes `mermaid@11/dist/mermaid.min.js` (a mutable major tag) and `katex@0.16.11` with no `integrity` hash or `crossorigin="anonymous"`, contradicting `extension/src/core/cdnPins.ts`.
 
 **Fix:** return pinned URLs and SHA-384 SRI hashes from `cdnPins.ts` through `bridge.cjs` and emit `integrity` and `crossorigin="anonymous"`.
 :::
 
-:::risk{#S13 impact=medium likelihood=medium status=open} MCP sandbox reads dotfiles/non-.smd includes and walks parent configs above --root
+:::risk{#S13 impact=medium likelihood=medium status=closed} MCP sandbox reads dotfiles/non-.smd includes and walks parent configs above --root
 `extension/src/mcp.ts:15,75-77` states only `.smd` files are read, yet `Sandbox.reader` delegates to `readerFor` with no extension or dotfile check, allowing `:::include{file=".env"}` inside `--root`. `loadRuleConfig` (`extension/src/config.ts:21-34`) also walks parent folders above `box.root` up to `.git` or `/` and exposes errors in `configProblems`.
 
 **Fix:** reject dotfiles (`.env`, `.git/*`, etc.) in `Sandbox.reader`, restrict `:::include` specifically to `.smd`/`.md` (keeping explicit code-fence embeds separate so `file="src/..."` is not broken if enabled), and add a `stopAt` root boundary to `loadRuleConfig`.
 :::
 
-:::risk{#S14 impact=medium likelihood=low status=open} Symlink escape in smd build output writing and --clean deletion
+:::risk{#S14 impact=medium likelihood=low status=closed} Symlink escape in smd build output writing and --clean deletion
 `extension/src/siteBuild.ts:81-84,117-178` verifies `realpathSync` on copied asset sources, but `removeFiles` (`--clean`), `writeSite` and `copyAssets` do not verify real paths inside `out`. A symlinked directory or file inside `out` can delete or overwrite files outside `out`. Line 83 also checks `!rel.startsWith('..')`, rejecting legitimate filenames starting with `..`.
 
 **Fix:** verify `realpathSync.native` of target parent directories against `out`, use `lstatSync` in `removeFiles`, and reuse `workspace.ts:isInside`.
 :::
 
-:::risk{#S15 impact=medium likelihood=low status=open} Workspace settings can disable HTML export content policy
+:::risk{#S15 impact=medium likelihood=low status=closed} Workspace settings can disable HTML export content policy
 `smd.export.contentPolicy` in `extension/package.json:625-629` has default workspace scope rather than `"scope": "machine"`, letting a repository's `.vscode/settings.json` silently turn off CSP for Export to HTML.
 
 **Fix:** set `"scope": "machine"` on `smd.export.contentPolicy`.
 :::
 
-:::risk{#S16 impact=medium likelihood=low status=open} Incomplete URI scheme filter in Word export hyperlinks
+:::risk{#S16 impact=medium likelihood=low status=closed} Incomplete URI scheme filter in Word export hyperlinks
 `linkTarget` in `extension/src/core/docxWriter.ts:663-670` only checks case-sensitive `!target.startsWith('javascript:')`, allowing `JavaScript:`, `vbscript:`, `file:///`, `\\host\share` and custom handlers (`ms-msdt:`) into `word/_rels/document.xml.rels` with `TargetMode="External"`.
 
 **Fix:** replace with a strict allowlist matching `linkPolicy.ts` (`http:`, `https:`, `mailto:`, or relative paths without leading `//` or `\\`).
 :::
 
-:::risk{#S17 impact=medium likelihood=low status=open} Headless Chromium SSRF and local file image reads during PDF export
+:::risk{#S17 impact=medium likelihood=low status=closed} Headless Chromium SSRF and local file image reads during PDF export
 `extension/src/pdf.ts:198-215` and `extension/src/pdfBrowser.ts:138-226` print local HTML under `contentPolicy` (`activeContent.ts:38-45`), which allows `img-src`, `style-src`, `font-src` and `media-src` from `file:`, `http:` and `https:`. Printing an untrusted `.smd` can probe internal HTTP endpoints or embed arbitrary local images via `../../../../secret.png`.
 
 **Fix:** intercept requests with CDP `Fetch` / `page.route` to confine `file:` loads to document and workspace roots, and offer an offline or pinned-CDN-only mode for untrusted prints (see [Q2](#Q2)).
 :::
 
-:::risk{#S18 impact=medium likelihood=low status=open} Denial-of-service vectors in ZIP decompression, YAML aliases and regex backtracking
+:::risk{#S18 impact=medium likelihood=low status=closed} Denial-of-service vectors in ZIP decompression, YAML aliases and regex backtracking
 Three parser DoS gaps affect CLI, LSP, MCP and Playground: (1) `referenceStyles` (`extension/src/docx.ts:145`) runs uncapped `inflateRawSync` and `unzipEntry` (`extension/src/core/zip.ts:129-154`) lacks slice bounds checks (ZIP bomb on `--reference-doc`); (2) `yaml.load` (`extension/src/core/frontmatter.ts:67`) places no cap on front matter size or YAML alias expansion; (3) quadratic/cubic regex backtracking stalls for over 1 s on crafted lines in six heading regexes (`agentView.ts:1436`, `validate.ts:212`, `changelog.ts:128`, `revision.ts:48`, `taskLines.ts:18-20`), `glossary.ts:112` (unanchored email branch, 653 ms on a 30 KB token) and `variables.ts:107` (repeated `$1`).
 
 **Fix:** pass `{ maxOutputLength: 10 * 1024 * 1024 }` and bounds-check `unzipEntry`, cap front matter size/aliases, trim heading tails linearly before matching, and anchor the email branch with `(?<=^|[\s<>])`.

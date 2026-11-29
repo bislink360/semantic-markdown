@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +16,7 @@ import { loadMermaidParser } from './mermaidLoader';
 import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './lspAssist';
 import { chooseEncoding, TextDocument, TextDocuments, type Position, type PositionEncoding, type Range } from './lspDocuments';
 import { frame, isObject, LspEndpoint, LspError, LSP_ERRORS, serveStream, type LspMessage } from './lspProtocol';
-import { collect, readerFor } from './workspace';
+import { collect, existsFrom, isInside, readerFor } from './workspace';
 
 /**
  * `smd lsp` (also `smd-language-server`): the editor features of the VS Code extension as a Language
@@ -180,14 +181,13 @@ export class SmdLanguageServer {
 
   private validateOptions(file: string | undefined): ValidateOptions {
     if (!file) return { today: this.options.today };
-    const dir = path.dirname(file);
     const config = loadRuleConfig(file);
     const problems = config.file && config.problems.length ? `${config.file}: ${config.problems.join('; ')}` : '';
     if (problems && !this.reportedConfigs.has(problems)) {
       this.reportedConfigs.add(problems);
       this.log(`[smd lsp] config problems in ${problems}`);
     }
-    return { fileExists: (rel) => fs.existsSync(path.resolve(dir, rel)), readFile: this.reader(file), rules: config.rules, today: this.options.today };
+    return { fileExists: existsFrom(file, this.allowedRoots(file)), readFile: this.reader(file), rules: config.rules, today: this.options.today };
   }
 
   private publish(document: TextDocument, diagnostics: Diagnostic[]): void {
@@ -311,10 +311,10 @@ export class SmdLanguageServer {
     const file = filePath(document.uri);
     if (!file) return null;
     const target = path.resolve(path.dirname(file), linkPath);
-    if (!fs.existsSync(target)) return null;
+    if (!this.isAllowedPath(target, file) || !fs.existsSync(target)) return null;
     const uri = this.uriOf(target);
     if (!anchor || !isDocumentPath(linkPath)) return location(uri, 0);
-    const text = this.readText(target);
+    const text = this.readText(target, file);
     return location(uri, (text === undefined ? undefined : anchorOrAliasLine(text, anchor)) ?? 0);
   }
 
@@ -328,7 +328,7 @@ export class SmdLanguageServer {
       const file = filePath(document.uri);
       if (!file) return null;
       const target = path.resolve(path.dirname(file), use.path);
-      text = this.readText(target);
+      text = this.readText(target, file);
       uri = this.uriOf(target);
     }
     const lines = text === undefined ? [] : idDefinitionLines(text, use.id);
@@ -501,7 +501,11 @@ export class SmdLanguageServer {
     if (text === undefined) throw new LspError(LSP_ERRORS.invalidParams, `smd/renderHtml: ${uri} is not open and no text was sent`);
     const file = filePath(uri);
     const theme = params.theme === 'light' || params.theme === 'dark' ? params.theme : 'auto';
-    return { html: renderPage(text, { readFile: file ? this.reader(file) : undefined, ...(file ? { file } : {}), today: this.options.today, reviewBlocks: 'shown', contentPolicy: false }, theme) };
+    const nonce = randomBytes(18).toString('base64');
+    return {
+      html: renderPage(text, { readFile: file ? this.reader(file) : undefined, ...(file ? { file } : {}), today: this.options.today, reviewBlocks: 'shown', nonce }, theme),
+      nonce,
+    };
   }
 
   private assistEnv(document: TextDocument): AssistEnv {
@@ -509,21 +513,43 @@ export class SmdLanguageServer {
     if (!file) return {};
     const dir = path.dirname(file);
     return {
-      readDocument: (rel) => this.readText(path.resolve(dir, rel)),
-      listFolder: (rel) => listFolder(path.resolve(dir, rel), file),
+      readDocument: (rel) => this.readText(path.resolve(dir, rel), file),
+      listFolder: (rel) => {
+        const folder = path.resolve(dir, rel);
+        return this.isAllowedPath(folder, file) ? listFolder(folder, file) : [];
+      },
       readFile: this.reader(file),
     };
   }
 
-  /** Reader for code embeds: files in the document's folder or a workspace folder only. */
-  private reader(file: string): (rel: string) => string | undefined {
-    return readerFor(file, [path.dirname(file), ...this.roots]);
+  private allowedRoots(fromFile?: string): string[] {
+    return fromFile ? [path.dirname(path.resolve(fromFile)), ...this.roots] : [...this.roots];
   }
 
-  /** An open document's (possibly unsaved) text, or the file on disk. */
-  private readText(file: string): string | undefined {
+  private isAllowedPath(target: string, fromFile?: string): boolean {
+    const roots = this.allowedRoots(fromFile);
+    if (!roots.length) return false;
+    const resolved = path.resolve(target);
+    if (!roots.some((r) => isInside(r, resolved))) return false;
+    try {
+      const realTarget = fs.realpathSync.native(resolved);
+      const realRoots = roots.map((r) => { try { return fs.realpathSync.native(r); } catch { return r; } });
+      return realRoots.some((r) => isInside(r, realTarget));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Reader for code embeds: files in the document's folder or a workspace folder only. */
+  private reader(file: string): (rel: string) => string | undefined {
+    return readerFor(file, this.allowedRoots(file));
+  }
+
+  /** An open document's (possibly unsaved) text, or a file inside the allowed roots on disk. */
+  private readText(file: string, fromFile?: string): string | undefined {
     const open = this.openDocument(file);
     if (open) return open.text;
+    if (!this.isAllowedPath(file, fromFile)) return undefined;
     try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; }
   }
 

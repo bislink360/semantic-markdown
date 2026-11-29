@@ -7,7 +7,7 @@ import { McpServer, serveLines, ToolError, type McpTool, type ToolInputSchema } 
 import { revisionOf, suggestTool, writeTools } from './mcpWrite';
 import { contractSummary, contractText, withheldNote } from './queryCommand';
 import { readDocument, READ_BUDGET, READ_MODES, type ReadMode } from './readView';
-import { collect, diagnose, isInside, queryRows, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
+import { collect, diagnose, existsFrom, isInside, queryRows, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
 
 /**
  * `smd mcp`: the reading tools of the CLI as a Model Context Protocol server, so agents can query .smd
@@ -71,14 +71,36 @@ export class Sandbox {
     return path.relative(this.root, file).split(path.sep).join('/') || '.';
   }
 
-  /** Reader for code embeds and includes: only files inside the root, also after following links (see readerFor). */
+  /** Reader for code embeds and includes: files inside the root, never dotfiles/dotdirs, also after following links. */
   reader(file: string): (rel: string) => string | undefined {
-    return readerFor(file, [this.root, this.realRoot]);
+    const dir = path.dirname(path.resolve(file));
+    const base = readerFor(file, [this.root, this.realRoot]);
+    return (rel: string): string | undefined => {
+      if (hasDotSegment(rel)) return undefined;
+      const target = path.resolve(dir, rel);
+      if (hasDotSegment(path.relative(this.root, target))) return undefined;
+      try {
+        const real = fs.realpathSync.native(target);
+        if (hasDotSegment(path.relative(this.realRoot, real))) return undefined;
+      } catch {
+        return undefined;
+      }
+      return base(rel);
+    };
+  }
+
+  /** Confined link-target existence check for validation inside the root. */
+  fileExists(file: string): (rel: string) => boolean {
+    return existsFrom(file, [this.root, this.realRoot]);
   }
 
   private contains(file: string): boolean {
     return file.endsWith('.smd') && isInside(this.realRoot, fs.realpathSync(file));
   }
+}
+
+function hasDotSegment(p: string): boolean {
+  return p.split(/[/\\]+/).some((seg) => seg.length > 1 && seg.startsWith('.') && seg !== '..');
 }
 
 const FILE = { type: 'string', description: 'Path of a .smd file, relative to the root folder.' } as const;
@@ -278,9 +300,9 @@ async function validateTool(box: Sandbox, args: Args): Promise<string> {
   const report: Array<{ file: string; diagnostics: Diagnostic[] }> = [];
   const configProblems = new Map<string, string[]>();
   for (const file of files) {
-    const config = loadRuleConfig(file, configs);
+    const config = loadRuleConfig(file, configs, box.root);
     if (config.file && config.problems.length) configProblems.set(box.name(path.resolve(config.file)), config.problems);
-    const found = await diagnose(read(file), file, { rules: config.rules, parse, readFile: box.reader(file) });
+    const found = await diagnose(read(file), file, { rules: config.rules, parse, readFile: box.reader(file), fileExists: box.fileExists(file) });
     report.push({ file: box.name(file), diagnostics: found });
   }
   const all = report.flatMap((r) => r.diagnostics);

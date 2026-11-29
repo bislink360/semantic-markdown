@@ -97,20 +97,52 @@ export function variableAt(text: string, at: number, end = text.length): Variabl
 
 /**
  * Spans of a line where `{{…}}` is not text: link destinations `](…)`, attribute lists after `]` or a
- * directive name, HTML tags, comments and autolinks, and `$inline math$`.
+ * directive name, HTML tags, comments and autolinks (inline `$math$` is scanned linearly below).
  */
 const LITERAL = new RegExp([
   String.raw`\]\([^)\n]*\)`,
   String.raw`[\]\w]\{(?:[^{}\n]|\{\{[^{}\n]*\}\})*\}`, // NOSONAR(typescript:S5852): one line of text
   String.raw`<!--.*?-->`,
   String.raw`<\/?[A-Za-z][^<>\n]*>`,
-  String.raw`\$(?=[^\s$])[^$\n]*?[^\s\\]\$(?!\d)`, // NOSONAR(typescript:S5852): one line of text
 ].join('|'), 'g');
+
+/** Linear O(n) scan of single-line `$inline math$` spans (same boundary rules as the regex, no quadratic backtracking). */
+function inlineMathSpans(text: string): Array<[number, number]> {
+  if (!text.includes('$')) return [];
+  const spans: Array<[number, number]> = [];
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('$', i);
+    if (open < 0 || open + 2 >= text.length) break;
+    const afterOpen = text[open + 1];
+    if (afterOpen === '$' || /\s/.test(afterOpen)) { i = open + 1; continue; }
+    let close = text.indexOf('$', open + 1);
+    while (close >= 0) {
+      if (text.slice(open + 1, close).includes('\n')) { close = -1; break; }
+      const beforeClose = text[close - 1];
+      const afterClose = text[close + 1] ?? '';
+      if (beforeClose !== '\\' && !/\s/.test(beforeClose) && !/\d/.test(afterClose)) {
+        spans.push([open, close + 1]);
+        i = close + 1;
+        break;
+      }
+      // Next valid opener cannot sit inside the rejected `$…$` pair, so advance linearly to the closing `$`.
+      i = close;
+      close = -1;
+      break;
+    }
+    if (close < 0 && i <= open) break;
+  }
+  return spans;
+}
 
 /** Every `{{name}}` in a line's text (code spans already removed or blanked), outside literal spans. */
 export function variablesIn(text: string): VariableRef[] {
   if (!text.includes('{{')) return [];
-  const literal = [...text.matchAll(LITERAL)].map((m) => [m.index, m.index + m[0].length]);
+  const literal: Array<[number, number]> = [
+    ...[...text.matchAll(LITERAL)].map((m): [number, number] => [m.index, m.index + m[0].length]),
+    ...inlineMathSpans(text),
+  ];
   const found: VariableRef[] = [];
   for (let at = text.indexOf('{{'); at >= 0; at = text.indexOf('{{', at + 1)) {
     if (literal.some(([start, end]) => at >= start && at < end)) continue;

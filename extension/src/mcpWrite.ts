@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { DECISION_STATUS, extractTasks, parseSmd, specVersion, STATUS_VALUES, type Diagnostic } from './core';
@@ -215,9 +216,16 @@ function openDocument(box: Sandbox, args: Args): OpenDocument {
  * (another program holds the file open), the document is written in place.
  */
 export function replaceFile(file: string, before: string, out: string, name = file): void {
-  const temp = nodePath.join(nodePath.dirname(file), `.${nodePath.basename(file)}.${process.pid}.tmp`);
+  const suffix = randomBytes(8).toString('hex');
+  const temp = nodePath.join(nodePath.dirname(file), `.${nodePath.basename(file)}.${process.pid}.${suffix}.tmp`);
   try {
-    fs.writeFileSync(temp, out, { mode: fs.statSync(file).mode });
+    const mode = fs.statSync(file).mode;
+    const fd = fs.openSync(temp, 'wx', mode);
+    try {
+      fs.writeFileSync(fd, out, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
     if (read(file) !== before) throw new ToolError(`Not written: ${name} changed while the tool ran. Call "read" again.`);
     try {
       fs.renameSync(temp, file);
@@ -236,7 +244,7 @@ export function replaceFile(file: string, before: string, out: string, name = fi
  * `validate` tool finds them: with the rule config that applies to the file, and Mermaid's parser when it is shipped.
  */
 async function newErrors(before: string, after: string, file: string, box: Sandbox): Promise<Diagnostic[]> {
-  const options = { rules: loadRuleConfig(file).rules, parse: loadMermaidParser(), readFile: box.reader(file) };
+  const options = { rules: loadRuleConfig(file, undefined, box.root).rules, parse: loadMermaidParser(), readFile: box.reader(file), fileExists: box.fileExists(file) };
   const errors = async (text: string) => (await diagnose(text, file, options)).filter((d) => d.severity === 'error');
   const seen = new Map<string, number>();
   for (const d of await errors(before)) seen.set(`${d.code} ${d.message}`, (seen.get(`${d.code} ${d.message}`) ?? 0) + 1);

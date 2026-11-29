@@ -662,8 +662,13 @@ class DocxWriter {
  */
 export function linkTarget(href: string): string | undefined {
   try {
-    const target = encodeURI(safeDecode(href));
-    return target && !target.startsWith('javascript:') ? target : undefined;
+    const trimmed = safeDecode(href).trim();
+    if (!trimmed) return undefined;
+    if (/^[/\\]{2}/.test(trimmed)) return undefined;
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+    if (scheme && !['http', 'https', 'mailto'].includes(scheme[1].toLowerCase())) return undefined;
+    const target = encodeURI(trimmed);
+    return target || undefined;
   } catch {
     return undefined;
   }

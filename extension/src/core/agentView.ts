@@ -40,6 +40,7 @@ import { quoteCite } from './quote';
 import { hasReviewBlocks, reviewItems, type ReviewItem } from './review';
 import { REVIEW_CONTAINERS } from './revision';
 import { CALLOUT_TYPES, CONTAINERS, ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
+import { stripTrailingHashes } from './util';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagBlock, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
 import { openTaskLines } from './taskLines';
@@ -1433,12 +1434,13 @@ function transform(lines: string[], from: number, inScope: (line: number) => boo
       continue;
     }
 
-    const h = /^(\s{0,3}#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    const h = /^(\s{0,3}#{1,6})\s+(.*)$/.exec(line);
     if (h) {
       flushDone(i);
-      const id = headingAttrList(h[2], spec)?.attrs.id;
+      const headingBody = stripTrailingHashes(h[2]);
+      const id = headingAttrList(headingBody, spec)?.attrs.id;
       const shownId = id && namedInView(id) ? ` {#${id}}` : '';
-      emit(`${h[1].trim()} ${headingText(h[2], changelogs.get(i), text, spec)}${shownId}${lineRefs ? `  [L${i + 1}]` : ''}`, i);
+      emit(`${h[1].trim()} ${headingText(headingBody, changelogs.get(i), text, spec)}${shownId}${lineRefs ? `  [L${i + 1}]` : ''}`, i);
       continue;
     }
 

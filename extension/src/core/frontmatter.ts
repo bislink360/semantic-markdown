@@ -45,6 +45,9 @@ export function sourceSpelledData(text: string): Record<string, unknown> | undef
   return fm.present && !fm.error ? fm.data : undefined;
 }
 
+const MAX_FRONTMATTER_CHARS = 128 * 1024;
+const MAX_YAML_ALIASES = 64;
+
 function splitFrontMatter(text: string, schema: Schema): FrontMatter {
   const lines = text.split(/\r?\n/);
   if (lines[0]?.trimEnd() !== '---') {
@@ -63,6 +66,19 @@ function splitFrontMatter(text: string, schema: Schema): FrontMatter {
   }
   const raw = lines.slice(1, end).join('\n');
   const body = lines.slice(end + 1).join('\n');
+  if (raw.length > MAX_FRONTMATTER_CHARS) {
+    return {
+      data: {}, present: true, bodyStartLine: end + 1, body,
+      error: { message: `Front matter exceeds the ${MAX_FRONTMATTER_CHARS} byte limit.`, line: 1 },
+    };
+  }
+  const aliases = raw.match(/(?:^|[\s,[\]{}])\*[^\s,[\]{}]+/g);
+  if (aliases && aliases.length > MAX_YAML_ALIASES) {
+    return {
+      data: {}, present: true, bodyStartLine: end + 1, body,
+      error: { message: `Front matter has too many YAML aliases (limit ${MAX_YAML_ALIASES}).`, line: 1 },
+    };
+  }
   try {
     const loaded = yaml.load(raw, { schema });
     if (loaded !== undefined && loaded !== null && (typeof loaded !== 'object' || Array.isArray(loaded))) {

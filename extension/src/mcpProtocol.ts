@@ -184,7 +184,7 @@ export function checkArguments(schema: ToolInputSchema, args: Record<string, unk
   const missing = (schema.required ?? []).find((key) => args[key] === undefined);
   if (missing) return `"${missing}" is required.`;
   for (const [key, value] of Object.entries(args)) {
-    const property = schema.properties[key];
+    const property = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
     if (!property) {
       if (schema.additionalProperties === false) return `unknown argument "${key}". Expected: ${Object.keys(schema.properties).join(', ')}.`;
       continue;

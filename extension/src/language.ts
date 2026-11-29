@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CONFIG_FILES, loadRuleConfig, type LoadedConfig } from './config';
-import { readerFor } from './files';
+import { existsFor, readerFor } from './files';
 import { DiagnosticSchedule } from './diagnosticSchedule';
 import { loadMermaidParser } from './mermaidLoader';
 import {
@@ -96,10 +96,7 @@ export class SmdDiagnostics implements vscode.Disposable {
       this.collection.delete(document.uri);
       return 0;
     }
-    const dir = document.uri.scheme === 'file' ? path.dirname(document.uri.fsPath) : undefined;
-    const fileExists = dir && config.get<boolean>('checkLinks', true)
-      ? (rel: string) => fs.existsSync(path.resolve(dir, rel))
-      : undefined;
+    const fileExists = config.get<boolean>('checkLinks', true) ? existsFor(document) : undefined;
     const text = document.getText();
     const version = document.version;
     const rules = document.uri.scheme === 'file' ? this.rulesFor(document.uri.fsPath) : undefined;

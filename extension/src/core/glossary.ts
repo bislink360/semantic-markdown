@@ -109,7 +109,7 @@ function termPattern(term: string): string {
 }
 
 /** URLs and e-mail-like words, whose letters are never terms. */
-const URLS = /(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\bmailto:)[^\s<>]*|[^\s<>@]+@[^\s<>@]+/gi;
+const URLS = /(?:\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\bmailto:)[^\s<>]*|(?<=^|[\s<>])[^\s<>@]+@[^\s<>@]+/gi;
 
 const blank = (m: string) => ' '.repeat(m.length);
 

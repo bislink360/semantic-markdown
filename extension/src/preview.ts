@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { renderSmd, type RenderOptions } from './core';
+import { blockActiveContent } from './core/activeContent';
 import { escapeHtml } from './core/attrs';
 import { readerFor } from './files';
 import { PreviewSync, readPosition } from './previewSync';
@@ -157,7 +158,7 @@ class Preview {
     // The message is lost if the webview is being torn down or is still loading. The edits stay in `sync`
     // until the page says it has them, and a page that loads from an older `webview.html` asks again ("ready").
     const { version, since, edits } = this.sync.snapshot(this.document.version);
-    this.panel.webview.postMessage({ type: 'update', html: result.html, themePref: themePreference(result.frontMatter), version, since, edits });
+    this.panel.webview.postMessage({ type: 'update', html: blockActiveContent(result.html), themePref: themePreference(result.frontMatter), version, since, edits });
     if (this.deferredScrollLine !== undefined) {
       const line = this.deferredScrollLine;
       this.deferredScrollLine = undefined;
@@ -194,7 +195,7 @@ class Preview {
       baseHref: `${base}/`,
       styles: [media('vendor', 'katex', 'katex.min.css'), media('smd.css')],
       bodyClass: 'smd-body',
-      body: `<main id="smd-root" data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${result.html}</main>`,
+      body: `<main id="smd-root" data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${blockActiveContent(result.html)}</main>`,
       scripts: [media('vendor', 'mermaid.min.js'), media('runtime.js'), ...study],
     });
   }

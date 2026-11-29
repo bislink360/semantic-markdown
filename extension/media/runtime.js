@@ -769,8 +769,9 @@
     if (vscode && isPreview && line !== null) vscode.postMessage({ type: 'revealLine', line });
   });
 
-  // Renders and scroll sync from the extension (or the playground's editor). The Block Editor has its own messages.
-  if (isPreview) {
+  // Renders and scroll sync from the VS Code extension only. Static sites and exported pages never accept
+  // cross-origin window messages; the playground delivers updates over its authenticated MessageChannel port.
+  if (vscode && isPreview) {
     window.addEventListener('message', (event) => {
       const msg = event.data || {};
       if (msg.type === 'update') {
@@ -823,6 +824,16 @@
       appState = value;
       saveState();
     },
+    /** Playground-only update entry point called from previewLinks.ts over its authenticated MessageChannel port. */
+    ...(mode === 'playground'
+      ? {
+          applyMessage: (msg) => {
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'update') applyUpdate(msg);
+            else if (msg.type === 'scrollToLine') scrollToLine(msg.line);
+          },
+        }
+      : {}),
   });
 
   const rendering = hydrate(document);

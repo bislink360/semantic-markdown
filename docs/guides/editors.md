@@ -35,7 +35,7 @@ The VS Code extension is the full experience (live preview, agent view, tasks vi
 
 Validation uses the same rules and config files as `smd validate`: the nearest `smd.config.json`, `.smdrc` or `.smdrc.json` above the document, and inline `<!-- smd-disable… -->` comments. Mermaid syntax errors are reported too when the server runs from the npm package (which ships Mermaid's parser next to the CLI).
 
-`smd/renderHtml` takes `{ textDocument: { uri }, text?, theme? }` and answers `{ html }`: the standalone page `smd export --to html` writes, from `text` (the client's current text, unsaved edits too) or else the open document, with includes and code embeds read from the document's folder. `theme` (`light` or `dark`) is the page's theme when the front matter names none. The [JetBrains plugin](#jetbrains-ides)'s preview uses it; an editor plugin elsewhere can show the page in a webview.
+`smd/renderHtml` takes `{ textDocument: { uri }, text?, theme? }` and answers `{ html, nonce }`: the standalone page `smd export --to html` writes under its content security policy (with `nonce` for any host-injected preview script), from `text` (the client's current text, unsaved edits too) or else the open document, with includes and code embeds read from the document's folder. `theme` (`light` or `dark`) is the page's theme when the front matter names none. The [JetBrains plugin](#jetbrains-ides)'s preview uses it; an editor plugin elsewhere can show the page in a webview.
 
 Not in the server (VS Code only for now): a preview pane of its own (see `smd/renderHtml`), the agent view, refactorings (wrap in a block, convert a blockquote), color swatches, folding and the tasks view.
 

@@ -544,9 +544,10 @@ function apiOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const values = c.attrs.values;
   const method = (values.method ?? 'GET').toUpperCase();
+  const methodClass = method.toLowerCase().replace(/[^a-z0-9-]/g, '');
   const auth = values.auth ? `<span class="smd-api-auth">🔒 ${escapeHtml(values.auth)}</span>` : '';
   return `<div${htmlAttrs(c.attrs, ['smd-api'], c.style)}${c.dataLine}>` +
-    `<div class="smd-api-head"><span class="smd-api-method smd-api-${method.toLowerCase()}">${escapeHtml(method)}</span>` +
+    `<div class="smd-api-head"><span class="smd-api-method${methodClass ? ` smd-api-${methodClass}` : ''}">${escapeHtml(method)}</span>` +
     `<code class="smd-api-path">${escapeHtml(values.path ?? '/')}</code>${c.meta.title ? `<span class="smd-api-title">${c.inline(c.meta.title)}</span>` : ''}${auth}</div>` +
     `<div class="smd-api-body">\n`;
 }
@@ -902,7 +903,7 @@ export const footnoteClose: RenderRule = () => '</li>\n';
 
 export function renderMath(tex: string, display: boolean): string {
   try {
-    return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml' });
+    return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml', maxSize: 100 });
   } catch (e) {
     return `<span class="smd-error">${escapeHtml(String(e))}</span>`;
   }

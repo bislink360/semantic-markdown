@@ -83,7 +83,7 @@ export function previewDocument(preview: PreviewPane, theme: ThemeSetting, asset
 ${assets.css}${markdownCss(preview, assets)}
 </style>
 </head>
-<body class="smd-body">
+<body class="smd-body" data-smd-mode="playground">
 <main id="smd-root">${preview.html}</main>
 ${mermaid}${inlineScript(assets.runtime)}${inlineScript(assets.links)}</body>
 </html>

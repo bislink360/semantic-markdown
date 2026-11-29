@@ -157,11 +157,12 @@ function addRelated(
   }
 }
 
-/** A link target split into its path and #fragment. Returns undefined for external URLs. */
+/** A link target split into its path and #fragment. Returns undefined for external URLs and network/UNC paths. */
 export function splitTarget(target: string): { path: string; anchor?: string } | undefined {
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) return undefined;
+  if (/^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(target)) return undefined;
   const hash = target.indexOf('#');
   const path = decode((hash < 0 ? target : target.slice(0, hash)).split('?')[0]);
+  if (/^[/\\]{2}/.test(path)) return undefined;
   const anchor = hash < 0 ? undefined : decode(target.slice(hash + 1));
   return { path, ...(anchor ? { anchor } : {}) };
 }

@@ -1,6 +1,15 @@
 /** `s` with every regular expression metacharacter escaped, to match it as written. */
 export const escapeRegExp = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
+/** Strip optional trailing whitespace and ATX closing `#` sequence in linear O(n) time (no ReDoS backtracking). */
+export function stripTrailingHashes(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--;
+  while (end > 0 && text[end - 1] === '#') end--;
+  while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--;
+  return text.slice(0, end);
+}
+
 /** Closest known word within a small edit distance, for "did you mean" hints. */
 export function suggest(word: string, candidates: readonly string[]): string | undefined {
   let best: string | undefined;
