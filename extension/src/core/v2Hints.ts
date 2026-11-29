@@ -2,13 +2,12 @@ import { findAttrsEnd, lexAttrItems } from './attrs';
 import { isKnownContainer, type ContainerInfo } from './containers';
 import { LATEST_SPEC, readSpec } from './specVersion';
 import type { Fix, Severity } from './validate';
+import type { Push } from './validationContext';
 
 /**
  * Attribute and version checks: duplicate attributes, conflicting container titles, removed `priority` on `:::agent`,
  * and front matter `smd:` version checks.
  */
-
-type Push = (line: number, column: number, endColumn: number, severity: Severity, code: string, message: string, fix?: Fix) => void;
 
 const ERROR: Severity = 'error';
 

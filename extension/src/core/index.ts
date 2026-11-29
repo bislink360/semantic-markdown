@@ -15,7 +15,7 @@ export type { Figure, FigureNumber } from './figures';
 export { validateSmd, applyFixes } from './validate';
 export { suggest } from './util';
 export { RULE_CODES, applyRuleSettings, readRuleConfig } from './rules';
-export type { RuleSetting, RuleSettings } from './rules';
+export type { RuleCode, RuleSetting, RuleSettings } from './rules';
 export type { Diagnostic, Fix, Severity, ValidateOptions } from './validate';
 export { smdToMarkdown } from './toMarkdown';
 export { smdToPandocHtml } from './pandoc';

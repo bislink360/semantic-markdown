@@ -256,10 +256,26 @@ export function withParses<T>(make: () => T): T {
   }
 }
 
-/** The opening lines of the fenced code blocks of each result (see fenceLines): zero-based, in the whole document. */
-const fenceStarts = new WeakMap<ParseResult, number[]>();
-/** The GitHub alerts of each result (see alertLines), in the whole document. */
-const alertsOf = new WeakMap<ParseResult, AlertLines[]>();
+/**
+ * Internal derived fields attached directly to each `ParseResult` via a non-enumerable symbol,
+ * replacing the seven external `WeakMap` side-channels (`CE5`).
+ */
+interface DocumentInternals {
+  readonly fences: readonly number[];
+  readonly alerts: readonly AlertLines[];
+  readonly comments: ReadonlyArray<readonly [number, number]>;
+  readonly owners: ReadonlyMap<string, readonly IdBlock[]>;
+  readonly tasks: ReadonlySet<number>;
+  readonly rows: ReadonlySet<number>;
+  readonly items: readonly InlineItem[];
+}
+
+const DOCUMENT_INTERNALS = Symbol('smd.document');
+
+/** Value object carrying both the public `ParseResult` fields and internal derived indices. */
+export type SmdDocument = ParseResult & { readonly [DOCUMENT_INTERNALS]?: DocumentInternals };
+
+const internalsOf = (text: string): DocumentInternals | undefined => (parseSmd(text) as SmdDocument)[DOCUMENT_INTERNALS];
 
 const shiftAlert = (a: AlertLines, delta: number): AlertLines => ({ ...a, start: a.start + delta, end: a.end + delta, marker: a.marker + delta });
 
@@ -268,7 +284,7 @@ const shiftAlert = (a: AlertLines, delta: number): AlertLines => ({ ...a, start:
  * order, with zero-based lines in the whole document, as markdown-it reads them.
  */
 export function alertLines(text: string): readonly AlertLines[] {
-  return alertsOf.get(parseSmd(text)) ?? [];
+  return internalsOf(text)?.alerts ?? [];
 }
 
 /**
@@ -276,9 +292,6 @@ export function alertLines(text: string): readonly AlertLines[] {
  * `stable`) or an element with an id attribute (a task's or container's `{#id}`, a figure, raw HTML).
  */
 export interface IdBlock { line: number; heading: boolean; stable: boolean }
-
-/** The blocks that give each id, of each result (see idOwners). */
-const ownersOf = new WeakMap<ParseResult, ReadonlyMap<string, readonly IdBlock[]>>();
 
 function addOwner(owners: Map<string, IdBlock[]>, id: string, owner: IdBlock): void {
   const list = owners.get(id);
@@ -292,13 +305,8 @@ function addOwner(owners: Map<string, IdBlock[]>, id: string, owner: IdBlock): v
  * footnote definitions and the front matter title, are not listed.
  */
 export function idOwners(text: string): ReadonlyMap<string, readonly IdBlock[]> {
-  return ownersOf.get(parseSmd(text)) ?? new Map();
+  return internalsOf(text)?.owners ?? new Map();
 }
-
-/** The task lines of each result (see renderedTaskLines), in the whole document. */
-const tasksOf = new WeakMap<ParseResult, ReadonlySet<number>>();
-/** The multi-line inline items of each result (see inlineItemLines), in the whole document. */
-const itemsOf = new WeakMap<ParseResult, InlineItem[]>();
 
 const shiftItem = (item: InlineItem, delta: number): InlineItem =>
   (delta ? { ...item, parts: item.parts.map(([line, start, end]) => [line + delta, start, end] as const) } : item);
@@ -308,15 +316,12 @@ const shiftItem = (item: InlineItem, delta: number): InlineItem =>
  * reads them: a task-shaped line in code, in raw HTML or display math, or one that continues a paragraph is not one.
  */
 export function renderedTaskLines(text: string): ReadonlySet<number> {
-  return tasksOf.get(parseSmd(text)) ?? new Set();
+  return internalsOf(text)?.tasks ?? new Set();
 }
-
-/** The table row lines of each result (see tableRowLines), in the whole document. */
-const rowsOf = new WeakMap<ParseResult, ReadonlySet<number>>();
 
 /** The zero-based lines of a document's table rows, the header row and body rows (not the delimiter row), as markdown-it reads them. */
 export function tableRowLines(text: string): ReadonlySet<number> {
-  return rowsOf.get(parseSmd(text)) ?? new Set();
+  return internalsOf(text)?.rows ?? new Set();
 }
 
 /**
@@ -325,7 +330,7 @@ export function tableRowLines(text: string): ReadonlySet<number> {
  */
 export function inlineItemLines(text: string, offset = 0): InlineItemLines {
   const found = new Map<number, InlinePart[]>();
-  for (const item of itemsOf.get(parseSmd(text)) ?? []) {
+  for (const item of internalsOf(text)?.items ?? []) {
     const moved = shiftItem(item, offset);
     moved.parts.forEach(([line, start, end], index) => found.set(line, [...(found.get(line) ?? []), { start, end, item: moved, index }]));
   }
@@ -412,16 +417,19 @@ export function parseSmd(text: string): ParseResult {
   const code = state.blocks.flatMap((b) => b.code).map(inDocument);
   const math = state.blocks.flatMap((b) => b.math).map(inDocument);
   const inlineMath = new Map(state.blocks.flatMap((b) => b.inlineMath).map(([line, spans]) => [line + fm.bodyStartLine, spans]));
-  const result: ParseResult = {
-    headings, ids, frontMatter: fm.data, figures: numberFigures(state.blocks, fm.bodyStartLine), code, math, inlineMath, spec: state.vars.spec,
+  const internals: DocumentInternals = {
+    fences: state.blocks.flatMap((b) => b.fences).map((line) => line + fm.bodyStartLine),
+    alerts: state.blocks.flatMap((b) => b.alerts).map((a) => shiftAlert(a, fm.bodyStartLine)),
+    comments: state.blocks.flatMap((b) => b.comments).map(inDocument),
+    owners,
+    tasks: new Set(state.blocks.flatMap((b) => b.tasks).map((line) => line + fm.bodyStartLine)),
+    rows: new Set(state.blocks.flatMap((b) => b.rows).map((line) => line + fm.bodyStartLine)),
+    items: state.blocks.flatMap((b) => b.items).map((item) => shiftItem(item, fm.bodyStartLine)),
   };
-  fenceStarts.set(result, state.blocks.flatMap((b) => b.fences).map((line) => line + fm.bodyStartLine));
-  alertsOf.set(result, state.blocks.flatMap((b) => b.alerts).map((a) => shiftAlert(a, fm.bodyStartLine)));
-  commentsOf.set(result, state.blocks.flatMap((b) => b.comments).map(inDocument));
-  ownersOf.set(result, owners);
-  tasksOf.set(result, new Set(state.blocks.flatMap((b) => b.tasks).map((line) => line + fm.bodyStartLine)));
-  rowsOf.set(result, new Set(state.blocks.flatMap((b) => b.rows).map((line) => line + fm.bodyStartLine)));
-  itemsOf.set(result, state.blocks.flatMap((b) => b.items).map((item) => shiftItem(item, fm.bodyStartLine)));
+  const result: SmdDocument = {
+    headings, ids, frontMatter: fm.data, figures: numberFigures(state.blocks, fm.bodyStartLine), code, math, inlineMath, spec: state.vars.spec,
+    [DOCUMENT_INTERNALS]: internals,
+  };
   results.unshift({ text, result });
   results.length = Math.min(results.length, 3);
   kept?.set(text, result);
@@ -438,7 +446,7 @@ export function codeLines(text: string, offset = 0): Set<number> {
  * reads them: a fence-shaped line in other code, in display math or in raw HTML opens nothing.
  */
 export function fenceLines(text: string): Set<number> {
-  return new Set(fenceStarts.get(parseSmd(text)));
+  return new Set(internalsOf(text)?.fences);
 }
 
 /**
@@ -813,16 +821,13 @@ function commentsIn(tokens: Token[], from: number): Array<[number, number]> {
     .map((t): [number, number] => [from + t.map![0], from + t.map![1]]);
 }
 
-/** The block-level HTML comments of each result (see htmlCommentLines). */
-const commentsOf = new WeakMap<ParseResult, ReadonlyArray<readonly [number, number]>>();
-
 /**
  * The block-level HTML comments of a document as markdown-it reads them, [first, end) zero-based lines in the whole
  * document: a `<!--` that opens an HTML block, up to the line with `-->` or the end. One inside another HTML block,
  * or in code, is not one.
  */
 export function htmlCommentLines(text: string): ReadonlyArray<readonly [number, number]> {
-  return commentsOf.get(parseSmd(text)) ?? [];
+  return internalsOf(text)?.comments ?? [];
 }
 
 function linesOf(tokens: Token[], from: number, types: string[]): Array<[number, number]> {

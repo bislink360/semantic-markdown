@@ -262,7 +262,26 @@ function popFrames<T>(stack: T[], at: number, close: (frame: T) => unknown): voi
   }
 }
 
+/** Discriminated selection mode replacing parallel mutually-exclusive boolean flags in `transform()` (`CE3`). */
+export type TransformMode =
+  | { kind: 'all' }
+  | { kind: 'agent-blocks' }
+  | { kind: 'dangers' }
+  | { kind: 'mandatory' }
+  | { kind: 'constraints' }
+  | { kind: 'pick'; pick: NonNullable<TransformOptions['pick']> };
+
+export function resolveTransformMode(options: TransformOptions): TransformMode {
+  if (options.pick) return { kind: 'pick', pick: options.pick };
+  if (options.onlyAgentBlocks) return { kind: 'agent-blocks' };
+  if (options.onlyDangers) return { kind: 'dangers' };
+  if (options.onlyMandatory) return { kind: 'mandatory' };
+  if (options.onlyConstraints) return { kind: 'constraints' };
+  return { kind: 'all' };
+}
+
 export function transform(lines: string[], from: number, inScope: (line: number) => boolean, options: TransformOptions): string {
+  const mode = resolveTransformMode(options);
   const out: string[] = [];
   const lineRefs = options.lineRefs ?? true;
   const { figures, ownFigures, literal, inlineMath, alerts, inlineItems, taskLines } = documentContext(lines, options);
@@ -298,18 +317,23 @@ export function transform(lines: string[], from: number, inScope: (line: number)
     return false;
   };
   const dropping = () => stack.some((f) => f.drop) || condensedHere();
-  const visibleAt = (at: number) => inScope(at) && !dropping()
-    && (!options.onlyAgentBlocks || inKept())
-    && (!options.onlyDangers || (inDanger() && !inAgent()))
-    && (!options.onlyMandatory || inKept() || inDanger())
-    && (!options.onlyConstraints || (inDanger() && !inAgent()))
-    && (!options.pick || options.pick.lines(options.docPath ?? ROOT_DOC, at));
+  const modeAllows = (at: number): boolean => {
+    switch (mode.kind) {
+      case 'all': return true;
+      case 'agent-blocks': return inKept();
+      case 'dangers': return inDanger() && !inAgent();
+      case 'mandatory': return inKept() || inDanger();
+      case 'constraints': return inDanger() && !inAgent();
+      case 'pick': return mode.pick.lines(options.docPath ?? ROOT_DOC, at);
+    }
+  };
+  const visibleAt = (at: number) => inScope(at) && !dropping() && modeAllows(at);
   const trace = options.trace;
   const referenced = new Set<number>();
   const emit = (shownLine: string, at: number, traced = true, end = at) => {
     if (!visibleAt(at)) return;
     let line = shownLine;
-    if (options.pick && lineRefs && !referenced.has(at) && options.pick.refs(options.docPath ?? ROOT_DOC, at)) {
+    if (mode.kind === 'pick' && lineRefs && !referenced.has(at) && mode.pick.refs(options.docPath ?? ROOT_DOC, at)) {
       referenced.add(at);
       if (!/\[L\d+\]$/.test(line)) line = `${line} [L${at + 1}]`;
     }
@@ -318,7 +342,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
     if (inKept()) options.onAgentLine?.(at);
     if (traced) trace?.entries.push({ file: trace.file, line: at, end, root: trace.root ?? at, text: line });
   };
-  const carriedRef = lineRefs && (options.onlyAgentBlocks || options.onlyDangers || options.onlyConstraints);
+  const carriedRef = lineRefs && (mode.kind === 'agent-blocks' || mode.kind === 'dangers' || mode.kind === 'constraints');
   const withRef = (line: string, at: number) => (carriedRef && !/\[L\d+\]$/.test(line) ? `${line} [L${at + 1}]` : line);
   const omit = (o: Omit<Omission, 'file' | 'lines'>, start: number, end: number) => {
     if (trace?.omissions) addOmission(trace.omissions, { ...o, file: trace.file, lines: [start + 1, end + 1] });

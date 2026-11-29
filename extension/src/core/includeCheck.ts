@@ -9,7 +9,7 @@ import { documentIdIndex, type DocumentIds } from './includedIds';
 import { anchorIds } from './links';
 import { idOwners } from './parse';
 import { renderSmd, type RenderResult } from './render';
-import type { Fix, Severity } from './validate';
+import type { Push } from './validationContext';
 
 /**
  * Validation of `:::include` blocks. Every problem is a warning: the block still renders, with its fallback. Sections
@@ -18,8 +18,8 @@ import type { Fix, Severity } from './validate';
  * finds one that way, so its section is missing instead (`include/missing-section`).
  */
 
-/** Reports a problem on `line`, columns [column, endColumn): a warning unless `severity` says otherwise. */
-export type IncludeReport = (line: number, column: number, endColumn: number, code: string, message: string, severity?: Severity, fix?: Fix) => void;
+/** Canonical diagnostic reporter used by `checkIncludes`. */
+export type IncludeReport = Push;
 
 export interface IncludeCheckOptions {
   fileExists?: (relativePath: string) => boolean;
@@ -59,15 +59,15 @@ function checkInclude(block: IncludeBlock, raw: string, check: Check): void {
   const { report } = check;
   const level = block.info.attrs.values.level;
   if (level !== undefined && !isHeadingLevel(Number(level))) {
-    report(block.line, ...at('level'), 'attrs/value', `level="${level}" should be a heading level from 1 to 6.`);
+    report(block.line, ...at('level'), 'warning', 'attrs/value', `level="${level}" should be a heading level from 1 to 6.`);
   }
   const request = includeRequest(block.info.attrs.values);
   if (!request) {
-    report(block.line, ...at('include'), 'attrs/required', '":::include" needs a file attribute, e.g. :::include{file="shared/terms.smd"}.');
+    report(block.line, ...at('include'), 'warning', 'attrs/required', '":::include" needs a file attribute, e.g. :::include{file="shared/terms.smd"}.');
     return;
   }
   const problem = includeProblem(request, check);
-  if (problem) report(block.line, ...at(request.file), problem.code, problem.message);
+  if (problem) report(block.line, ...at(request.file), 'warning', problem.code, problem.message);
 }
 
 /** The first problem an include leads to, with its rule code. */

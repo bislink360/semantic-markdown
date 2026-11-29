@@ -1,4 +1,5 @@
 import { closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo } from './containers';
+import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
 import { withoutHeadingAttrs } from './sections';
 import { stripTrailingHashes } from './util';
 import type { SpecVersion } from './specVersion';
@@ -125,7 +126,6 @@ export interface ChangelogBlock {
   entries: ChangelogEntry[];
 }
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*)$/;
 
 /**
@@ -177,11 +177,11 @@ class ChangelogScanner {
   }
 
   private inFence(line: string): boolean {
-    const mark = FENCE.exec(line);
     if (this.fence) {
-      if (mark && mark[1][0] === this.fence[0] && mark[1].length >= this.fence.length && line.trim() === mark[1]) this.fence = null;
+      if (closesFence(line, this.fence)) this.fence = null;
       return true;
     }
+    const mark = CODE_FENCE_OPEN.exec(line);
     if (mark) this.fence = mark[1];
     return !!mark;
   }

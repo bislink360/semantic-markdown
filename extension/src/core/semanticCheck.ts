@@ -10,16 +10,14 @@ import { quoteCite } from './quote';
 import { idList } from './spec';
 import type { SpecVersion } from './specVersion';
 import { escapeRegExp } from './util';
+import type { Fix } from './validate';
+import type { Push } from './validationContext';
 
 /**
  * The validator's checks of the semantic tags and of the question and decision lifecycle (semantic tags RFC phase 1,
  * feedback loop RFC "Semantic tags phase 2"). Ids an id attribute names are checked by `ref/unknown` and
  * `ref/ambiguous` in validate.ts; these checks are about what the blocks say.
  */
-
-type Severity = 'error' | 'warning' | 'info' | 'hint';
-interface Fix { line: number; column: number; endColumn: number; replacement: string; title: string }
-type Push = (line: number, column: number, endColumn: number, severity: Severity, code: string, message: string, fix?: Fix) => void;
 
 export interface SemanticCheckOptions {
   today?: string;

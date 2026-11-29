@@ -5,6 +5,7 @@ import { FigureCounter, figureTargets, type FigureNumber } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter, unreadFrontMatter } from './frontmatter';
 import { renderInlineDirective, renderUnknownDirective, withoutDueNotes } from './markdownItHtml';
+import { closesFence } from './scanBlocks';
 import { HEADING_ATTRS, headingAttrList, slugify } from './sections';
 import { INLINE_DIRECTIVES } from './spec';
 import { LATEST_SPEC, specEnv, type SpecEnv } from './specVersion';
@@ -159,11 +160,6 @@ function opensDisplayMath(state: StateBlock, l: number, text: string, scan: Cont
   if (!scan.math || !text.startsWith('$$')) return false;
   scan.mathEnd = mathBlockEnd(state, l, scan.endLine);
   return scan.mathEnd >= 0;
-}
-
-/** A fence closes on a line of at least its own run of the same character and nothing else. */
-function closesFence(text: string, fence: string): boolean {
-  return text.startsWith(fence) && [...text.slice(fence.length).trim()].every((c) => c === fence[0]);
 }
 
 export interface ContainerMeta extends ContainerInfo {

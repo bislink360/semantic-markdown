@@ -39,6 +39,7 @@ import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from '
 import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
 import { closesFenceLine, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
+import type { Push } from './validationContext';
 import {
   checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
 } from './v2Hints';
@@ -270,7 +271,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   let rendered: RenderResult | undefined;
   const getRendered = () => (rendered ??= renderSmd(text, { readFile: options.readFile }));
   checkLinks(text, pushText, options, { index: sites, rendered: getRendered });
-  checkIncludes(text, (line, column, endColumn, code, message, severity = 'warning', fix) => push(line, column, endColumn, severity, code, message, fix), options);
+  checkIncludes(text, push, options);
   // Documents that id attributes and `:ref` name (`other.smd#R1`), each read once.
   const others = otherDocuments(options);
   checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile, getRendered), others, sites });
@@ -298,8 +299,6 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   if (options.rules) result = applyRuleSettings(result, options.rules);
   return result.sort((a, b) => a.line - b.line || a.column - b.column);
 }
-
-type Push = (line: number, column: number, endColumn: number, severity: Severity, code: string, message: string, fix?: Fix) => void;
 
 /** Is a place in the body inside code or math? */
 type InLiteral = (line: number, column: number) => boolean;

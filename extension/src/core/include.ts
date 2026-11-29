@@ -5,6 +5,7 @@ import type { SpecVersion } from './specVersion';
 import { parseFenceInfo } from './fence';
 import { parseFrontMatter } from './frontmatter';
 import { EN, label, type Messages } from './i18n';
+import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
 import { findSection, sectionsOf, slugify } from './sections';
 import type { Heading } from './render';
 
@@ -224,13 +225,6 @@ export function includeProblemText(failure: IncludeFailure, m: Messages = EN): s
   }
 }
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-
-function closesFence(line: string, fence: string): boolean {
-  const m = FENCE.exec(line);
-  return !!m && m[1][0] === fence[0] && m[1].length >= fence.length && !line.slice(m[0].length).trim();
-}
-
 /** The lines in [from, to] outside fenced code: their index, and whether the line opens a code fence. */
 export function* outsideCode(lines: string[], from: number, to: number): Generator<[line: number, fence: boolean]> {
   let fence: string | null = null;
@@ -239,7 +233,7 @@ export function* outsideCode(lines: string[], from: number, to: number): Generat
       if (closesFence(lines[i], fence)) fence = null;
       continue;
     }
-    const mark = FENCE.exec(lines[i]);
+    const mark = CODE_FENCE_OPEN.exec(lines[i]);
     if (mark) fence = mark[1];
     yield [i, !!mark];
   }

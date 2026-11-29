@@ -100,6 +100,16 @@ export type Block =
   | { kind: 'anchor'; id: string }
   | { kind: 'footnotes'; items: Array<{ n: number; blocks: Block[] }> };
 
+/** Compile-time exhaustive visitor map over every `Block['kind']` (`CE4`). */
+export type BlockVisitor<T> = {
+  [K in Block['kind']]: (block: Extract<Block, { kind: K }>) => T;
+};
+
+/** Dispatch a `Block` through an exhaustive `BlockVisitor<T>`. */
+export function visitBlock<T>(block: Block, visitor: BlockVisitor<T>): T {
+  return visitor[block.kind](block as never);
+}
+
 export interface ExportDocument {
   blocks: Block[];
   /** The front matter title, for the page's own title. */
@@ -201,6 +211,7 @@ function isNoPrint(t: Token): boolean {
 /** A container being exported: its meta, its plain title and its body. */
 interface ContainerCall {
   b: TreeBuilder;
+  messages: Messages;
   meta: ContainerMeta;
   title: string;
   body: () => Block[];
@@ -365,7 +376,7 @@ class TreeBuilder {
 
   private container(open: number, close: number): Step {
     const meta = this.tokens[open].meta as ContainerMeta;
-    const call: ContainerCall = { b: this, meta, title: meta.title ? this.plain(meta.title) : '', body: () => this.blocks(open + 1, close), open };
+    const call: ContainerCall = { b: this, messages: this.m, meta, title: meta.title ? this.plain(meta.title) : '', body: () => this.blocks(open + 1, close), open };
     return { blocks: containerRule(meta.name)(call), next: close + 1 };
   }
 
@@ -405,7 +416,7 @@ const titled = (c: ContainerCall): Block[] => (c.title ? [paragraph([text(c.titl
 
 function callout(c: ContainerCall): Block[] {
   const type = c.meta.name;
-  const typeLabel = c.b.m[`callout.${type}` as MessageKey];
+  const typeLabel = c.messages[`callout.${type}` as MessageKey];
   // A question with lifecycle attributes starts with its state and facts; any other callout is as before.
   const body = () => [...(type === 'question' ? questionFacts(c) : []), ...c.body()];
   if (c.meta.attrs.values.collapsible === undefined) return [{ kind: 'callout', type, title: c.title || typeLabel, blocks: body() }];
@@ -450,7 +461,7 @@ function tagPanel(c: ContainerCall, type: PanelType, kind: string, facts: Inline
 }
 
 const factIf = (value: string | undefined, make: (v: string) => Inline[]): Inline[] => (value ? make(value) : []);
-const dependsFacts = (c: ContainerCall): Inline[] => factIf(c.meta.attrs.values['depends-on'], (v) => [text(label(c.b.m, 'tag.dependsOn', { ids: idText(v) }))]);
+const dependsFacts = (c: ContainerCall): Inline[] => factIf(c.meta.attrs.values['depends-on'], (v) => [text(label(c.messages, 'tag.dependsOn', { ids: idText(v) }))]);
 
 function requirement(c: ContainerCall): Block[] {
   const { values } = c.meta.attrs;
@@ -518,13 +529,13 @@ function evidence(c: ContainerCall): Block[] {
 // Phase 3 (RFC D10, D11)
 
 function nonGoals(c: ContainerCall): Block[] {
-  return tagPanel(c, 'non-goals', c.b.m['nonGoals.label'], []);
+  return tagPanel(c, 'non-goals', c.messages['nonGoals.label'], []);
 }
 
 function example(c: ContainerCall): Block[] {
   const kind = (c.meta.attrs.values.kind ?? '').toLowerCase();
   const known = kind === 'do' || kind === 'dont';
-  return tagPanel(c, 'example', c.b.m['example.label'], [known ? [statusOf(term(c.b.m, 'exampleKind', kind), kind === 'do' ? 'pass' : 'fail')] : []]);
+  return tagPanel(c, 'example', c.messages['example.label'], [known ? [statusOf(term(c.messages, 'exampleKind', kind), kind === 'do' ? 'pass' : 'fail')] : []]);
 }
 
 function limitation(c: ContainerCall): Block[] {
@@ -562,7 +573,7 @@ function decisionLinks(c: ContainerCall): Inline[][] {
 function agent(c: ContainerCall): Block[] {
   const mode = c.b.options.agentBlocks ?? 'collapsed';
   if (mode === 'hidden') return [];
-  const title = withTitle(c.b.m['agent.label'], c.title);
+  const title = withTitle(c.messages['agent.label'], c.title);
   return [mode === 'expanded' ? { kind: 'panel', type: 'agent', title, blocks: c.body() } : { kind: 'expand', title, blocks: c.body() }];
 }
 
@@ -570,12 +581,12 @@ function decision(c: ContainerCall): Block[] {
   const { values } = c.meta.attrs;
   const status = (values.status ?? 'proposed').toLowerCase();
   const facts = joinFacts([
-    [{ kind: 'status', text: term(c.b.m, 'decisionStatus', status), color: DECISION_COLORS.get(status) ?? 'gray' }],
+    [{ kind: 'status', text: term(c.messages, 'decisionStatus', status), color: DECISION_COLORS.get(status) ?? 'gray' }],
     values.date ? [dateOrText(values.date)] : [],
     values.owner ? [text(values.owner)] : [],
     ...decisionLinks(c),
   ]);
-  return [{ kind: 'panel', type: 'decision', title: withTitle(c.b.m['decision.label'], c.title), blocks: [paragraph(facts), ...c.body()] }];
+  return [{ kind: 'panel', type: 'decision', title: withTitle(c.messages['decision.label'], c.title), blocks: [paragraph(facts), ...c.body()] }];
 }
 
 /** A review block, kept with `comments`: a card with its kind, author, date and target. */
@@ -648,7 +659,7 @@ function include(c: ContainerCall): Block[] {
 /** `:::figure`: an anchor for its id, the content, then the numbered caption. */
 function figure(c: ContainerCall): Block[] {
   const { meta } = c;
-  const number = figureLabel(meta.figure ?? new FigureCounter().next(meta.attrs.values.kind), c.b.m);
+  const number = figureLabel(meta.figure ?? new FigureCounter().next(meta.attrs.values.kind), c.messages);
   const caption = meta.title ? c.b.inlineMarkdown(meta.title).map((i) => withMarks(i, { italic: true })) : [];
   // "Figure 1: Caption", "Figure 1" without a caption.
   const content = caption.length ? [text(`${number}:`, { bold: true }), text(' '), ...caption] : [text(number, { bold: true })];
@@ -674,10 +685,10 @@ function withMarks(inline: Inline, marks: Marks): Inline {
 }
 
 const CONTAINERS = new Map<string, (c: ContainerCall) => Block[]>([
-  ['details', (c) => [{ kind: 'expand', title: c.title || c.b.m['details.title'], blocks: c.body() }]],
-  ['tab', (c) => [{ kind: 'expand', title: c.title || c.b.m['tab.title'], blocks: c.body() }]],
+  ['details', (c) => [{ kind: 'expand', title: c.title || c.messages['details.title'], blocks: c.body() }]],
+  ['tab', (c) => [{ kind: 'expand', title: c.title || c.messages['tab.title'], blocks: c.body() }]],
   ['card', (c) => [{ kind: 'panel', type: 'card', title: c.title, blocks: c.body() }]],
-  ['human', (c) => [{ kind: 'panel', type: 'human', title: withTitle(c.b.m['human.label'], c.title), blocks: c.body() }]],
+  ['human', (c) => [{ kind: 'panel', type: 'human', title: withTitle(c.messages['human.label'], c.title), blocks: c.body() }]],
   ['agent', agent],
   ['decision', decision],
   ['comment', review],

@@ -3,7 +3,7 @@ import { suggest } from './util';
 import type { Diagnostic, Severity } from './validate';
 
 /** Every diagnostic code the validator reports, with what it checks. */
-export const RULE_CODES: Record<string, string> = {
+export const RULE_CODES = {
   'frontmatter/invalid': 'YAML front matter does not parse, is not a mapping, or is never closed',
   'frontmatter/version': '`smd` version missing, not a whole number, or newer than this tool knows',
   'frontmatter/unknown-key': 'Non-standard front matter key',
@@ -112,7 +112,10 @@ export const RULE_CODES: Record<string, string> = {
   'views/query': 'A task view\'s `query` is not a valid selector',
   'views/value': 'A task view, or its `sections`, `mandatory`, `optional`, `budget`, `evidence` or `description`, has the wrong type or value',
   'rules/unknown': 'Suppression comment or rule setting names an unknown rule code',
-};
+} as const satisfies Record<string, string>;
+
+/** Typed union of all registered validation rule codes (`t-33`). */
+export type RuleCode = keyof typeof RULE_CODES;
 
 /** What an agent sees when an id names nothing, or more than one block. */
 const SEES_NOTHING = 'An agent reading the view finds this reference with nothing to follow.';

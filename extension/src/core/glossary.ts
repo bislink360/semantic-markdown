@@ -3,6 +3,7 @@ import {
 } from './containers';
 import { findFootnotes } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
+import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
 import { slugify } from './sections';
 import { escapeRegExp } from './util';
 
@@ -186,7 +187,7 @@ interface BlockScan {
 }
 
 const ITEM = /^( {0,3})[-*+][ \t]+(\S.*)$/;
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+const FENCE = CODE_FENCE_OPEN;
 
 const GLOSSARY = 'glossary';
 const isGlossary = (open: { name: string } | undefined) => open?.name === GLOSSARY;
@@ -225,11 +226,11 @@ class GlossaryScanner {
 
   /** Lines of code fences. A fence indented under an item is part of it; any other fence ends the list. */
   private inFence(line: string): boolean {
-    const mark = FENCE.exec(line);
     if (this.fence) {
-      if (mark && closesFence(line, mark[1], this.fence)) this.fence = null;
+      if (closesFence(line, this.fence)) this.fence = null;
       return true;
     }
+    const mark = CODE_FENCE_OPEN.exec(line);
     if (!mark) return false;
     this.fence = mark[1];
     const underItem = !!this.scan?.items.length && /^\s{2,}/.test(line);
@@ -260,10 +261,6 @@ class GlossaryScanner {
     this.glossary.blocks.push([this.scan!.start, last]);
     this.scan = null;
   }
-}
-
-function closesFence(line: string, mark: string, fence: string): boolean {
-  return mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark;
 }
 
 /** One line directly inside a glossary: a new item, a continuation of one, or the end of the list. */
@@ -354,8 +351,7 @@ interface SkipState {
 /** Whether a line is outside the text where terms are used; follows fences, `$$` math and `<!-- … -->`. */
 function skipped(line: string, state: SkipState): boolean {
   if (state.fence) {
-    const mark = FENCE.exec(line);
-    if (mark && closesFence(line, mark[1], state.fence)) state.fence = null;
+    if (closesFence(line, state.fence)) state.fence = null;
     return true;
   }
   if (state.comment) {

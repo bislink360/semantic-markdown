@@ -1,7 +1,5 @@
 import { tableRowLines } from './parse';
-import type { Fix, Severity } from './validate';
-
-type Push = (line: number, column: number, endColumn: number, severity: Severity, code: string, message: string, fix?: Fix) => void;
+import type { Push } from './validationContext';
 
 /** A `|` with no backslash before it: where GFM splits a table row into cells. */
 const BARE_PIPE = /(?<!\\)\|/g;
