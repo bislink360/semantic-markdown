@@ -15,10 +15,12 @@ npm/dist/
 
 # Local planning (not committed)
 ROADMAP.smd
+ROADMAP-archive.smd
+ROADMAP.backup-*.smd
 novelty-analysis.smd
-
-# Local agent that runs the research experiments (research/ is local too)
-.claude/agents/smd-experimenter.md
+agent-view-fixes.smd
+architecture.smd
+editor.smd
 
 # Local SonarQube gate (.claude/skills/sonarqube-scan)
 .scannerwork/
@@ -49,13 +51,3 @@ integrations/tree-sitter-smd/log.html
 
 # GitHub Pages build output (.github/workflows/pages.yml)
 _site/
-
-# Local output and research material (not committed), except the Study 1 corpus and its annotation guide
-output/
-research/*
-!research/data/
-research/data/*
-!research/data/corpus/
-!research/docs/
-research/docs/*
-!research/docs/annotation-guide.smd
