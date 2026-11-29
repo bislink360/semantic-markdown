@@ -559,7 +559,7 @@ The section-read tests pass.
 - **Constraints for agents.** A constraint with `scope=document`, or one above the first heading, binds the whole document. `applies-to` names the blocks or headings it binds. `smd query --constraints` adds the document-wide ones to a result, and `--follow` brings the `applies-to` constraints of each match ([below](#selecting-by-tree-and-graph-smd-query)). An accepted decision with `applies-to` binds what it names in the same way (since 4.1.0). `smd agent --section` and `smd read --section` show the constraints that apply from other sections under "Constraints that apply here" ("Constraints and decisions that apply here" when a linked decision is among them), and the blocks the selected content depends on under "Dependencies of the selected content", including one in another file (`depends-on=other.smd#R1`) that the host may read. A dependency that can't be shown makes the view say it is incomplete: one that is missing, outside what the host may read, or in an `{agent=skip}` section or `:::human` block of its file. `--max-tokens` keeps the sections those need.
 - **Budgets.** `smd agent --max-tokens` keeps a section with an accepted, implemented or verified requirement, or an unvalidated assumption, longer. `--brief` condenses a deprecated requirement to one line, `[requirement R7 (deprecated): Title — omitted, see L12]`.
 - **Catalog.** `smd index` counts the tags each document has under `counts.tags`, as `{"requirement": 3, "constraint": 1}`. Documents without tags have no `tags` key.
-- **Editor.** The outline and workspace symbols list each tag as `R1 — Title` with its state. Typing an id attribute offers the document's ids (requirement ids for `verifies`), and hovering a tag shows its defaults. Go to definition, hover, find references and rename work on block ids as they do on headings ([§13](#13-vs-code-editing-assistance)). The snippets are `requirement` (also `req`), `constraint`, `acceptance` (also `given`), `assumption` and `evidence`.
+- **Editor.** The outline and workspace symbols list each tag as `R1 — Title` with its state. Typing an id attribute offers the document's ids (requirement ids for `verifies`), and hovering a tag shows its defaults. Go to definition, hover, find references and rename work on block ids as they do on headings ([§13](#13-vs-code-editing-assistance)), and hovering an id lists the evidence that supports or contradicts it. The snippets are `requirement` (also `req`), `constraint`, `acceptance` (also `given`), `assumption` and `evidence`.
 - **Other documents.** An id attribute or `:ref` names a block of another document with its path, `verifies=spec.smd#R1` or `:ref[spec.smd#R1]`, so a test plan can verify the requirements of a separate spec. The path is relative to the document, to a `.smd` or `.md` file. `smd validate` checks it as it checks links: `link/missing-file` when the file does not exist, then `ref/unknown` (`figure/unknown-ref` for `:ref`) when no block there has the id, with a fix to the closest one, and `ref/ambiguous` when two do. The preview links it to that document as written, the agent view shows `spec.smd#R1` and `smd to-md` writes `[spec.smd#R1](spec.smd#R1)`. `smd trace` and `smd query --follow` follow it to the other document when it is among the files given.
 - **Validation.** A requirement or acceptance block without an id warns, and the fix adds the next free id in the document's own pattern (`R4` after `R3`). The other checks are in [§15](#15-validation-and-quick-fixes).
 - **Templates.** `spec` and `prd` write their requirements, acceptance criteria and constraints with these blocks ([§18](#18-templates)).
@@ -629,9 +629,11 @@ A checked task says someone did the work, an acceptance criterion says how to ch
 
 ```bash
 smd trace docs/spec.smd
-smd trace docs/ --uncovered      # only requirements no acceptance criterion covers
+smd trace docs/ --uncovered      # only requirements no acceptance criterion covers; exit code 1 when it lists any
 smd trace docs/ --json
 ```
+
+`--uncovered` works as a CI gate: it exits 1 when it lists a requirement and 0 when every requirement has an acceptance criterion, with `--json` too. A plain `smd trace` only reports and always exits 0.
 
 ```text
 docs/spec.smd:14  R1  Section reads keep applicable instructions
@@ -1125,7 +1127,7 @@ An `:::agent` block inside a section marked `{agent=skip}` is omitted with the s
 |---|---|
 | Syntax highlighting | Blocks, attributes, directives, math and front matter |
 | Completions | After `:::` (blocks, with snippets for tabs/columns), `:` (directives), `{` (attributes), `=` (allowed values: colors, statuses, HTTP methods…), front matter keys and values, Mermaid types, front matter names with their values after `{{`. In links (`](…`, `[label]: …`), `related:` entries, `file="…"` embeds and `:::include{file="…"}`: relative files and folders, then after `#` the headings and ids of this or the linked document |
-| Hover | Documentation for blocks and directives; the definition of a glossary term; the value of a `{{variable}}`; on an id in `verifies=R1`, `:ref[R1]` or `:depends[R1]`, the block it names (kind, attributes, title and the first lines of its body), here or in another document |
+| Hover | Documentation for blocks and directives; the definition of a glossary term; the value of a `{{variable}}`; on an id in `verifies=R1`, `:ref[R1]` or `:depends[R1]`, the block it names (kind, attributes, title and the first lines of its body), here or in another document, then the evidence in that document that supports or contradicts it (up to five records, each with its method, result, author and date, and `OUTDATED` when the block changed after the record was made) |
 | Color picker | Swatches next to `color=`, `bg=`, `border=`, `accent:` |
 | Outline & folding | Headings in the Outline view; fold blocks, code and front matter |
 | Go to definition | `F12` or `Ctrl+Click` on `#anchor`, `other.smd#anchor`, a relative file, a `related:` entry or a `[text][label]` reference jumps to the heading, `{#id}` block, file or definition. On an id in an id attribute (`verifies=R1,R2`, `depends-on=`, `applies-to=`, `supports=`, `supersedes=`, `for=`…), in `:ref[R1]` or in a task's `:depends[R1]`, it jumps to the block with that id, in another document for `spec.smd#R1`. An id two blocks give lists both |
@@ -1645,7 +1647,7 @@ Options that take a value also take it as `--name=value`. An option the command 
 | Code | Meaning |
 |---|---|
 | `0` | Done, or nothing to report |
-| `1` | Problems found (validation errors, `--strict` warnings, `fmt --check` or `migrate --check` changes, `diff --exit-code` changes, a query with no match), or an unexpected error, printed as one line `smd: <message>` (`SMD_DEBUG=1` adds the stack) |
+| `1` | Problems found (validation errors, `--strict` warnings, `fmt --check` or `migrate --check` changes, `diff --exit-code` changes, a query with no match, `trace --uncovered` listing a requirement), or an unexpected error, printed as one line `smd: <message>` (`SMD_DEBUG=1` adds the stack) |
 | `2` | Usage error: an unknown command, a missing or wrong argument, a file argument that is missing or is a folder, or a path given to `smd validate` that doesn't exist |
 
 Machine output (`--json`, `--format github`, CSV) goes to stdout and messages go to stderr, whatever the exit code.
@@ -1783,7 +1785,7 @@ Cursor, VS Code and Claude Desktop settings: [reference/agents.md](agents.md#mcp
 | Quick fixes (the `fix` of each problem that has one) | `textDocument/codeAction` |
 | Outline: headings as a tree, decisions, risks and APIs in their section | `textDocument/documentSymbol` |
 | Symbol search across the workspace's `.smd` files | `workspace/symbol` |
-| Hover: blocks, inline directives, link and embed previews, and the block an id names | `textDocument/hover` |
+| Hover: blocks, inline directives, link and embed previews, and the block an id names with its evidence | `textDocument/hover` |
 | Completion: blocks, attributes, front matter, directives, languages, link paths and anchors | `textDocument/completion` |
 | Go to definition for links, anchors and block ids (`verifies=R1`, `:ref[spec.smd#R1]`) | `textDocument/definition` |
 | Find references for headings and block ids across the workspace's `.smd` files | `textDocument/references` |

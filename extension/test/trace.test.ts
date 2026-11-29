@@ -249,3 +249,31 @@ test('AF26: smd trace prints the columns and the counts, --json the structure, -
   assert.match(run('req.smd', '--uncovered').stdout, /^req\.smd:\d+ {2}R2 /);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('R55, AC16: smd trace --uncovered exits 1 when it lists a requirement, in text and JSON, and a plain run stays 0', { skip: !fs.existsSync(cli) && 'run npm run build first' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smd-trace-gate-'));
+  fs.writeFileSync(path.join(dir, 'open.smd'), `${V2}:::requirement{#R1}\nNo criterion verifies this.\n:::\n`);
+  fs.writeFileSync(path.join(dir, 'covered.smd'), `${V2}:::requirement{#R1}\nA thing.\n\n:::acceptance{#AC1}\nGiven a, when b, then c.\n:::\n:::\n`);
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, 'trace', ...args], { encoding: 'utf8', cwd: dir });
+
+  const open = run('open.smd', '--uncovered');
+  assert.equal(open.status, 1);
+  assert.match(open.stdout, /^open\.smd:\d+ {2}R1 /);
+  const asJson = run('open.smd', '--uncovered', '--json');
+  assert.equal(asJson.status, 1);
+  assert.deepEqual(JSON.parse(asJson.stdout).requirements.map((r: { id: string }) => r.id), ['R1']);
+
+  // Nothing to list: the gate passes and the counts still print.
+  const covered = run('covered.smd', '--uncovered');
+  assert.equal(covered.status, 0);
+  assert.match(covered.stdout, /Requirements: 1\. Covered by acceptance criteria: 1 of 1\./);
+  assert.equal(run('covered.smd', '--uncovered', '--json').status, 0);
+
+  // Several documents: one uncovered requirement is enough to fail.
+  assert.equal(run('open.smd', 'covered.smd', '--uncovered').status, 1);
+
+  // Without --uncovered the command reports and never gates, uncovered requirements or not.
+  assert.equal(run('open.smd').status, 0);
+  assert.equal(run('open.smd', '--json').status, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
