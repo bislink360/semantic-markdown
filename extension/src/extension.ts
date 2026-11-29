@@ -15,7 +15,6 @@ import { registerDocxExport } from './docxExport';
 import { registerPdfExport } from './pdfExport';
 import { migrationPlan } from './core/migrate';
 import { migrationEdit, migrationReport, migrationSummary, planCounts } from './migrateReport';
-import { oldExtensionIsActive } from './renamed';
 import { registerStudy, stopStudy } from './study/session';
 
 const APPLY = 'Apply';
@@ -29,8 +28,6 @@ export interface SmdExtensionApi {
 }
 
 export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
-  // The old Styled Markdown extension registers the same commands: stay idle until it is uninstalled.
-  if (oldExtensionIsActive()) return { extendMarkdownIt: (md) => md };
   const previews = new PreviewManager(context);
   const diagnostics = registerLanguageFeatures(context);
   registerAgentView(context);

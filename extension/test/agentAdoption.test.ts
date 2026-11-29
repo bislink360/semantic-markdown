@@ -65,11 +65,6 @@ test('agent setup: MCP config per agent, merged into existing files', () => {
   assert.equal(mergeMcpConfig(merged, spec), merged, 'idempotent');
   assert.throws(() => mergeMcpConfig('{ // comment\n}', spec), McpConfigError);
   assert.throws(() => mergeMcpConfig('{"mcpServers": []}', spec), McpConfigError);
-  // A pre-3.0 "styled-markdown" entry that runs the bundled CLI is replaced; one that runs something else stays.
-  const legacy = JSON.stringify({ mcpServers: { 'styled-markdown': { command: 'node', args: ['.claude/skills/styled-markdown-reader/scripts/smd.cjs', 'mcp'] } } });
-  assert.deepEqual(Object.keys(JSON.parse(mergeMcpConfig(legacy, spec)).mcpServers), ['semantic-markdown']);
-  const foreign = JSON.stringify({ mcpServers: { 'styled-markdown': { command: 'my-server' } } });
-  assert.deepEqual(Object.keys(JSON.parse(mergeMcpConfig(foreign, spec)).mcpServers), ['styled-markdown', 'semantic-markdown']);
 });
 
 // MCP: a root folder with documents.

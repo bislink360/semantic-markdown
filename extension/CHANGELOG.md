@@ -14,6 +14,9 @@ The agent view states only what the author wrote. The release that ships this is
 - **New `id/grammar` error** for an id with a character the grammar rejects. It names the character, the construct and the rule, where before a container or heading got "Malformed attribute list" and a task kept the `{#…}` as text.
 - **A task's `:depends[id]` that names nothing is `ref/unknown`**, as an id attribute is. Before, only the agent view reported it.
 
+### Removed
+- **The Styled Markdown (before 3.0) clean-up is gone.** The extension no longer stays idle while the old `bislink360.styled-markdown` 2.x extension is enabled. `smd skills install` no longer removes `styled-markdown-*` skill folders, `styled-markdown.mdc` or `styled-markdown.instructions.md`, and no longer replaces a `<!-- styled-markdown:start -->` section in `AGENTS.md`. `smd init --agent` no longer drops a `styled-markdown` MCP entry. Anyone still moving from Styled Markdown removes those by hand, as [Moving from Styled Markdown](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#moving-from-styled-markdown) says. The MkDocs `styled-markdown` plugin name and the Obsidian and JetBrains plugin IDs stay as they are.
+
 ## 6.0.0 — 2026-11-21
 
 Three breaking changes, all in what agents receive, each with its migration below and in [Upgrading to 6.0](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#upgrading-to-60). Documents, the spec version and the supported Node.js and VS Code versions stay the same.
