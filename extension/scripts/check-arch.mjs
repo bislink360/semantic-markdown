@@ -8,8 +8,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src');
 
 // Ratchet baseline for runtime-value Strongly Connected Component file count in src/.
-// Lower this as cycles are removed; target is 0 in Phase 3 (#ph3-1).
-const MAX_RUNTIME_SCC_FILES = 31;
+// Locked at 0 in Phase 3 (#ph3-1) after breaking the 31-file core/ cycle.
+const MAX_RUNTIME_SCC_FILES = 0;
 
 const NODE_BUILTINS = new Set([
   'assert', 'buffer', 'child_process', 'crypto', 'dns', 'events', 'fs', 'http', 'https',
@@ -106,6 +106,17 @@ function findSCCs(graph) {
 
 const sccs = findSCCs(runtimeGraph);
 const cyclicFiles = sccs.reduce((sum, c) => sum + c.length, 0);
+
+if (process.argv.includes('--verbose')) {
+  for (const c of sccs) {
+    const cset = new Set(c);
+    console.log(`SCC (${c.length}):`);
+    for (const f of c) {
+      const inner = (runtimeGraph.get(f) || []).filter((d) => cset.has(d));
+      console.log(`  ${f} -> ${inner.join(', ')}`);
+    }
+  }
+}
 
 if (cyclicFiles > MAX_RUNTIME_SCC_FILES) {
   violations.push(`Runtime import cycle regression: ${cyclicFiles} files in SCCs (limit: ${MAX_RUNTIME_SCC_FILES}).`);

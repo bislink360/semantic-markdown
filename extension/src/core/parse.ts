@@ -1,4 +1,4 @@
-import type MarkdownIt from 'markdown-it';
+import MarkdownIt from 'markdown-it';
 import type { StateInline, Token } from 'markdown-it';
 import { alertOf } from './alerts';
 import { closesDisplayMath, displayMathOpener, isKnownContainer } from './containers';
@@ -6,7 +6,9 @@ import { FigureCounter, figureTargets, type Figure } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
 import { acceptAnyFootnote, mathInline, type ContainerMeta, type TaskBoxMeta } from './markdownItRules';
-import { createMarkdownIt, type Env, type Heading, type ResolvedOptions } from './render';
+import {
+  baseSmdContext, createMarkdownItWithContext, titleMarkdown, type Env, type Heading, type ResolvedOptions,
+} from './markdownItFactory';
 import { CONTAINERS } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { shownValues, type Variables } from './variables';
@@ -162,10 +164,11 @@ function documentVariablesOf(lines: string[], fm: { data: Record<string, unknown
 
 const OPTIONS: ResolvedOptions = { allowHtml: true, agentBlocks: 'collapsed', reviewBlocks: 'shown', readFile: undefined, today: '' };
 let md: MarkdownIt | undefined;
-const parser = () => (md ??= recordingInlineItems(recordingInlineMath(recordingDefinitions(inPlaceFootnotes(createMarkdownIt(OPTIONS))))));
+const parser = () => (md ??= recordingInlineMath(recordingDefinitions(inPlaceFootnotes(createMarkdownItWithContext(OPTIONS, baseSmdContext({
+  onInlineItem: recordInlineItem,
+}))))));
 /** Container titles render as inline Markdown with raw HTML off (see renderContainer). */
-let titleMd: MarkdownIt | undefined;
-const titleParser = () => (titleMd ??= createMarkdownIt({ allowHtml: false }));
+const titleParser = () => titleMarkdown();
 /** The containers whose title renders, taken from the vocabulary so the two cannot drift (spec §3). */
 const TITLED = new Set<string>(Object.entries(CONTAINERS).filter(([, def]) => def.title).map(([name]) => name));
 /** Whether a container renders its title: the ones above, and unknown containers (spec §3). */
@@ -182,29 +185,13 @@ type ItemsByText = Map<string, Array<[number, number]>>;
 
 type ParseEnv = Env & { definitions: Definition[]; inlineMath?: InlineMath[]; inlineItems?: ItemsByText };
 
-/** The inline rules whose items the line-based views convert (see InlineItem). */
-const ITEM_RULES = new Set(['smd_directive', 'smd_span', 'smd_mark']);
-
-/**
- * Wrap the rules of inline directives, styled spans and marks so each item they accept over a line break is recorded
- * with its columns in the text being parsed, for an env that asks (see parseRange).
- */
-function recordingInlineItems(instance: MarkdownIt): MarkdownIt {
-  const rules = (instance.inline.ruler as unknown as { __rules__: Array<{ name: string; fn: (state: StateInline, silent: boolean) => boolean }> }).__rules__;
-  for (const { name, fn } of rules.filter((r) => ITEM_RULES.has(r.name))) {
-    instance.inline.ruler.at(name, (state, silent) => {
-      const start = state.pos;
-      const accepted = fn(state, silent);
-      const found = (state.env as ParseEnv).inlineItems;
-      if (accepted && !silent && found && state.src.slice(start, state.pos).includes('\n')) {
-        const items = found.get(state.src) ?? [];
-        if (!items.some(([s, e]) => s === start && e === state.pos)) items.push([start, state.pos]);
-        found.set(state.src, items);
-      }
-      return accepted;
-    });
-  }
-  return instance;
+/** Record an inline directive, styled span or mark accepted over a line break (invoked via SmdContext.onInlineItem). */
+function recordInlineItem(state: StateInline, start: number, end: number): void {
+  const found = (state.env as ParseEnv).inlineItems;
+  if (!found || !state.src.slice(start, end).includes('\n')) return;
+  const items = found.get(state.src) ?? [];
+  if (!items.some(([s, e]) => s === start && e === end)) items.push([start, end]);
+  found.set(state.src, items);
 }
 
 /** Wrap the inline math rule so every `$…$` it accepts is recorded with its columns, for an env that asks (see inlineMathSpans). */
@@ -220,12 +207,13 @@ function recordingInlineMath(instance: MarkdownIt): MarkdownIt {
 
 /**
  * Wrap the reference rule so every definition markdown-it accepts is recorded with its line, including
- * ones inside containers, lists or quotes. (A label that is already known is not stored again, so the
- * references object alone can't say where definitions are.)
+ * ones inside containers, lists or quotes. Uses markdown-it's public Ruler.enableOnly/getRules API
+ * instead of touching private `__rules__` internals.
  */
 function recordingDefinitions(instance: MarkdownIt): MarkdownIt {
-  const rules = (instance.block.ruler as unknown as { __rules__: Array<{ name: string; fn: (...args: unknown[]) => boolean }> }).__rules__;
-  const rule = rules.find((r) => r.name === 'reference')!.fn;
+  const probe = new MarkdownIt();
+  probe.block.ruler.enableOnly('reference');
+  const [rule] = probe.block.ruler.getRules('');
   instance.block.ruler.at('reference', (state, startLine, endLine, silent) => {
     const accepted = rule(state, startLine, endLine, silent);
     if (accepted && !silent) {

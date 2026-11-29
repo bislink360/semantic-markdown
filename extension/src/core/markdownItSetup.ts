@@ -1,5 +1,6 @@
 import type MarkdownIt from 'markdown-it';
-import type { StateCore, Token } from 'markdown-it';
+import type { StateCore, StateInline, Token } from 'markdown-it';
+import type { ReviewItem } from './review';
 import { alertOf, githubAlerts } from './alerts';
 import { escapeHtml } from './attrs';
 import {
@@ -51,6 +52,10 @@ export interface SmdContext {
   title(text: string, env: unknown): string;
   /** The computed grid of `:::risk-matrix` for a document's source, labelled with `messages`; left out when absent. */
   riskMatrix?: (source: string, messages: Messages) => string;
+  /** Reads a document's review items (targets, revisions, staleness); left out for standalone markdown-it hosts. */
+  reviewItems?: (source: string) => ReviewItem[];
+  /** Optional hook called whenever `smd_span`, `smd_mark`, or `smd_directive` accepts a non-silent inline match. */
+  onInlineItem?: (state: StateInline, start: number, end: number) => void;
   /** The `data-line` attributes are the plugin's own (sourceLines), so code frames may move them. */
   ownLines: boolean;
   /** Front matter variables are on: `{{name}}` in directive content is replaced too. */
@@ -258,9 +263,19 @@ function addFootnotes(md: MarkdownIt, ctx: SmdContext): void {
 }
 
 function addInline(md: MarkdownIt, features: SmdFeatures, ctx: SmdContext): void {
-  if (features.attributes) md.inline.ruler.before('link', 'smd_span', styledSpan);
-  if (features.directives) addDirectives(md, ctx);
-  if (features.mark) md.inline.ruler.before('emphasis', 'smd_mark', mark);
+  const wrap = (rule: (state: StateInline, silent: boolean) => boolean) => {
+    const onItem = ctx.onInlineItem;
+    if (!onItem) return rule;
+    return (state: StateInline, silent: boolean) => {
+      const start = state.pos;
+      const accepted = rule(state, silent);
+      if (accepted && !silent) onItem(state, start, state.pos);
+      return accepted;
+    };
+  };
+  if (features.attributes) md.inline.ruler.before('link', 'smd_span', wrap(styledSpan));
+  if (features.directives) addDirectives(md, ctx, wrap);
+  if (features.mark) md.inline.ruler.before('emphasis', 'smd_mark', wrap(mark));
   if (features.math) md.inline.ruler.after('escape', 'smd_math_inline', mathInline);
   if (features.variables) addVariables(md);
 }
@@ -271,8 +286,12 @@ function addVariables(md: MarkdownIt): void {
   md.renderer.rules.smd_variable = (tokens, idx) => escapeHtml(tokens[idx].content);
 }
 
-function addDirectives(md: MarkdownIt, ctx: SmdContext): void {
-  md.inline.ruler.before('emphasis', 'smd_directive', (state, silent) => inlineDirective(state, silent, ctx));
+function addDirectives(
+  md: MarkdownIt,
+  ctx: SmdContext,
+  wrap: (rule: (state: StateInline, silent: boolean) => boolean) => (state: StateInline, silent: boolean) => boolean,
+): void {
+  md.inline.ruler.before('emphasis', 'smd_directive', wrap((state, silent) => inlineDirective(state, silent, ctx)));
   md.renderer.rules.smd_ref = (tokens, idx, _opts, env) => {
     const id = (tokens[idx].meta as { id: string }).id;
     return renderRef(id, envFigures(env).get(id), ctx.messages(env), envBlockIds(env).get(id));

@@ -1,7 +1,7 @@
 import { findAttrsEnd } from './attrs';
 import { CONTAINER_OPEN } from './containers';
 import { idOwners, parseSmd } from './parse';
-import { dueState } from './render';
+import { dueState } from './markdownItHtml';
 import {
   answeredQuestions, blocksById, enclosing, hasAnswer, listed, mayHoldTags, questionStatus, SETTLED_REQUIREMENT, tagBlocks, tagValue,
   verifiesOf, type TagBlock,

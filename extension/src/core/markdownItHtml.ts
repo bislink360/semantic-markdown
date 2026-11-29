@@ -15,7 +15,7 @@ import { progressState, type ProgressState, type TaskCount } from './progress';
 import { quoteCite } from './quote';
 import { CALLOUT_TYPES, idList, STATUS_VALUES } from './spec';
 import type { ReviewItem } from './review';
-import { CLOSED_STATES, hasReviewBlocks, readReviewItems, type ReviewType } from './reviewKinds';
+import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 import type { SpecEnv } from './specVersion';
 import type { SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
@@ -226,11 +226,13 @@ function decisionOpen(c: ContainerView): string {
 }
 
 /** The review items of the last document rendered, by opening line (the env's source is the whole document). */
-let reviewCache: { source: string; items: ReadonlyMap<number, ReviewItem> } | undefined;
+let reviewCache: { source: string; reader: (source: string) => ReviewItem[]; items: ReadonlyMap<number, ReviewItem> } | undefined;
 
-function reviewItemAt(source: string | undefined, line: number): ReviewItem | undefined {
-  if (!source || !hasReviewBlocks(source)) return undefined;
-  if (reviewCache?.source !== source) reviewCache = { source, items: new Map(readReviewItems(source).map((r) => [r.line, r])) };
+function reviewItemAt(source: string | undefined, line: number, reader: ((source: string) => ReviewItem[]) | undefined): ReviewItem | undefined {
+  if (!source || !reader || !hasReviewBlocks(source)) return undefined;
+  if (reviewCache?.source !== source || reviewCache.reader !== reader) {
+    reviewCache = { source, reader, items: new Map(reader(source).map((r) => [r.line, r])) };
+  }
   return reviewCache.items.get(line);
 }
 
@@ -243,7 +245,7 @@ function reviewOpen(c: ContainerView): string {
   const { values } = c.attrs;
   const { m } = c;
   const line = Number(/\d+/.exec(c.dataLine)?.[0] ?? -1);
-  const item = reviewItemAt(c.env?.source, line);
+  const item = reviewItemAt(c.env?.source, line, c.ctx.reviewItems);
   const status = (item?.status ?? values.status ?? 'open').toLowerCase();
   const closed = CLOSED_STATES[type].includes(status);
   const kind = (values.kind ?? 'remark').toLowerCase();

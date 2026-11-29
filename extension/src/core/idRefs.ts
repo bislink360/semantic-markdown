@@ -1,4 +1,3 @@
-import { encodeAnchor } from './anchors';
 import { findAttrsEnd, lexAttrItems } from './attrs';
 import { CONTAINER_OPEN } from './containers';
 import { evidenceRecords } from './evidence';
@@ -6,7 +5,7 @@ import { findRefs } from './figures';
 import { parseFrontMatter } from './frontmatter';
 import { splitIdRef } from './idTarget';
 import { resolveId } from './ids';
-import { findLinks, splitTarget } from './links';
+import { encodeAnchor, findLinks, splitTarget } from './links';
 import { idOwners, parseSmd } from './parse';
 import { tagBlocks } from './semanticTags';
 import { ID_ATTRIBUTES } from './spec';

@@ -1,6 +1,6 @@
 import { CONTAINER_OPEN, parseContainerInfo } from './containers';
 import { idOwners, parseSmd } from './parse';
-import { documentBlocks } from './query';
+import { documentBlocks } from './documentBlocks';
 import { REVIEW_CONTAINERS } from './reviewKinds';
 import { sha256Hex } from './sha256';
 import { stripTrailingHashes } from './util';

@@ -31,7 +31,7 @@ import { openTaskLines, scanTasks } from './taskLines';
 import { dependsOnLine } from './codeSpans';
 import { isUnknownValue, progressBasis } from './progress';
 import { evidenceRecords, isAcceptance, recordName, supportFor, verifies, type EvidenceRecord } from './evidence';
-import { documentBlocks } from './query';
+import { documentBlocks } from './documentBlocks';
 import { checkTablePipes } from './tableCheck';
 import { hasAccTitle, mermaidTitle } from './mermaid';
 import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from './sections';

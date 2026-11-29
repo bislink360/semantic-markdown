@@ -324,3 +324,10 @@ export function anchorTargets(text: string): AnchorTarget[] {
   }
   return targets;
 }
+
+/** The replacement for an anchor as written: percent-encoded if the original was. */
+export function encodeAnchor(raw: string, slug: string): string {
+  let decoded = raw;
+  try { decoded = decodeURIComponent(raw); } catch { /* keep as written */ }
+  return decoded === raw ? slug : encodeURIComponent(slug);
+}

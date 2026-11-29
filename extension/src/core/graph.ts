@@ -1,4 +1,6 @@
-import { agentViewRanges, estimateTokens } from './agentView';
+import { agentViewRanges } from './agentViewTransform';
+import { documentBlocks, type DocumentBlock } from './documentBlocks';
+import { estimateTokens } from './inlineText';
 import { parseFrontMatter } from './frontmatter';
 import { refDirective } from './figures';
 import { splitIdRef } from './idTarget';
@@ -7,7 +9,6 @@ import { includeRequest } from './include';
 import { findLinks, splitTarget } from './links';
 import { idOwners, parseSmd, withParses, type IdBlock } from './parse';
 import { normalizePath, resolvePath } from './paths';
-import { documentBlocks, type DocumentBlock } from './query';
 import { findSection, sectionsOf } from './sections';
 import { EDGE_KINDS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';

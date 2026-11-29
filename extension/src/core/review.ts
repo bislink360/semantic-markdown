@@ -2,7 +2,7 @@ import { removeContainerAttr, setContainerAttr } from './attrEdit';
 import { CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
 import { quote } from './format';
 import { parseFrontMatter } from './frontmatter';
-import { documentBlocks, type DocumentBlock } from './query';
+import { documentBlocks, type DocumentBlock } from './documentBlocks';
 import { blockRevision, REVIEW_CONTAINERS, type BlockRevision } from './revision';
 import { CONTAINERS, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
@@ -14,7 +14,7 @@ import { specVersion, type SpecVersion } from './specVersion';
  * accepted suggestion replaces), keeps every line ending as it was, and never formats. Browser-safe.
  */
 
-import { CLOSED_STATES, hasReviewBlocks, setReviewReader, type ReviewType } from './reviewKinds';
+import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 
 export { CLOSED_STATES, hasReviewBlocks, type ReviewType };
 
@@ -626,5 +626,3 @@ export function isReviewOpening(line: string): boolean {
   const m = CONTAINER_OPEN.exec(line);
   return !!m && REVIEW_CONTAINERS.includes(m[3].toLowerCase());
 }
-
-setReviewReader(reviewItems);
