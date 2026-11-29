@@ -810,6 +810,16 @@
           ],
           "description": "The :::include section matches no heading in the file"
         },
+        "id/grammar": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "An `{#id}` on a container, figure, heading, task or span has a character the id grammar rejects (spec §5.3), so it gives no id"
+        },
         "id/duplicate": {
           "enum": [
             "off",
@@ -938,7 +948,7 @@
             "info",
             "hint"
           ],
-          "description": "An id attribute (verifies, applies-to) names an id no block of this document (or of the document other.smd#R1 names) gives"
+          "description": "An id attribute (`verifies`, `applies-to`) or a task `:depends[id]` names an id no block of this document (or of the document `other.smd#R1` names) gives"
         },
         "ref/ambiguous": {
           "enum": [

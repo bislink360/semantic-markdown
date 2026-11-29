@@ -96,7 +96,7 @@ Every prerequisite or target the view cannot add is listed in the unsatisfied se
 
 ### L4 Status fidelity {#l4}
 
-Every typed block in a view carries the lifecycle status it has in the source, and defaults that change meaning are written out, for example `status="proposed"` on a requirement with no status and `level="must"` on a constraint. A decision that another supersedes is shown with a computed `superseded-by`. The law is about the literal label. Whether the label is true, and which decision is in force, is outside it.
+Every typed block in a view carries the lifecycle status it has in the source, as written. A value the source does not write is not printed: a requirement with no status shows none, and what an absent attribute means is declared once in the block registry and explained in the reader reference (since the view fidelity rules, which replaced the written-out defaults). A decision that another supersedes is shown with a computed `superseded-by`. The law is about the literal label. Whether the label is true, and which decision is in force, is outside it.
 
 ### L5 Overflow {#l5}
 

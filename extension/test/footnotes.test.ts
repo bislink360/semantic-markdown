@@ -138,7 +138,7 @@ test('validation: footnote/undefined, footnote/unused and footnote/duplicate', (
   assert.deepEqual(codes('A[^1][^2].\n\n[^1]: The note.\n[^2]: Note\n'), [], 'no link/undefined-reference or link/missing-file');
   assert.deepEqual(codes(corpus), []);
   // Footnote ids are link targets, as rendered.
-  assert.deepEqual(codes('A[^a] [back](#fnref-1) [note](#fn-1) [gone](#fn-2).\n\n[^a]: A.\n'), ['0:link/missing-anchor:warning']);
+  assert.deepEqual(codes('A[^a] [back](#fnref-1) [note](#fn-1) [gone](#fn-2).\n\n[^a]: A.\n'), ['0:link/missing-anchor:error']);
   assert.deepEqual(validateSmd(corpus, { rules: { 'footnote/*': 'off' } }), []);
 });
 

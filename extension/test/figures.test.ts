@@ -155,7 +155,7 @@ test('figures: to-md keeps an anchor, the content and a bold numbered caption; r
 test('figures: validation reports duplicate ids and unknown references, with a fix for a close id', () => {
   const src = ':::figure{#fig-checkout}\nx\n:::\n\n:::figure{.a #fig-checkout}\ny\n:::\n\nSee :ref[fig-chekout] and :ref[other] and `:ref[code]`.\n';
   const diagnostics = validateSmd(src);
-  assert.deepEqual(codes(diagnostics), ['4:figure/duplicate-id:warning', '8:figure/unknown-ref:warning', '8:figure/unknown-ref:warning']);
+  assert.deepEqual(codes(diagnostics), ['4:figure/duplicate-id:error', '8:figure/unknown-ref:error', '8:figure/unknown-ref:error']);
   const [duplicate, typo, other] = diagnostics;
   assert.deepEqual([duplicate.column, duplicate.endColumn], [13, 26]);
   assert.match(duplicate.message, /line 1 already has the id "fig-checkout"/);

@@ -52,7 +52,7 @@ const count = (text: string, word: string) => text.split(word).length - 1;
 test('R25: a scope=document constraint is in every section view, in full and with its line', () => {
   for (const section of ['Refunds', 'Elsewhere', 'People']) {
     const text = head(view([section]).text);
-    assert.match(text, new RegExp(`^<constraint id="C1" scope="document" level="must"> Stay in the workspace \\[L${lineOf(':::constraint{#C1 scope=document} Stay in the workspace')}\\]\\nDOC_BODY\\n</constraint>`, 'm'));
+    assert.match(text, new RegExp(`^<constraint id="C1" scope="document"> Stay in the workspace \\[L${lineOf(':::constraint{#C1 scope=document} Stay in the workspace')}\\]\\nDOC_BODY\\n</constraint>`, 'm'));
   }
   assert.doesNotMatch(head(view(['Overview']).text), /DOC_BODY/, 'shown in place in its own section');
   assert.equal(count(view(['Overview']).text, 'DOC_BODY'), 1);
@@ -60,13 +60,13 @@ test('R25: a scope=document constraint is in every section view, in full and wit
 
 test('R25: a scope=document constraint in an included file applies to the including document', () => {
   const text = head(view(['Refunds']).text);
-  assert.match(text, /<included file="global.smd">\n<constraint id="CG" scope="document" level="must"> Included document rule \[L5\]\nGLOBAL_BODY\n<\/constraint>\n<\/included>/);
+  assert.match(text, /<included file="global.smd">\n<constraint id="CG" scope="document"> Included document rule \[L5\]\nGLOBAL_BODY\n<\/constraint>\n<\/included>/);
 });
 
 test('R26/AC7: a section constraint applies to its section and subsections, also from an include, and not elsewhere', () => {
   const refunds = head(view(['Refunds']).text);
-  assert.match(refunds, /<constraint id="C2" level="must"> Payments only \[L\d+\]\nPAY_BODY/);
-  assert.match(refunds, /<included file="rules.smd">\n<constraint id="C9" level="must"> Refunds go through the ledger \[L5\]\nLEDGER_BODY/);
+  assert.match(refunds, /<constraint id="C2"> Payments only \[L\d+\]\nPAY_BODY/);
+  assert.match(refunds, /<included file="rules.smd">\n<constraint id="C9"> Refunds go through the ledger \[L5\]\nLEDGER_BODY/);
   const elsewhere = view(['Elsewhere']).text;
   assert.doesNotMatch(elsewhere, /PAY_BODY|LEDGER_BODY/);
   const payments = view(['Payments']).text;
@@ -78,7 +78,7 @@ test('R26/AC7: a section constraint applies to its section and subsections, also
 test('R27/AC8: applies-to brings a constraint into views that show its target block or part of its target section', () => {
   const refunds = head(view(['Refunds']).text);
   assert.match(refunds, /<constraint id="C3" applies-to="R1" level="should"> Refunds are logged \[L\d+\]\nAPPLIES_BODY/);
-  assert.match(refunds, /<constraint id="C4" applies-to="payments" level="must"> Payments heading rule/);
+  assert.match(refunds, /<constraint id="C4" applies-to="payments"> Payments heading rule/);
   const overview = view(['Overview']).text;
   assert.doesNotMatch(overview, /APPLIES_BODY|HEADING_BODY/);
   assert.deepEqual(view(['Refunds']).mandatory?.constraints.map((c) => [c.id, c.applies]),
@@ -86,7 +86,7 @@ test('R27/AC8: applies-to brings a constraint into views that show its target bl
 });
 
 test('R26: a scope=section constraint above the first heading applies to every view', () => {
-  for (const section of ['Overview', 'Refunds', 'People']) assert.match(head(view([section]).text), /^<constraint id="C0" level="must"> Above the first heading \[L\d+\]\nTOP_BODY/m);
+  for (const section of ['Overview', 'Refunds', 'People']) assert.match(head(view([section]).text), /^<constraint id="C0"> Above the first heading \[L\d+\]\nTOP_BODY/m);
 });
 
 test('AF13: constraints in {agent=skip} sections and :::human blocks never appear', () => {
@@ -168,9 +168,9 @@ const DEPS = [
 test('AF15: a section view adds the dependency closure of what it shows, with line refs', () => {
   const r = agentView(DEPS, { sections: ['Work'], file: 'deps.smd' });
   const deps = /Dependencies of the selected content:\n([\s\S]*?)\n\n/.exec(r.text)?.[1] ?? '';
-  assert.match(deps, /^<requirement id="R2" status="proposed" depends-on="R3"> Ledger exists \[L16\]\nR2_BODY/m);
-  assert.match(deps, /^<requirement id="R3" status="proposed" depends-on="R1"> Cycle back \[L20\]\nR3_BODY/m);
-  assert.match(deps, /^<requirement id="R4" status="proposed"> Task target \[L24\]\nR4_BODY/m);
+  assert.match(deps, /^<requirement id="R2" depends-on="R3"> Ledger exists \[L16\]\nR2_BODY/m);
+  assert.match(deps, /^<requirement id="R3" depends-on="R1"> Cycle back \[L20\]\nR3_BODY/m);
+  assert.match(deps, /^<requirement id="R4"> Task target \[L24\]\nR4_BODY/m);
   assert.doesNotMatch(r.text, /R5_BODY/);
   assert.deepEqual(r.mandatory?.dependencies.map((d) => [d.id, d.via, d.depth]), [['R2', 'R1', 1], ['R3', 'R2', 2], ['R4', 'task "Ship it"', 1]]);
 });
@@ -250,7 +250,7 @@ test('AC6 (R25, R29): a scope=document constraint in section 1 stays in full whe
     '## Four', '', filler('four'), '',
   ].join('\n');
   const r = agentView(doc, { sections: ['Four'], maxTokens: 300 });
-  assert.match(r.text, /Constraints that apply here:\n<constraint id="C1" scope="document" level="must"> Workspace only \[L7\]\nrule0 [\s\S]*rule149\n<\/constraint>/);
+  assert.match(r.text, /Constraints that apply here:\n<constraint id="C1" scope="document"> Workspace only \[L7\]\nrule0 [\s\S]*rule149\n<\/constraint>/);
   assert.equal(r.budget?.fits, false);
   assert.match(r.text, /\[budget: ≈\d+ of 300 tokens, required content does not fit\]\n$/);
 });
@@ -341,7 +341,7 @@ const accRead = (p: string) => (p === 'secret.smd' ? undefined : ACC_FILES[p]);
 
 test('AC-C (AF13-AF17): a nested section keeps an included scoped constraint and its qualifications under a budget below them', () => {
   const r = agentView(ACC, { readFile: accRead, sections: ['Refunds'], maxTokens: 120, file: 'acc.smd' });
-  assert.match(r.text, /<included file="rules.smd">\n<constraint id="C9" level="must"> Refunds go through the ledger \[L5\]\nRefunds are logged first, unless the amount is zero\. qual0 [\s\S]*qual149\n<\/constraint>/);
+  assert.match(r.text, /<included file="rules.smd">\n<constraint id="C9"> Refunds go through the ledger \[L5\]\nRefunds are logged first, unless the amount is zero\. qual0 [\s\S]*qual149\n<\/constraint>/);
   assert.match(r.text, /basis149/, 'the dependency body survives');
   assert.equal(r.budget?.fits, false);
   assert.match(r.text, /\[budget: ≈\d+ of 120 tokens, required content does not fit\]\n$/);
@@ -352,8 +352,8 @@ test('AC-C (AF13-AF17): a nested section keeps an included scoped constraint and
 test('AC-C: conflicting constraints both stay visible and unresolved', () => {
   const r = agentView(ACC, { readFile: accRead, sections: ['Refunds'], file: 'acc.smd' });
   const text = head(r.text);
-  assert.match(text, /<constraint id="CA" scope="document" level="must"> Keep amounts in cents \[L6\]\nCA_BODY/);
-  assert.match(text, /<constraint id="CB" scope="document" level="must"> Keep amounts in euros \[L10\]\nCB_BODY/);
+  assert.match(text, /<constraint id="CA" scope="document"> Keep amounts in cents \[L6\]\nCA_BODY/);
+  assert.match(text, /<constraint id="CB" scope="document"> Keep amounts in euros \[L10\]\nCB_BODY/);
   assert.doesNotMatch(r.text, /superseded|winner|resolved/);
 });
 
