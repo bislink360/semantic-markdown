@@ -371,8 +371,12 @@ Because Stage 1 already enforces core purity, host isolation (`editor/`, `servic
 
 ## Open questions
 
-:::question{#Q1 status=open owner=@roshanmadhushanka} Should smd.images.folder remain workspace-configurable inside the root or become machine-scoped?
+:::question{#Q1 status=answered owner=@roshanmadhushanka} Should smd.images.folder remain workspace-configurable inside the root or become machine-scoped?
 For [S6](#S6), enforcing `isInside` + `realpathSync.native` keeps repo settings like `docs/images` working safely inside the workspace, whereas `"scope": "machine"` blocks `.vscode/settings.json` from changing it at all.
+:::
+
+:::comment{for=Q1 kind=answer by=@roshanmadhushanka date=2026-11-29}
+Keep `smd.images.folder` workspace-configurable (`"scope": "resource"`) inside the workspace root, with `imageFolder()` enforcing lexical `isInside` and `realpathSync.native` containment and falling back to `docs/images` on any escape attempt.
 :::
 
 :::question{#Q2 status=open owner=@roshanmadhushanka} Should PDF export block external HTTP/HTTPS fetches by default or behind an --offline flag?
@@ -391,5 +395,5 @@ Research moved to `../semantic-markdown-research`, so deleting `extension/src/st
 - **PR scoping and bundle parity:** Keep each task to one focused PR. Rebuild and commit `skills/*/scripts/smd.cjs` and `integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs` in every PR that changes the engine, CLI or bridge.
 - **Verification commands:** Before finishing any PR, run `cd extension && npm run typecheck && npm run build:npm && npm test && node scripts/snapshots.mjs && npm run bench -- --check` and `node .claude/skills/smd-release/scripts/release-check.mjs --pr --tests-in-ci`. Also run `pytest` in `integrations/mkdocs`, `./gradlew buildPlugin verifyPluginStructure` in `integrations/jetbrains`, or `npm run typecheck && node scripts/build.mjs` in `integrations/obsidian` when touching those integrations.
 - **Roadmap sync:** Update local `ROADMAP.smd` when completing linked `t-##`, `r-##` or `sv-##` items; never commit `ROADMAP.smd`.
-- **Fallbacks for open questions:** While `Q1` is open, implement `isInside` + `realpathSync.native` containment in `S6` without restricting workspace scope. While `Q2` is open, confine `file:` loads in `S17` and gate remote HTTP blocking behind `--offline`. While `Q3` is open, leave `extension/src/study/` intact and skip study removal until confirmed.
+- **Fallbacks for open questions:** While `Q2` is open, confine `file:` loads in `S17` and gate remote HTTP blocking behind `--offline`. While `Q3` is open, leave `extension/src/study/` intact and skip study removal until confirmed. (`Q1` is answered: keep `smd.images.folder` workspace-configurable inside the root with `isInside` + `realpathSync.native` containment.)
 :::

@@ -557,7 +557,8 @@
         "smd.images.folder": {
           "type": "string",
           "default": "docs/images",
-          "description": "Folder, relative to the workspace folder, where pasted and dropped images are saved. Documents outside a workspace use this folder next to the document."
+          "scope": "resource",
+          "description": "Folder, relative to the workspace folder, where pasted and dropped images are saved. Documents outside a workspace use this folder next to the document. Paths that resolve outside the workspace folder (including through symlinks) fall back to docs/images."
         },
         "smd.status.updateDate": {
           "type": "boolean",
