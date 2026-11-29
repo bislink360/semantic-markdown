@@ -940,8 +940,9 @@ function listLines(owners: ReadonlyArray<{ line: number; file?: string }>): stri
  * its opening brace or first item, and may run on past its closing brace.
  */
 function attrSyntax(push: Push, at: Place, list: string, construct: string, message: string): void {
-  const inside = list.replace(/^\{/, '').replace(/\}.*$/, '');
-  const rejected = rejectedIds(inside);
+  const from = list.startsWith('{') ? 1 : 0;
+  const close = list.indexOf('}', from);
+  const rejected = rejectedIds(list.slice(from, close < 0 ? undefined : close));
   if (!rejected.length) {
     push(at.line, at.column, at.end, 'error', 'attrs/syntax', message);
     return;
