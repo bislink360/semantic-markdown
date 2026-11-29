@@ -5,44 +5,9 @@ import * as path from 'node:path';
 import { parseSmd, renderSmd } from '../src/core';
 import { anchorIds } from '../src/core/links';
 import { inlineMathLines, literalLines, mathOnLine, resetParseCache } from '../src/core/parse';
+import { allDocuments, anchorIdsFromHtml, repo } from './parseSamples';
 
-const repo = path.join(__dirname, '..', '..');
-
-/** Every .smd file in the repository, outside node_modules. */
-function allDocuments(dir = repo, out: string[] = []): string[] {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) allDocuments(full, out);
-    else if (entry.name.endsWith('.smd')) out.push(full);
-  }
-  return out;
-}
-
-/**
- * Folders of syntax samples (test fixtures, skill templates, the gallery, the playground and site starters). The
- * random-edit test edits these rather than every document: long prose such as research data and RFCs adds size but
- * little syntax, and each step renders the whole text twice.
- */
-const SAMPLE_FOLDERS = ['extension/test', 'skills', 'docs/gallery', 'playground', 'site'];
-/**
- * The random-edit test's time grows with the samples (about 90 s at 108 KB in November 2026; with every document,
- * 1.8 MB, it ran for most of an hour). Keep bulk documents out of SAMPLE_FOLDERS rather than raising this.
- */
-const SAMPLE_LIMIT = 150_000;
-
-function sampleDocuments(): string[] {
-  return allDocuments().filter((f) => SAMPLE_FOLDERS.some((d) => path.relative(repo, f).split(path.sep).join('/').startsWith(`${d}/`)));
-}
-
-/** The previous implementation: ids read from the rendered HTML. */
-function anchorIdsFromHtml(text: string): Set<string> {
-  const result = renderSmd(text);
-  const ids = new Set(result.headings.map((h) => h.slug));
-  const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  for (const m of result.html.matchAll(/\s(?:id|name)="([^"]*)"/g)) ids.add(unescape(m[1]));
-  return ids;
-}
+// The random-edit test of incremental parsing is in parseIncremental1/2.test.ts, one seed each.
 
 const EVERY_ID_SOURCE = [
   '---', 'smd: 1', 'title: Guide [x]{#title-span}', 'summary: Read [this]{#summary-span} first', '---', '',
@@ -75,40 +40,6 @@ test('anchor ids from tokens match the ids in the rendered HTML', () => {
   }
   assert.ok(!ids.has('not-in-code') && !ids.has('not-inline-code'));
   assert.ok(!ids.has('t-steps') && !ids.has('t-html-note'), 'titles that are not rendered, and raw HTML in titles, add no ids');
-});
-
-test('incremental parsing matches a full parse through random edits', () => {
-  const snippets = [
-    '', '', '## Setup', '# Setup', '### API {#api}', 'Setext', '---', ':::note', ':::', '::::tabs', ':::tab A',
-    '```', '```js', '~~~', '$$', 'x^2', '$$', '<!-- note', '-->', '<pre>', '</pre>', '<div id="raw">', '</div>',
-    '- item', '  continued', '    indented code', '> quote', '[ref]: other.smd', '## [Title][ref]', '## [Other][nope]',
-    'A [span]{#s1} and <a name="n1"></a>', '| a | b |', '| - | - |', 'plain text', ':::card{#card} Card',
-    'See[^n] and[^M].', '[^n]: Note [in]{#in-note} and[^m]', '    continued [more]{#in-more}', '[^m]: Other.', '## Heading[^n]',
-  ];
-  const samples = sampleDocuments();
-  assert.ok(samples.length >= 10, `found ${samples.length} sample documents`);
-  const base = samples.map((f) => fs.readFileSync(f, 'utf8')).join('\n\n');
-  assert.ok(base.length < SAMPLE_LIMIT, `the sample documents are ${base.length} characters; move bulk documents out of ${SAMPLE_FOLDERS.join(', ')}`);
-  // Seeded, so a failure is reproducible. 102 once caught a `$$` inserted far below the math it closed.
-  for (const start of [20260928, 102]) {
-    let seed = start;
-    const random = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-    const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)];
-    let text = base;
-    for (let step = 0; step < 250; step++) {
-      // Each edit applies to the previous version, so parsing is incremental from the second step on.
-      const lines = text.split('\n');
-      const at = Math.floor(random() * lines.length);
-      const op = random();
-      if (op < 0.5) lines.splice(at, 0, pick(snippets));
-      else if (op < 0.8) lines.splice(at, 1);
-      else lines[at] = `${lines[at]} ${pick(['x', '[a]{#e' + step + '}', '`code`', '{#h' + step + '}'])}`;
-      text = lines.join('\n');
-      const label = `seed ${start}, step ${step}`;
-      assert.deepEqual(parseSmd(text).headings, renderSmd(text).headings, label);
-      assert.deepEqual([...anchorIds(text)].sort(), [...anchorIdsFromHtml(text)].sort(), label);
-    }
-  }
 });
 
 test('parseSmd lists the lines of code and of display math as markdown-it reads them, after an edit too', () => {
