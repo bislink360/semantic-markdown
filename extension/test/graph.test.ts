@@ -79,9 +79,9 @@ test('G1, G2: edges are derived from links, :ref, related, includes, id attribut
   assert.equal(edges.find((e) => e.target === 'DUP')?.lines?.length, 2);
 });
 
-test('G1: :depends is read on tasks in spec v2 only, and the other typed edges come in too', () => {
-  const v1 = '---\ntitle: x\n---\n- [ ] T :depends[R1]\n:::note{#R1} r\n:::\n';
-  assert.deepEqual(new DocumentGraph([{ path: 'x.smd', text: v1 }]).edgesOf('x.smd').map((e) => e.type), []);
+test('G1: :depends is read on tasks even without smd: 2, and the other typed edges come in too', () => {
+  const noSmd = '---\ntitle: x\n---\n- [ ] T :depends[R1]\n:::note{#R1} r\n:::\n';
+  assert.deepEqual(new DocumentGraph([{ path: 'x.smd', text: noSmd }]).edgesOf('x.smd').map((e) => e.type), ['depends-on']);
   const typed = [
     '---', 'smd: 2', '---', ':::requirement{#R1} r', ':::',
     ':::evidence{#E1 supports=R1 contradicts=R1} e', ':::',

@@ -111,7 +111,7 @@ function assertNotionLimits(blocks: NotionBlock[], depth = 0): void {
 
 test('confluence: text is escaped and raw HTML never passes through', () => {
   const xml = confluence('Tom & Jerry <3 "quotes" a]]>b \u0001\n\n<div onclick="steal()"><b>Hi</b> &amp; bye<script>alert(1)</script><!-- note --></div>\n\nInline <span style="color:red">raw</span> html.\n');
-  assert.match(xml, /<p>Tom &amp; Jerry &lt;3 “quotes” a\]\]&gt;b <\/p>/);
+  assert.match(xml, /<p>Tom &amp; Jerry &lt;3 "quotes" a\]\]&gt;b <\/p>/);
   assert.match(xml, /<p>Hi &amp; bye<\/p>/);
   assert.match(xml, /<p>Inline raw html\.<\/p>/);
   assert.doesNotMatch(xml, /onclick|steal|alert|script|<div|<span style="color:red|note/);

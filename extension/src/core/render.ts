@@ -13,7 +13,7 @@ import {
 import { renderFrontMatterError, renderHeader } from './markdownItHtml';
 import { reviewItems } from './review';
 import { documentRiskMatrixHtml } from './riskHtml';
-import { resolveSpec, specEnv, type SpecVersion } from './specVersion';
+import { LATEST_SPEC, specEnv, type SpecVersion } from './specVersion';
 import { typographyOf } from './typography';
 import { shownValues } from './variables';
 
@@ -129,9 +129,8 @@ function parseTokens(text: string, fm: ParsedDocument, options: RenderOptions): 
   const data = fm.data;
   const lang = documentLanguage(data.lang, options.lang);
   const messages = messagesFor(lang);
-  // Before parsing, so every rule reads the version from the env (see specVersion.ts).
-  const spec = resolveSpec(data, options.spec);
-  const shown = shownValues(data, text, spec) as Record<string, unknown>;
+  const spec = LATEST_SPEC;
+  const shown = shownValues(data, text) as Record<string, unknown>;
   const env: Env = {
     lineOffset: fm.bodyStartLine, headings: [], slugs: new Map(), options: opts, source: text, smdVariables: shown, messages, smdSpec: spec,
     smdTypography: typographyOf(data),

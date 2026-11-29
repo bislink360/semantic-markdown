@@ -87,8 +87,9 @@ test('setAttr changes only the value: formatted values stay formatted, others ke
   assert.equal(setAttr('a=1', 'a', 'both " and \''), String.raw`a="both \" and '"`);
   assert.equal(parseAttrs(setAttr('a=1', 'a', 'both " and \'')!)?.values.a, 'both " and \'');
   assert.equal(setAttr("t='x'", 't', 'it\'s "q"'), String.raw`t="it's \"q\""`);
-  // Values no list can hold, malformed lists, bad keys. A backslash before a quote would read as an escape.
-  assert.equal(setAttr('a=1', 'a', String.raw`a\"b'c`), null);
+  // Backslashes before quotes are escaped in v2 and round-trip; newlines, malformed lists and bad keys are still rejected.
+  assert.equal(setAttr('a=1', 'a', String.raw`a\"b'c`), String.raw`a="a\\\"b'c"`);
+  assert.equal(parseAttrs(setAttr('a=1', 'a', String.raw`a\"b'c`)!)?.values.a, String.raw`a\"b'c`);
   assert.equal(setAttr('a=1', 'a', 'two\nlines'), null);
   assert.equal(setAttr('a="x', 'a', '1'), null);
   assert.equal(setAttr('a=1', '1bad', '1'), null);

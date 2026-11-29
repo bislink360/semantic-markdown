@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Task lines
 summary: Pins which lines are tasks, as rendering reads them, so later releases are compared against it. A task-shaped line that continues a paragraph is text, in the renderer and on GitHub.
 status: draft

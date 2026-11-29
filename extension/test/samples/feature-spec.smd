@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Saved Searches
 summary: Let users save a search with its filters and get notified when new results match. Targets the Q4 release.
 status: review

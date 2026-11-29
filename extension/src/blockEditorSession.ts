@@ -207,7 +207,7 @@ function colorField(key: string, value: string): FormField {
  * .values as choices) and the color keys. Undefined for an unknown kind or an attribute list that doesn't parse,
  * which only the source can fix.
  */
-export function containerForm(line: string, name: string | undefined, version: SpecVersion = 1): ContainerForm | undefined {
+export function containerForm(line: string, name: string | undefined, version: SpecVersion = 2): ContainerForm | undefined {
   const spec = name ? ownEntry(CONTAINERS, name.toLowerCase()) : undefined;
   const header = containerHeader(line, version);
   // An attribute list that is never closed: only the source can fix it.
@@ -453,7 +453,7 @@ export class BlockEditorSession {
   /** The inline items each top-level block's HTML numbered in the last render, by key. */
   private inlineRendered: { version: number; items: Map<string, readonly RenderedInline[]> } = { version: -1, items: new Map() };
   /** The spec version of the document the last render showed. */
-  private viewSpec: SpecVersion = 1;
+  private viewSpec: SpecVersion = 2;
   /** The review blocks of the last render, by opening line. */
   private reviews = new Map<number, ReviewItem>();
   /** The document version the session's last edit made. */
@@ -530,7 +530,7 @@ export class BlockEditorSession {
     this.inlineRendered = { version, items: new Map() };
     // `{{name}}` in the HTML shows the values as the document shows them (spelled as written in spec v2).
     const spec = specVersion(result.frontMatter);
-    const shown = shownValues(result.frontMatter, text, spec);
+    const shown = shownValues(result.frontMatter, text);
     // Container forms read attribute values with the document's spec version (escapes differ in spec v2).
     this.viewSpec = spec;
     const view = (s: Segment): BlockView => {

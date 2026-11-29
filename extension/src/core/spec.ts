@@ -426,7 +426,7 @@ export const VARIABLE_SYNTAX = {
 
 /** Known front-matter keys. Unknown keys are allowed but reported as hints. */
 export const FRONTMATTER_KEYS: Readonly<Record<string, string>> = {
-  smd: 'Semantic Markdown spec version: 1, or 2 for the spec v2 rules (a document without it is version 1)',
+  smd: 'Semantic Markdown spec version: 2 (documents without it are read as spec v2)',
   title: 'Document title',
   summary: 'One or two sentence summary — agents read this first',
   status: 'draft | review | approved | deprecated | archived',
@@ -441,7 +441,7 @@ export const FRONTMATTER_KEYS: Readonly<Record<string, string>> = {
   toc: 'true to render a table of contents after the header',
   related: 'List of related documents (paths or URLs)',
   lang: 'Language of the rendered labels (callout titles, "Figure 2", "overdue"…), a BCP 47 tag such as de or pt-BR. Default English',
-  typography: 'Spec v2: true turns on typographic quotes, dashes and ellipses (v1 always has them)',
+  typography: 'true turns on typographic quotes, dashes and ellipses (off by default)',
   views: 'Named task views for agents: each selects sections or a query and lists mandatory and optional block ids (smd agent --view name)',
 };
 

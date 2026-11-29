@@ -3,7 +3,7 @@ import hljs from 'highlight.js/lib/common';
 import { EN, type Messages } from './i18n';
 import { addTableRules, applySmd, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
 import type { FigureEnv, VariableEnv } from './markdownItRules';
-import { specEnv, type SpecEnv, type SpecVersion } from './specVersion';
+import { specEnv, type SpecEnv } from './specVersion';
 
 /**
  * Leaf markdown-it factory and shared render types, kept free of `riskHtml` and `review`
@@ -33,11 +33,6 @@ export interface RenderOptions {
    * of its own: a BCP 47 tag such as `de` or `pt-BR`. Unsupported languages, and the default, are English.
    */
   lang?: string;
-  /**
-   * The spec version for a document whose front matter has no `smd` key, for hosts that can't see the front
-   * matter. The document's own `smd` wins over it. Default 1.
-   */
-  spec?: SpecVersion;
   /** The document's path, so that `supersedes=this.smd#D1` counts like `supersedes=D1` (semantic tags R19, R53). */
   file?: string;
 }

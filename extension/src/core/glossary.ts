@@ -4,7 +4,6 @@ import {
 import { findFootnotes } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
 import { slugify } from './sections';
-import { specVersion, type SpecVersion } from './specVersion';
 import { escapeRegExp } from './util';
 
 /**
@@ -196,8 +195,8 @@ const isGlossary = (open: { name: string } | undefined) => open?.name === GLOSSA
  * Every `:::glossary` block of a document and the entries of its lists, from `from` (the first body line) on, read with
  * the rules of spec version `spec` (display math, closing fences).
  */
-export function findGlossary(lines: string[], from = 0, spec: SpecVersion = 1): Glossary {
-  const scanner = new GlossaryScanner(displayMath(lines, spec), spec);
+export function findGlossary(lines: string[], from = 0): Glossary {
+  const scanner = new GlossaryScanner(displayMath(lines));
   for (let i = from; i < lines.length; i++) scanner.line(lines[i], i);
   return scanner.finish(lines.length - 1);
 }
@@ -211,7 +210,7 @@ class GlossaryScanner {
   /** The outermost open glossary. */
   private scan: BlockScan | null = null;
 
-  constructor(private readonly isMath: (line: number) => boolean, private readonly spec: SpecVersion) {}
+  constructor(private readonly isMath: (line: number) => boolean) {}
 
   line(line: string, i: number): void {
     // A `:::` line in display math is math: it neither opens nor closes a container.
@@ -249,7 +248,7 @@ class GlossaryScanner {
       if (!this.scan && name === GLOSSARY) this.scan = { start: i, items: [], blank: false };
       this.stack.push({ name, colons: open[2].length });
     } else {
-      const closed = closeContainers(this.stack, closerColons(line), this.spec, (o) => o.colons);
+      const closed = closeContainers(this.stack, closerColons(line), 2, (o) => o.colons);
       // A glossary closed with a container around it (spec v2) ends on the line before that one's fence.
       if (this.scan && !this.stack.some(isGlossary)) this.endBlock(isGlossary(closed.at(-1)) ? i : i - 1);
     }
@@ -350,7 +349,6 @@ interface SkipState {
   fence: string | null;
   math: boolean;
   comment: boolean;
-  spec: SpecVersion;
 }
 
 /** Whether a line is outside the text where terms are used; follows fences, `$$` math and `<!-- … -->`. */
@@ -365,16 +363,15 @@ function skipped(line: string, state: SkipState): boolean {
     return true;
   }
   if (state.math) {
-    state.math = !closesDisplayMath(line, state.spec);
+    state.math = !closesDisplayMath(line);
     return true;
   }
   return startsSkip(line, state);
 }
 
-/** Whether a line opens display math that runs on to later lines; undefined when it is not math (spec v2 only). */
-function opensMath(trimmed: string, spec: SpecVersion): boolean | undefined {
-  if (spec === 1) return !(trimmed.length > 4 && trimmed.endsWith('$$'));
-  const opener = displayMathOpener(trimmed, spec);
+/** Whether a line opens display math that runs on to later lines; undefined when it is not math. */
+function opensMath(trimmed: string): boolean | undefined {
+  const opener = displayMathOpener(trimmed);
   return opener ? opener === 'block' : undefined;
 }
 
@@ -385,7 +382,7 @@ function startsSkip(line: string, state: SkipState): boolean {
     return true;
   }
   const trimmed = line.trim();
-  const math = trimmed.startsWith('$$') ? opensMath(trimmed, state.spec) : undefined;
+  const math = trimmed.startsWith('$$') ? opensMath(trimmed) : undefined;
   if (math !== undefined) {
     state.math = math;
     return true;
@@ -402,14 +399,14 @@ function startsSkip(line: string, state: SkipState): boolean {
  * Every use of a defined term outside glossaries, footnote definitions, code, math, comments, headings,
  * container lines, links, URLs and attribute values, from `from` (the first body line) on.
  */
-export function findTermUses(lines: string[], from: number, glossary: Glossary, spec: SpecVersion = 1): TermUse[] {
+export function findTermUses(lines: string[], from: number, glossary: Glossary): TermUse[] {
   const matcher = termMatcher(firstEntries(glossary.entries));
   if (!matcher) return [];
   // Footnote definitions render in the footnotes section, where terms are not marked.
   const footnotes = findFootnotes(lines.join('\n')).definitions.map((d): [number, number] => [d.line, d.endLine]);
   const blocks = [...glossary.blocks, ...footnotes];
   const notText = (i: number) => blocks.some(([start, end]) => i >= start && i <= end);
-  const state: SkipState = { fence: null, math: false, comment: false, spec };
+  const state: SkipState = { fence: null, math: false, comment: false };
   const uses: TermUse[] = [];
   for (let i = from; i < lines.length; i++) {
     if (notText(i) || skipped(lines[i], state)) continue;
@@ -424,12 +421,11 @@ export function findTermUses(lines: string[], from: number, glossary: Glossary, 
 export function termAt(text: string, line: number, column: number): TermUse | undefined {
   const lines = text.split(/\r?\n/);
   const fm = parseFrontMatter(text);
-  const spec = specVersion(fm.data);
-  const glossary = findGlossary(lines, fm.bodyStartLine, spec);
+  const glossary = findGlossary(lines, fm.bodyStartLine);
   if (!glossary.entries.length) return undefined;
   const entry = glossary.entries.find((e) => e.line === line && column >= e.column && column <= e.endColumn);
   if (entry) return { entry, line, column: entry.column, endColumn: entry.endColumn };
-  return findTermUses(lines, fm.bodyStartLine, glossary, spec).find((u) => u.line === line && column >= u.column && column <= u.endColumn);
+  return findTermUses(lines, fm.bodyStartLine, glossary).find((u) => u.line === line && column >= u.column && column <= u.endColumn);
 }
 
 /** Hover text for the defined term at a zero-based line and UTF-16 column, with the span it describes. */

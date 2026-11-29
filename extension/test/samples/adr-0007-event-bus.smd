@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: "ADR-0007: Use a managed event bus for order events"
 summary: Order events move from direct HTTP callbacks to a managed event bus (AWS EventBridge), so new consumers can subscribe without changing the order service.
 status: approved

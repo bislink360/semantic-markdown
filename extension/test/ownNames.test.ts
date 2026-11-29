@@ -31,13 +31,13 @@ test('own names: :::constructor and :::toString are unknown containers; :::__pro
   assert.equal(formatSmd(':::constructor{b=1 a=2} T\nx\n:::\n'), ':::constructor{b=1 a=2} T\nx\n:::\n');
 });
 
-test('own names: :constructor[x] is text, as any unknown name is', () => {
+test('own names: :constructor[x] is an unknown directive, never an inherited property', () => {
   for (const name of ['constructor', 'valueof', 'tostring']) {
     const doc = `See :${name}[x]{color=red} here.\n`;
-    assert.match(html(doc), new RegExp(`See :${name}<span class="smd-span" style="[^"]*">x</span> here\\.`), name);
-    assert.deepEqual(validateSmd(`See :${name}[x] here.\n`), [], name);
-    assert.equal(agentView(`See :${name}[x] here.\n`).text.trim(), `See :${name}[x] here.`);
-    assert.equal(smdToMarkdown(`See :${name}[x] here.\n`).trim(), `See :${name}[x] here.`);
+    assert.match(html(doc), new RegExp(`<span class="smd-directive smd-directive-${name}" style="[^"]*">x</span>`), name);
+    assert.deepEqual(validateSmd(`See :${name}[x] here.\n`).map((d) => d.code), ['directive/unknown'], name);
+    assert.equal(agentView(`See :${name}[x] here.\n`).text.trim(), 'See x here.');
+    assert.equal(smdToMarkdown(`See :${name}[x] here.\n`).trim(), 'See x here.');
   }
 });
 

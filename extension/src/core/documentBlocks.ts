@@ -130,7 +130,7 @@ function containerBlocks(lines: string[], from: number, sectionAt: (line: number
   const blocks: DocumentBlock[] = [];
   const open: Array<{ block: DocumentBlock; colons: number }> = [];
   let fence: Fence = null;
-  const inMath = displayMath(lines, spec);
+  const inMath = displayMath(lines);
   for (let i = from; i < lines.length; i++) {
     const step = fenceStep(lines[i], fence);
     fence = step.fence;
@@ -162,9 +162,9 @@ function fenceStep(line: string, fence: Fence): { fence: Fence; code: boolean } 
   return { fence: closes ? null : fence, code: true };
 }
 
-function openingOf(line: string, spec: SpecVersion): ContainerInfo | null {
+function openingOf(line: string, _spec: SpecVersion): ContainerInfo | null {
   const open = CONTAINER_OPEN.exec(line);
-  return open ? parseContainerInfo(open[3] + open[4], spec) : null;
+  return open ? parseContainerInfo(open[3] + open[4]) : null;
 }
 
 function containerAttrs(info: ContainerInfo): Record<string, string | string[]> {

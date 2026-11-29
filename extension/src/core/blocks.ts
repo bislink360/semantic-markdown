@@ -1,5 +1,4 @@
 import type { Token } from 'markdown-it';
-import { CONTAINER_CLOSE } from './containers';
 import { numberedInlineTokens, SPAN, type RenderedInline } from './inlineEdit';
 import { partOfDocument } from './markdownItHtml';
 import type { ContainerMeta, DirectiveMeta, SpanMeta } from './markdownItRules';
@@ -116,7 +115,6 @@ interface Source {
  * with a container around it ends before that one's fence.
  */
 function closedOn(group: readonly Token[], src: Source, end: number): boolean {
-  if (src.spec === 1) return CONTAINER_CLOSE.test(src.lines[end]);
   const close = group.at(-1);
   return close?.type === 'container_smd_close' && close.map?.[0] === end - src.offset;
 }

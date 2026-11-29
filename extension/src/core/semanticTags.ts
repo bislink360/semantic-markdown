@@ -60,7 +60,7 @@ function scan(text: string): TagBlock[] {
   const lines = text.split(/\r?\n/);
   const fm = parseFrontMatter(text);
   const spec: SpecVersion = specVersion(fm.data);
-  const inMath = displayMath(lines, spec);
+  const inMath = displayMath(lines);
   const blocks: TagBlock[] = [];
   const open: Array<{ block: TagBlock; colons: number }> = [];
   let fence: { char: string; len: number } | null = null;
@@ -79,7 +79,7 @@ function scan(text: string): TagBlock[] {
       continue;
     }
     const m = CONTAINER_OPEN.exec(line);
-    const info = m ? parseContainerInfo(m[3] + m[4], spec) : null;
+    const info = m ? parseContainerInfo(m[3] + m[4]) : null;
     if (!info) continue;
     const values: Record<string, string> = { ...info.attrs.values };
     delete values.title;

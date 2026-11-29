@@ -159,7 +159,7 @@ interface ParseVariables {
 function documentVariablesOf(lines: string[], fm: { data: Record<string, unknown>; bodyStartLine: number }, text: string): ParseVariables {
   const uses = lines.some((l) => l.includes('{{'));
   const spec = specVersion(fm.data);
-  return { key: uses ? text.split(/\r?\n/, fm.bodyStartLine).join('\n') : '', data: uses ? shownValues(fm.data, text, spec) : {}, spec };
+  return { key: uses ? text.split(/\r?\n/, fm.bodyStartLine).join('\n') : '', data: uses ? shownValues(fm.data, text) : {}, spec };
 }
 
 const OPTIONS: ResolvedOptions = { allowHtml: true, agentBlocks: 'collapsed', reviewBlocks: 'shown', readFile: undefined, today: '' };
@@ -581,12 +581,11 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
   // that closing line decides whether the opener starts math.
   // An opener is closed by the next line ending with `$$` (spec v2: the next line that is only `$$`, which closes any
   // math that reaches it), so only openers from the last such line before the edit onward can depend on it.
-  const spec = old.vars.spec;
   let limit = prefix;
   let lastClose = prefix - 1;
-  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose], spec)) lastClose--;
+  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose])) lastClose--;
   for (let p = Math.max(0, lastClose); p < prefix; p++) {
-    if (isMathOpener(lines[p], spec)) { limit = p + 1; break; }
+    if (isMathOpener(lines[p])) { limit = p + 1; break; }
   }
   let k = -1;
   for (let i = 0; i < old.blocks.length && old.blocks[i].start < limit; i++) k = i;
@@ -621,22 +620,12 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
  * A line that may open multi-line display math (see mathBlock in render.ts). Any indentation or quote
  * prefix counts, since math can open inside lists and quotes: a false positive only widens a window.
  */
-function isMathOpener(line: string, spec: SpecVersion): boolean {
-  return displayMathOpener(line.replace(/^[\s>]*/, ''), spec) === 'block';
+function isMathOpener(line: string): boolean {
+  return displayMathOpener(line.replace(/^[\s>]*/, '')) === 'block';
 }
 
-/**
- * The line that closes display math opening on line `p`, or lines.length when none does, for the window to reach.
- * Spec v1: the next line ending with `$$`. Spec v2: math closes on a line that is only `$$` once its indentation and
- * quote markers are left out, so any such line may be the one; the last is taken, which only widens the window.
- */
-function mathCloseAfter(lines: string[], p: number, spec: SpecVersion): number {
-  if (spec === 1) {
-    let close = p + 1;
-    while (close < lines.length && !lines[close].trimEnd().endsWith('$$')) close++;
-    return close;
-  }
-  for (let close = lines.length - 1; close > p; close--) if (closesDisplayMath(lines[close].replace(/^[\s>]*/, ''), spec)) return close;
+function mathCloseAfter(lines: string[], p: number): number {
+  for (let close = lines.length - 1; close > p; close--) if (closesDisplayMath(lines[close].replace(/^[\s>]*/, ''))) return close;
   return lines.length;
 }
 
@@ -686,8 +675,8 @@ function parseRange(
       .filter((t) => t.map && ['smd_math_block', 'fence', 'code_block', 'html_block'].includes(t.type))
       .map((t) => [from + t.map![0], from + t.map![1]]);
     for (let p = from; p < to; p++) {
-      if (!isMathOpener(lines[p], scope.spec) || skip.some(([a, b]) => p >= a && p < b)) continue;
-      const close = mathCloseAfter(lines, p, scope.spec);
+      if (!isMathOpener(lines[p]) || skip.some(([a, b]) => p >= a && p < b)) continue;
+      const close = mathCloseAfter(lines, p);
       if (close >= to && close < lines.length) mathHorizon = Math.max(mathHorizon, close + 1);
     }
   }
@@ -786,7 +775,7 @@ function documentNotes(blocks: Block[]): { notes: Block['notes']; refs: Block['n
   return { notes, refs };
 }
 
-function newEnv(lineOffset: number, labels: Iterable<string>, smdVariables: Variables = {}, smdSpec: SpecVersion = 1): ParseEnv {
+function newEnv(lineOffset: number, labels: Iterable<string>, smdVariables: Variables = {}, smdSpec: SpecVersion = 2): ParseEnv {
   const references: Record<string, unknown> = {};
   for (const label of labels) references[label] = { href: '', title: '' };
   // Blocks are parsed apart from the front matter, so its variables and spec version come along explicitly (never from the source).
@@ -938,7 +927,7 @@ function htmlIds(t: Token, out: IdSink): void {
   for (const m of t.content.matchAll(/\s(?:id|name)="([^"]*)"/g)) addId(out, unescapeHtml(m[1]));
 }
 
-function collectIds(tokens: Token[], out: IdSink, skipHeadings = false, spec: SpecVersion = 1): void {
+function collectIds(tokens: Token[], out: IdSink, skipHeadings = false, spec: SpecVersion = 2): void {
   for (const t of tokens) {
     const id = t.attrGet('id');
     if (id && !(skipHeadings && t.type === 'heading_open')) addId(out, id);

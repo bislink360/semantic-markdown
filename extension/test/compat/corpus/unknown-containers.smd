@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Unknown containers
 summary: Pins how containers this version doesn't know degrade, with and without a title, so later releases are compared against it. Each one has a container/unknown warning.
 updated: 2026-10-15

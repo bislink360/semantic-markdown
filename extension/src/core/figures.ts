@@ -71,7 +71,7 @@ const REF_DIRECTIVE_V2 = /(^|[\s([{>*_~"'-]):ref\[([^\]\n]*)\]/gi;
 export const refDirective = (spec: SpecVersion): RegExp => (spec >= 2 ? REF_DIRECTIVE_V2 : REF_DIRECTIVE);
 
 /** Every `:ref[id]` outside code fences and inline code, from `from` (the first body line) on. */
-export function findRefs(lines: string[], from = 0, spec: SpecVersion = 1): FigureRef[] {
+export function findRefs(lines: string[], from = 0, spec: SpecVersion = 2): FigureRef[] {
   const refs: FigureRef[] = [];
   let fence: string | null = null;
   for (let i = from; i < lines.length; i++) {

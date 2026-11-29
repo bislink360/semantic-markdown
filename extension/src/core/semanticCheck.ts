@@ -58,7 +58,7 @@ function checkNonGoals(blocks: readonly TagBlock[], lines: readonly string[], at
 
 /** Columns on a container's opening line: the whole line, an attribute, an id in an attribute, where an id goes. */
 class Place {
-  constructor(private readonly lines: readonly string[], private readonly spec: SpecVersion) {}
+  constructor(private readonly lines: readonly string[], _spec: SpecVersion) {}
 
   line(b: TagBlock): [number, number] {
     const raw = this.lines[b.line] ?? '';
@@ -101,7 +101,7 @@ class Place {
     const m = CONTAINER_OPEN.exec(raw);
     const nameEnd = m ? raw.indexOf(m[3], m[1].length + m[2].length) + m[3].length : raw.length;
     if (raw[nameEnd] !== '{') return { line: b.line, column: nameEnd, endColumn: nameEnd, replacement: `{${item}}` };
-    const close = findAttrsEnd(raw, nameEnd, this.spec);
+    const close = findAttrsEnd(raw, nameEnd);
     const empty = close === nameEnd + 1;
     if (first || close < 0) return { line: b.line, column: nameEnd + 1, endColumn: nameEnd + 1, replacement: empty ? item : `${item} ` };
     return { line: b.line, column: close, endColumn: close, replacement: empty ? item : ` ${item}` };

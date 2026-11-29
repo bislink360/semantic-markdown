@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Quotes and backslashes in attribute values
 summary: Pins how quoted attribute values read, so later releases are compared against them. Since 1.10 a quoted value may hold its own quote, escaped with a backslash; every other backslash stays as written.
 status: draft
@@ -24,10 +24,10 @@ A value with only double quotes is single-quoted, without escapes.
 A Windows path keeps its backslashes.
 :::
 
-:::note{title="\\server\share"}
+:::note{title="\\\\server\share"}
 Two backslashes stay two backslashes.
 :::
 
-:::note{title="C:\docs\"}
+:::note{title="C:\docs\\"}
 A value that ends with a backslash, valid before 1.10, reads as it did.
 :::

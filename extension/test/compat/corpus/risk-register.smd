@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Risk register and matrix
 summary: Exercises the 1.4 risk additions (risk-matrix, scoring defaults) so later releases are compared against them.
 status: draft

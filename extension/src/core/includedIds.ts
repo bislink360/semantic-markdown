@@ -66,7 +66,7 @@ function readIncludes(
   source: ReturnType<typeof includeSource>, add: (id: string, site: IdSite) => void,
 ): Array<[number, number]> {
   const fallback: Array<[number, number]> = [];
-  for (const block of findIncludes(lines, from, to, spec)) {
+  for (const block of findIncludes(lines, from, to)) {
     const request = includeRequest(block.info.attrs.values);
     if (!request) continue;
     const result = loadInclude(request, scope, source);

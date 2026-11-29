@@ -58,48 +58,38 @@ export const openerColons = (line: string): number => CONTAINER_OPEN.exec(line)?
  * - Spec v1: any line starting with `$$`.
  * - Spec v2 (proposal 2): a line that is only `$$`, or `$$…$$` on one line.
  */
-export function displayMathOpener(text: string, spec: SpecVersion): 'line' | 'block' | null {
+export function displayMathOpener(text: string): 'line' | 'block' | null {
   if (!text.startsWith('$$')) return null;
   const rest = text.slice(2);
   if (rest.trimEnd().endsWith('$$') && rest.trim().length > 2) return 'line';
-  return spec === 1 || !rest.trim() ? 'block' : null;
+  return !rest.trim() ? 'block' : null;
 }
 
-/** Whether a line closes multi-line `$$` display math: v1, any line ending with `$$`; v2, a line that is only `$$`. */
-export function closesDisplayMath(text: string, spec: SpecVersion): boolean {
-  return spec === 1 ? text.trimEnd().endsWith('$$') : text.trim() === '$$';
+/** Whether a line closes multi-line `$$` display math: a line that is only `$$`. */
+export function closesDisplayMath(text: string): boolean {
+  return text.trim() === '$$';
 }
 
-/**
- * For the line scanners that pair container fences: the last line of the `$$` display math that line `i` opens, or
- * -1. As rendering reads it (mathBlock): a line that opens math (after up to three spaces, see displayMathOpener)
- * ends it on itself for `$$…$$`, else on the next line that closes it (closesDisplayMath); with no such line it opens
- * nothing. Math is opaque, as code is, so a `:::` line inside it neither opens nor closes a container.
- */
-function displayMathEnd(lines: readonly string[], i: number, spec: SpecVersion): number {
+function displayMathEnd(lines: readonly string[], i: number): number {
   const open = /^ {0,3}\$\$/.exec(lines[i]);
   if (!open) return -1;
-  const opener = displayMathOpener(lines[i].trimStart(), spec);
+  const opener = displayMathOpener(lines[i].trimStart());
   if (opener !== 'block') return opener === 'line' ? i : -1;
-  for (let l = i + 1; l < lines.length; l++) if (closesDisplayMath(lines[l], spec)) return l;
+  for (let l = i + 1; l < lines.length; l++) if (closesDisplayMath(lines[l])) return l;
   return -1;
 }
 
-/**
- * A test for the lines of `$$` display math (see displayMathEnd), for a scan that asks about its lines in order and
- * skips code fences itself: true for a line that opens math and for the lines up to its closing line.
- */
-export function displayMath(lines: readonly string[], spec: SpecVersion = 1): (line: number) => boolean {
+export function displayMath(lines: readonly string[]): (line: number) => boolean {
   let end = -1;
   return (line) => {
     if (line <= end) return true;
-    end = displayMathEnd(lines, line, spec);
+    end = displayMathEnd(lines, line);
     return end >= 0;
   };
 }
 
-/** A container's opening line after its colons, its attribute values read with the rules of `spec` (escapes differ). */
-export function parseContainerInfo(info: string, spec: SpecVersion = 1): ContainerInfo | null {
+/** A container's opening line after its colons. */
+export function parseContainerInfo(info: string): ContainerInfo | null {
   const m = /^\s*([a-zA-Z][\w-]*)(.*)$/.exec(info);
   if (!m) return null;
   const name = m[1].toLowerCase();
@@ -107,11 +97,11 @@ export function parseContainerInfo(info: string, spec: SpecVersion = 1): Contain
   let attrs = emptyAttrs();
   let attrsError: string | undefined;
   if (rest.startsWith('{')) {
-    const end = findAttrsEnd(rest, 0, spec);
+    const end = findAttrsEnd(rest, 0);
     if (end === -1) {
       attrsError = 'Attribute list is missing its closing "}".';
     } else {
-      const parsed = parseAttrs(rest.slice(1, end), spec);
+      const parsed = parseAttrs(rest.slice(1, end));
       if (parsed) attrs = parsed; else attrsError = 'Malformed attribute list.';
       rest = rest.slice(end + 1);
     }

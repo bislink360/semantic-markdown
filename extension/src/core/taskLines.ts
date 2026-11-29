@@ -33,14 +33,14 @@ const BLANK = /^\s*$/;
  * up to its end, any other HTML block up to a blank line. Lines it holds are asked of the parse, so a line it holds
  * wrongly only costs a parse.
  */
-function rawBlocks(spec: () => SpecVersion): (line: string) => boolean {
+function rawBlocks(_spec: () => SpecVersion): (line: string) => boolean {
   let end: RegExp | null = null;
   return (line) => {
     if (end) {
       if (end.test(line)) end = null;
       return true;
     }
-    end = rawBlockEnd(line, spec);
+    end = rawBlockEnd(line);
     return end !== null;
   };
 }
@@ -52,18 +52,17 @@ const V2_MATH_END = /^[\s>]*\$\$\s*$/;
  * What ends the raw HTML or display math a line opens (see rawBlocks), or null when it opens none. `spec` gives the
  * document's version, asked only for a `$$` line.
  */
-function rawBlockEnd(line: string, spec: () => SpecVersion): RegExp | null {
+function rawBlockEnd(line: string): RegExp | null {
   const text = line.replace(/^[\s>]*/, '');
   if (text.startsWith('<!--')) return text.includes('-->', 4) ? null : /-->/;
   if (/^<(?:pre|script|style|textarea)\b/i.test(text)) return /<\/(?:pre|script|style|textarea)>/i;
-  if (text.startsWith('$$')) return mathBlockEnd(text, spec());
+  if (text.startsWith('$$')) return mathBlockEnd(text);
   return text.startsWith('<') ? BLANK : null;
 }
 
-/** What ends the display math a line starting with `$$` opens (spec v2: a line that is only `$$`), or null for none. */
-function mathBlockEnd(text: string, spec: SpecVersion): RegExp | null {
-  if (spec === 1) return text.length > 2 && text.trimEnd().endsWith('$$') ? null : /\$\$\s*$/;
-  return displayMathOpener(text, spec) === 'block' ? V2_MATH_END : null;
+/** What ends the display math a line starting with `$$` opens (a line that is only `$$`), or null for none. */
+function mathBlockEnd(text: string): RegExp | null {
+  return displayMathOpener(text) === 'block' ? V2_MATH_END : null;
 }
 
 /**
@@ -127,7 +126,7 @@ function headingText(line: string, spec: SpecVersion): string | undefined {
   if (!h) return undefined;
   const raw = stripTrailingHashes(h[1]);
   if (spec < 2) return raw.replace(/\s+\{[^{}]*\}$/, '');
-  return withoutHeadingAttrs(raw, spec);
+  return withoutHeadingAttrs(raw);
 }
 
 /** The zero-based lines of a document's open tasks: the ones `extractTasks` (and so `smd tasks`) lists as open. */

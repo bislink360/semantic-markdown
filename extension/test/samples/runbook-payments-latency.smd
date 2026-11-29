@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: "Runbook: Payment authorization latency"
 summary: Fixes slow payment authorizations (PaymentsLatencyHigh alert). Most incidents are PSP-side or connection-pool exhaustion; expected time to mitigate is 15 minutes.
 status: approved

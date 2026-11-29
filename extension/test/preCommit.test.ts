@@ -49,7 +49,7 @@ const docs: Record<string, string> = {
   'good doc.smd': '# Good\n\nText.\n',
   'needs fmt.smd': '# Fmt\n\n::: note   Title  \nx\n:::\n',
   'broken doc.smd': '# Broken\n\n:::note\nnever closed\n',
-  'warn doc.smd': '---\nsmd: 1\nstatus: shipped\n---\n# Warn\n',
+  'warn doc.smd': '---\nsmd: 2\nstatus: shipped\n---\n# Warn\n',
   '-dash.smd': '# Dash\n',
 };
 

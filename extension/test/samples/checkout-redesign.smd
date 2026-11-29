@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Checkout Redesign — One-Page Checkout
 summary: Replace the 4-step checkout with a single page, add Apple Pay / Google Pay, and cut checkout abandonment from 38% to under 30% by the end of Q4 2026.
 status: approved

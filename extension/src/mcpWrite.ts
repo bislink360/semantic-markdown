@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
-import { DECISION_STATUS, extractTasks, parseSmd, specVersion, STATUS_VALUES, type Diagnostic } from './core';
+import { DECISION_STATUS, extractTasks, parseSmd, STATUS_VALUES, type Diagnostic } from './core';
 import { todayUtc } from './core/clock';
 import { findSection, sectionsOf } from './core/sections';
 import { applyLineEdits, type LineEdit } from './core/sourceEdit';
@@ -161,7 +161,7 @@ async function addDecision(box: Sandbox, args: Args, today: string): Promise<str
   if (owner !== undefined && !/^@[\w.-]+(?:\/[\w.-]+)?$/.test(owner)) throw new ToolError('"owner" must look like "@maya" or "@org/team".');
   const status = (args.status as string | undefined) ?? 'proposed';
   const parsed = parseSmd(doc.text);
-  const section = findSection(sectionsOf(parsed.headings, doc.lines.length), args.section as string, specVersion(doc.text));
+  const section = findSection(sectionsOf(parsed.headings, doc.lines.length), args.section as string);
   if (!section) throw new ToolError(`No section matching "${args.section as string}" in ${doc.name}. Call "read" with mode "outline" to list them.`);
   let end = section.end;
   while (end > section.start && !doc.lines[end].trim()) end--;

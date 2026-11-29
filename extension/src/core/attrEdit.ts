@@ -44,12 +44,12 @@ const KEY: AttrKind = 'key';
 const ID: AttrKind = 'id';
 
 /** One lexed item, its whitespace trimmed off. */
-function lexItem(m: RegExpExecArray, pos: number, spec: SpecVersion): AttrItem {
+function lexItem(m: RegExpExecArray, pos: number, _spec: SpecVersion): AttrItem {
   const text = m[0];
   const start = pos + text.length - text.trimStart().length;
   const end = pos + text.trimEnd().length;
   if (m[1]) return { kind: m[1] === '.' ? 'class' : ID, name: m[2], start, end, quote: '' };
-  const { value, quote } = itemValue(m, spec);
+  const { value, quote } = itemValue(m);
   const item: AttrItem = { kind: KEY, name: m[3], start, end, quote };
   if (value === undefined) return item;
   // The value as written (escapes and all), with its quotes.
@@ -62,8 +62,8 @@ function lexItem(m: RegExpExecArray, pos: number, spec: SpecVersion): AttrItem {
  * text. They are the items parseAttrs reads (lexAttrItems), so values come unescaped. Later items win in
  * parseAttrs, so the last of a repeated key is the one that counts.
  */
-export function lexAttrs(src: string, spec: SpecVersion = 1): AttrItem[] | null {
-  return lexAttrItems(src, spec)?.map(({ match, pos }) => lexItem(match, pos, spec)) ?? null;
+export function lexAttrs(src: string, spec: SpecVersion = 2): AttrItem[] | null {
+  return lexAttrItems(src)?.map(({ match, pos }) => lexItem(match, pos, spec)) ?? null;
 }
 
 const splice = (text: string, span: Span, insert: string) => text.slice(0, span.start) + insert + text.slice(span.end);
@@ -94,7 +94,7 @@ const unwritable = (value: AttrValue) => value !== true && /[\r\n]/.test(value);
  * (CONTAINERS[name].attrs). Null when `src` is malformed or no attribute list can hold the value (a line break, or
  * backslashes before quotes that would read as escapes).
  */
-export function setAttr(src: string, key: string, value: AttrValue, order: readonly string[] = [], spec: SpecVersion = 1): string | null {
+export function setAttr(src: string, key: string, value: AttrValue, order: readonly string[] = [], spec: SpecVersion = 2): string | null {
   const out = writeAttr(src, key, value, { order, spec });
   if (out === null || value === true) return out;
   const items = lexAttrs(out, spec);
@@ -155,12 +155,12 @@ function removeAll(src: string, kind: AttrKind, name: string | undefined, spec: 
 }
 
 /** Remove `key` (every time it is written) from the inside of an attribute list; null when `src` is malformed. */
-export function removeAttr(src: string, key: string, spec: SpecVersion = 1): string | null {
+export function removeAttr(src: string, key: string, spec: SpecVersion = 2): string | null {
   return removeAll(src, KEY, key, spec);
 }
 
 /** Set the `#id` (the last one, which wins), or remove every id when `id` is undefined. Null for a malformed list or id. */
-export function setId(src: string, id: string | undefined, spec: SpecVersion = 1): string | null {
+export function setId(src: string, id: string | undefined, spec: SpecVersion = 2): string | null {
   if (id === undefined) return removeAll(src, ID, undefined, spec);
   const items = lexAttrs(src, spec);
   if (!items || !ID_PATTERN.test(id)) return null;
@@ -183,7 +183,7 @@ export interface ContainerHeader {
 }
 
 /** The parts of a container's opening line, or null when it isn't one. */
-export function containerHeader(line: string, spec: SpecVersion = 1): ContainerHeader | null {
+export function containerHeader(line: string, _spec: SpecVersion = 2): ContainerHeader | null {
   const m = CONTAINER_OPEN.exec(line);
   if (!m) return null;
   const [, indent, colons, name, rest] = m;
@@ -191,7 +191,7 @@ export function containerHeader(line: string, spec: SpecVersion = 1): ContainerH
   const nameStart = restStart - name.length;
   let titleFrom = restStart;
   let attrs: Span | undefined;
-  const close = rest.startsWith('{') ? findAttrsEnd(rest, 0, spec) : -1;
+  const close = rest.startsWith('{') ? findAttrsEnd(rest, 0) : -1;
   if (close !== -1) {
     attrs = { start: restStart, end: restStart + close + 1 };
     titleFrom = attrs.end;
@@ -231,13 +231,13 @@ function editHeaderAttrs(line: string, h: ContainerHeader, edit: (inner: string)
 }
 
 /** Set an attribute on a container's opening line; null when the line isn't one or the value can't be written. */
-export function setContainerAttr(line: string, key: string, value: AttrValue, spec: SpecVersion = 1): string | null {
+export function setContainerAttr(line: string, key: string, value: AttrValue, spec: SpecVersion = 2): string | null {
   const h = containerHeader(line, spec);
   return h && editHeaderAttrs(line, h, (inner) => setAttr(inner, key, value, containerOrder(h.nameText), spec));
 }
 
 /** Remove an attribute from a container's opening line (and the braces when nothing is left). */
-export function removeContainerAttr(line: string, key: string, spec: SpecVersion = 1): string | null {
+export function removeContainerAttr(line: string, key: string, spec: SpecVersion = 2): string | null {
   const h = containerHeader(line, spec);
   return h && editHeaderAttrs(line, h, (inner) => removeAttr(inner, key, spec));
 }
@@ -247,7 +247,7 @@ export function removeContainerAttr(line: string, key: string, spec: SpecVersion
  * parseContainerInfo), else as the text after the name and attributes. An empty title removes it. Line breaks
  * become spaces.
  */
-export function setContainerTitle(line: string, title: string, spec: SpecVersion = 1): string | null {
+export function setContainerTitle(line: string, title: string, spec: SpecVersion = 2): string | null {
   const h = containerHeader(line, spec);
   if (!h) return null;
   const text = title.split(/\r\n|[\r\n]/).map((part) => part.trim()).filter(Boolean).join(' ');

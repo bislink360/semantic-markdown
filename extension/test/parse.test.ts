@@ -44,17 +44,17 @@ test('anchor ids from tokens match the ids in the rendered HTML', () => {
 
 test('parseSmd lists the lines of code and of display math as markdown-it reads them, after an edit too', () => {
   const lines = [
-    '---', 'smd: 1', '---', '$$', 'a', '$$', '', '$$b$$', '', '- item', '', '  $$', '  c', '  $$', '', ':::note', '$$ d', 'e $$', ':::', '',
+    '---', 'smd: 2', '---', '$$', 'a', '$$', '', '$$b$$', '', '- item', '', '  $$', '  c', '  $$', '', ':::note', '$$', 'd', 'e', '$$', ':::', '',
     'Text', '    $$ not math $$', '', '    $$ code $$', '', '```', '$$', 'fenced', '$$', '```', '', '$$', 'never closed',
   ];
   const ranges = (text: string) => ({ code: parseSmd(text).code, math: parseSmd(text).math });
-  const expected = { code: [[23, 24], [25, 30]], math: [[3, 6], [7, 8], [11, 14], [16, 18]] };
+  const expected = { code: [[25, 26], [27, 32]], math: [[3, 6], [7, 8], [11, 14], [16, 20]] };
   resetParseCache();
   assert.deepEqual(ranges(lines.join('\n')), expected);
   // An edit above moves them; one that removes a closing `$$` leaves no math there.
   const moved = { code: expected.code.map(([a, b]) => [a + 1, b + 1]), math: expected.math.map(([a, b]) => [a + 1, b + 1]) };
-  assert.deepEqual(ranges(['---', 'smd: 1', '---', 'Intro', ...lines.slice(3)].join('\n')), moved);
-  assert.deepEqual(ranges(lines.filter((_, i) => i !== 5).join('\n')).math, [[3, 7], [10, 13], [15, 17]]);
+  assert.deepEqual(ranges(['---', 'smd: 2', '---', 'Intro', ...lines.slice(3)].join('\n')), moved);
+  assert.deepEqual(ranges(lines.filter((_, i) => i !== 5).join('\n')).math, [[3, 11], [12, 16], [18, 28], [29, 33]]);
 });
 
 /** The inline math of a document's body as the line-based views read it (mathOnLine), joined over line ends. */

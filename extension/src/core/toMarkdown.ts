@@ -133,7 +133,7 @@ export function smdToMarkdown(text: string, options: ToMarkdownOptions = {}): st
       continue;
     }
     const open = notLiteral && CONTAINER_OPEN.exec(line);
-    const info = open ? parseContainerInfo(open[3] + open[4], spec) : null;
+    const info = open ? parseContainerInfo(open[3] + open[4]) : null;
     if (open && info) {
       if (REVIEW_CONTAINERS.includes(info.name) && !options.comments) {
         i = containerEnd(lines, i, spec, bodyStart);
@@ -145,7 +145,7 @@ export function smdToMarkdown(text: string, options: ToMarkdownOptions = {}): st
         continue;
       }
       current = i;
-      const title = info.title ? convertInline(substituteLine(info.title, variables, spec), figures.byId, spec, figures.blocks, counts) : '';
+      const title = info.title ? convertInline(substituteLine(info.title, variables), figures.byId, spec, figures.blocks, counts) : '';
       const requirement = info.name === 'acceptance' ? [...stack].reverse().find((f) => f.name === 'requirement')?.id : undefined;
       const head = containerMarkdown({
         name: info.name, title, values: info.attrs.values, id: info.attrs.id, figure: figures.own.get(i + numbering.offset), text, spec,
@@ -262,9 +262,9 @@ function lineMarkdown(
 ): string {
   if (literal) return line;
   // In spec v2 a trailing `{}` or `{word}` is heading text, which GitHub shows too.
-  const content = /^\s{0,3}#{1,6}\s/.test(line) ? withoutHeadingAttrs(line, document.spec) : line;
+  const content = /^\s{0,3}#{1,6}\s/.test(line) ? withoutHeadingAttrs(line) : line;
   // Math is set aside before `{{name}}` is replaced, as rendering reads it.
-  const convert = (text: string) => convertInline(substituteLine(text, document.variables, document.spec), document.figures, document.spec, document.blocks, document.counts);
+  const convert = (text: string) => convertInline(substituteLine(text, document.variables), document.figures, document.spec, document.blocks, document.counts);
   const asWritten = content === line;
   return aroundInlineMath(content, convert, asWritten ? math : undefined, asWritten ? convertedParts(parts, (whole) => aroundInlineMath(whole, convert)) : []);
 }
@@ -569,7 +569,7 @@ const STATUS_EMOJI: Record<string, string> = {
 
 /** Convert inline SMD syntax on one line, leaving code spans and `$inline math$` untouched. */
 export function convertInline(
-  line: string, figures?: ReadonlyMap<string, FigureNumber>, spec: SpecVersion = 1, blocks?: ReadonlySet<string>, counts?: () => TaskCount,
+  line: string, figures?: ReadonlyMap<string, FigureNumber>, spec: SpecVersion = 2, blocks?: ReadonlySet<string>, counts?: () => TaskCount,
 ): string {
   return aroundInlineMath(line, (text) => text
     .split(/(`+[^`]*`+)/)
@@ -609,7 +609,7 @@ function convertText(
       (content === undefined && rawAttrs === undefined ? m : directiveText(m, { pre, name, content: content ?? '', rawAttrs: rawAttrs ?? '' }, spec, counts)))
     .replace(/(!?)\[([^\]]*)\]\{([^{}\n]*)\}/g, (m, bang, content, rawAttrs) => {
       if (bang) return m;
-      const attrs = parseAttrs(rawAttrs, spec);
+      const attrs = parseAttrs(rawAttrs);
       return attrs ? spanMarkdown(content, attrs.values) : m;
     })
     .replace(/==(?=\S)([^=]+?)(?<=\S)==/g, '**$1**');
@@ -640,7 +640,7 @@ function spanMarkdown(content: string, values: Record<string, string>): string {
  */
 function directiveText(m: string, d: { pre: string; name: string; content: string; rawAttrs: string }, spec: SpecVersion, counts?: () => TaskCount): string {
   const name = spec >= 2 ? d.name.toLowerCase() : d.name;
-  const attrs = parseAttrs(d.rawAttrs, spec);
+  const attrs = parseAttrs(d.rawAttrs);
   if (spec >= 2) {
     // A list that can't be read leaves the whole item as text, as rendering does.
     if (!attrs) return m;

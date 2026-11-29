@@ -18,7 +18,6 @@ import { glossaryTerms } from './markdownItGlossary';
 import { progressTasks } from './markdownItProgress';
 import { documentLanguage, languageTag, messagesFor, type Messages } from './i18n';
 import type { MarkdownItSmdOptions } from './markdownIt';
-import { specOf } from './specVersion';
 import { REVIEW_CONTAINERS } from './reviewKinds';
 import { addTextRules } from './typography';
 import { shownValues } from './variables';
@@ -122,7 +121,7 @@ export function hostContext(md: MarkdownIt, options: MarkdownItSmdOptions): SmdC
     ownLines: options.sourceLines ?? false,
     variables: options.variables ?? true,
     messages: (env) => messagesFor(hostLanguage(env, options.lang)),
-    spec: hostSpec(options.spec),
+    spec: hostSpec(),
   };
 }
 
@@ -202,7 +201,7 @@ function addFrontMatter(md: MarkdownIt, ctx: SmdContext): void {
   md.renderer.rules.smd_front_matter = (tokens, idx, _opts, env) => {
     if (tokens[idx].info === 'error') return renderFrontMatterError(tokens[idx].content.split('\n'), ctx.messages(env));
     const data = tokens[idx].meta as Record<string, unknown>;
-    const shown = shownValues(data, tokens[idx].content, specOf(env)) as Record<string, unknown>;
+    const shown = shownValues(data, tokens[idx].content) as Record<string, unknown>;
     const header = renderHeader((s) => md.renderInline(s, { ...(env as object), smdVariables: {} }), data, ctx.messages(env), shown);
     return `${header}\n`;
   };

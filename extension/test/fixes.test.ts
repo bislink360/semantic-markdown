@@ -111,7 +111,7 @@ test('applyFixes: several fixes in one document, adjacent edits, and one pass pe
   const result = applyFixes(src, diagnostics);
   assert.equal(result.applied, diagnostics.filter((d) => d.fix).length, 'no fix overlaps another');
   assert.equal(result.text, [
-    '---', 'smd: 1', 'status: approved', 'toc: true', 'accent: blue', 'title: Plan', '---',
+    '---', 'status: approved', 'toc: true', 'accent: blue', 'title: Plan', '---',
     ':::decision{status=accepted date=2026-09-01}', 'A [b]{color=blue size=lg} :priority[high]', '',
     ':::warning', 'x', ':::', '', ':::note', '```ts', 'code', '```',
   ].join('\n'));
@@ -124,8 +124,8 @@ test('applyFixes: several fixes in one document, adjacent edits, and one pass pe
 });
 
 test('applyFixes: CRLF is kept, overlapping edits apply once, insertions at one point close the innermost first', () => {
-  assert.equal(applyFixes('---\r\nsmd: 1\r\nstatus: aproved\r\n---\r\n:::note\r\nx\r\n', validateSmd('---\r\nsmd: 1\r\nstatus: aproved\r\n---\r\n:::note\r\nx\r\n', options)).text,
-    '---\r\nsmd: 1\r\nstatus: approved\r\n---\r\n:::note\r\nx\r\n:::\r\n');
+  assert.equal(applyFixes('---\r\nsmd: 2\r\nstatus: aproved\r\n---\r\n:::note\r\nx\r\n', validateSmd('---\r\nsmd: 2\r\nstatus: aproved\r\n---\r\n:::note\r\nx\r\n', options)).text,
+    '---\r\nsmd: 2\r\nstatus: approved\r\n---\r\n:::note\r\nx\r\n:::\r\n');
   const fix = { line: 0, column: 0, endColumn: 3, replacement: 'b', title: 't' };
   const diagnostic = (line: number, f: Diagnostic['fix']): Diagnostic => ({ line, column: 0, endColumn: 1, severity: 'warning', code: 'x/y', message: '', fix: f });
   assert.deepEqual(applyFixes('aaa', [diagnostic(0, fix), diagnostic(0, { ...fix, replacement: 'c' })]), { text: 'b', applied: 1 });
@@ -138,11 +138,11 @@ const cli = join(__dirname, '..', 'dist', 'cli.js');
 test('CLI: smd validate --fix repeats until nothing is left to fix', { skip: !existsSync(cli) && 'run npm run build first' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'smd-fix-'));
   const file = join(dir, 'doc.smd');
-  writeFileSync(file, '---\nsmd: 1\nstatus: aproved\n---\n:::note\n```ts\ncode\n');
+  writeFileSync(file, '---\nsmd: 2\nstatus: aproved\n---\n:::note\n```ts\ncode\n');
   const out = execFileSync(process.execPath, [cli, 'validate', '--fix', '--json', '--no-mermaid', file], { encoding: 'utf8' });
   const report = JSON.parse(out);
   assert.equal(report.files[0].fixed, 3);
   assert.deepEqual(report.files[0].diagnostics, []);
-  assert.equal(readFileSync(file, 'utf8'), '---\nsmd: 1\nstatus: approved\n---\n:::note\n```ts\ncode\n```\n:::\n');
+  assert.equal(readFileSync(file, 'utf8'), '---\nsmd: 2\nstatus: approved\n---\n:::note\n```ts\ncode\n```\n:::\n');
   rmSync(dir, { recursive: true, force: true });
 });

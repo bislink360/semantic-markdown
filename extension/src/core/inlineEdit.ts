@@ -240,8 +240,7 @@ function placeOf(r: Recorded, text: string, lines: readonly string[], layout: La
 export function scanInline(lines: readonly string[], options: { allowHtml?: boolean; spec?: SpecVersion } = {}): InlineItem[] {
   const md = parser(options.allowHtml ?? true);
   const source = lines.map(normalized);
-  // The block is read with its document's spec version, as rendering reads it.
-  const env: RecordingEnv & SpecEnv & Record<string, unknown> = { smdSpec: options.spec ?? 1 };
+  const env: RecordingEnv & SpecEnv & Record<string, unknown> = { smdSpec: 2 };
   const tokens: Token[] = [];
   md.block.parse(source.join('\n'), md, env, tokens);
   const items: InlineItem[] = [];
@@ -284,7 +283,7 @@ function editAttrs(inner: string, name: string, attrs: Readonly<Record<string, s
  * it the text would no longer be one. Null when the item has no place or the change can't be written there. Values
  * are written with the escapes of `spec`, the document's spec version.
  */
-export function editInline(line: string, item: InlineItem, change: InlineChange, spec: SpecVersion = 1): string | null {
+export function editInline(line: string, item: InlineItem, change: InlineChange, spec: SpecVersion = 2): string | null {
   const at = item.at;
   if (!at) return null;
   let attrsText = at.attrs ? line.slice(at.attrs.start + 1, at.attrs.end - 1) : '';

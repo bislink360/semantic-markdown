@@ -158,7 +158,7 @@ test('sectionExcerpt: a GitHub id shows the heading\'s section', () => {
 const found = (src: string, options = {}) => validateSmd(src, options).map((d) => `${d.line}:${d.code}:${d.severity}`);
 
 test('validate: a link by GitHub id is info, with a fix to the heading id; never a warning', () => {
-  const src = '---\nsmd: 1\n---\n## foo_bar\n\n## 1.2.0 — 2026-03-01\n\nSee [x](#foo_bar), [y](#120--2026-03-01) and [z](#foobar).\n';
+  const src = '---\nsmd: 2\n---\n## foo_bar\n\n## 1.2.0 — 2026-03-01\n\nSee [x](#foo_bar), [y](#120--2026-03-01) and [z](#foobar).\n';
   const diags = validateSmd(src);
   assert.deepEqual(diags.map((d) => `${d.line}:${d.code}:${d.severity}`), ['7:link/github-anchor:info', '7:link/github-anchor:info']);
   assert.equal(diags[0].message,

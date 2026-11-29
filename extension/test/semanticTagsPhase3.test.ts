@@ -110,10 +110,10 @@ test('R59: :since[1.6] renders a version label in spec v2', () => {
   assert.deepEqual(found(text, 'directive/unknown'), []);
 });
 
-test('AC17 (R61): in spec v1 :since stays text', () => {
+test('AC17 (sv-02): every document reads :since with spec v2 rules', () => {
   const text = v1('Added :since[1.6] here.');
-  assert.match(renderSmd(text, { today: TODAY }).html, /Added :since\[1\.6\] here\./);
-  assert.match(smdToMarkdown(text), /Added :since\[1\.6\] here\./);
+  assert.match(renderSmd(text, { today: TODAY }).html, /smd-since/);
+  assert.match(smdToMarkdown(text), /Added \(since 1\.6\) here\./);
 });
 
 test('R58 (de): the labels follow lang', () => {

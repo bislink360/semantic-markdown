@@ -11,13 +11,13 @@ There are two version numbers:
 | **Spec version** | `2` | The format: which syntax exists and what it means | `smd: 2` in a document's front matter; `smd --version` prints `smd 3.0.0 (Semantic Markdown spec v2)` |
 | **Tools version** | `3.0.0` | One release of everything: the VS Code extension, the `smd` CLI, the npm package `semantic-markdown`, the agent skills, the MCP server, the GitHub Action and the other integrations | The release tag `v3.0.0`, package versions |
 
-The tools move often; the spec rarely. Tools 3.x read spec v2 documents and spec v1 documents (those with `smd: 1` or no `smd` key, which includes every `.md` file) exactly as 2.x tools did. A document says which rules it is written for, so a newer tool never changes what an older document means.
+The tools move often; the spec rarely. Semantic Markdown reads every document with the spec v2 rules (`smd: 2` or omitted). Spec v1 support and `smd migrate` ended after 6.x; run `npx semantic-markdown@6 migrate --to 2 <files>` to migrate legacy `smd: 1` documents.
 
 ## Spec v2 is stable
 
 - **No breaking change to spec v2.** A document that is valid spec v2 today keeps its meaning and stays valid in every later tools release that reads spec v2. New syntax may be added (a block, a directive, an attribute, a value, a front matter key), only in forms that existing text can't already match.
 - **Spec v3 needs an RFC.** A change that would read existing documents differently can only come as a new spec version, proposed in an RFC in this repository (as [spec v2 was](../rfcs/spec-v2.smd)) and discussed in public before it is accepted.
-- **Old specs keep working.** When a new spec version ships, the tools keep reading the previous one for at least one major release of the tools, warn about it, and `smd migrate` moves documents across, as it does from v1 to v2 today ([reference/spec.md §10.1](spec.md#101-migrating-to-spec-v2)).
+- **Old specs keep working across major transitions.** When a new spec version ships, the tools keep reading the previous one across major releases, warn about it, and ship a migrator before retiring the older spec version (as v1 was kept through 2.x–6.x and retired in 7.0).
 
 ## What each tools release may change
 

@@ -160,7 +160,7 @@ interface FigureDocument {
 function numberDocument(doc: FigureDocument, walk: FigureWalk): void {
   const own = new Map<number, Figure>();
   walk.byDocument.set(doc.key, own);
-  const includes = walk.source.readFile ? findIncludes(doc.lines, doc.from, doc.to, walk.spec) : [];
+  const includes = walk.source.readFile ? findIncludes(doc.lines, doc.from, doc.to) : [];
   const events = [...doc.figures.map((figure) => ({ line: figure.line, figure })), ...includes.map((include) => ({ line: include.line, include }))]
     .sort((a, b) => a.line - b.line);
   // The last line of the include whose fallback body the included text replaces.

@@ -93,7 +93,7 @@ export function blockRevision(text: string, id: string): BlockRevision {
   const container = blocks.find((b) => b.line === owner.line && b.type !== 'task' && b.type !== 'heading');
   if (container && CONTAINER_OPEN.test(lines[owner.line])) {
     const open = CONTAINER_OPEN.exec(lines[owner.line]);
-    const info = open ? parseContainerInfo(open[3] + open[4], parseSmd(text).spec) : null;
+    const info = open ? parseContainerInfo(open[3] + open[4]) : null;
     const closed = container.endLine > container.line && /^\s{0,3}:{3,}\s*$/.test(lines[container.endLine]);
     const bodyEnd = closed ? container.endLine - 1 : container.endLine;
     const body = normalized(own(owner.line + 1, bodyEnd));

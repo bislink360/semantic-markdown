@@ -40,7 +40,7 @@ import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
 import { closesFenceLine, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
 import {
-  checkCloser, checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
+  checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
 } from './v2Hints';
 import {
   attrKeyFix, attrValueFix, booleanValue, closeAtEndFix, frontMatterValueFix, normalizeDate, replaceOnceFix, uniqueSuggestion,
@@ -183,7 +183,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
     }
 
     if (mathStart >= 0) {
-      if (closesDisplayMath(raw, spec)) {
+      if (closesDisplayMath(raw)) {
         mathLines.push(raw.trimEnd().slice(0, -2));
         checkMath(mathLines.join('\n'), mathStart, wholeLine);
         mathStart = -1;
@@ -195,7 +195,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
     }
     const trimmed = raw.trim();
     // A `$$` in indented code is code: it opens no math (its text checks are dropped as literal).
-    const math = trimmed.startsWith('$$') && !inCode(i) ? mathOpener(trimmed, spec) : null;
+    const math = trimmed.startsWith('$$') && !inCode(i) ? mathOpener(trimmed) : null;
     if (math === 'line') {
       checkMath(trimmed.slice(2, -2), i, wholeLine);
       continue;
@@ -210,20 +210,20 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
 
     const close = CONTAINER_CLOSE.exec(raw);
     if (close) {
-      closeContainer(stack, { line: i, indent: close[1].length, colons: close[2].length }, spec, { lines, push });
+      closeContainer(stack, { line: i, indent: close[1].length, colons: close[2].length }, { lines, push });
       continue;
     }
     const open = CONTAINER_OPEN.exec(raw);
     if (open) {
       const len = open[2].length;
       const col = open[1].length;
-      const info = parseContainerInfo(open[3] + open[4], spec);
+      const info = parseContainerInfo(open[3] + open[4]);
       if (info) {
         const parent = stack[stack.length - 1];
         const nameStart = raw.indexOf(open[3], col + len);
         const nameEnd = nameStart + info.name.length;
         checkContainer(info, i, nameStart, nameEnd, parent?.name, push, raw);
-        checkContainerHints(info, i, raw, nameEnd, push, spec);
+        checkContainerHints(info, i, raw, nameEnd, push);
         if (Object.entries(ID_ATTRIBUTES).some(([key, names]) => names.includes(info.name) && info.attrs.values[key] !== undefined)) idAttrBlocks.push({ line: i, raw, info });
         stack.push({ name: info.name, len, line: i });
       }
@@ -233,7 +233,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
     const h1 = /^#\s+(.+)$/.exec(raw);
     if (h1 && !firstH1) {
       const h1Text = stripTrailingHashes(h1[1]);
-      if (h1Text) firstH1 = { text: withoutHeadingAttrs(h1Text, spec), line: i };
+      if (h1Text) firstH1 = { text: withoutHeadingAttrs(h1Text), line: i };
     }
     if (/^\s{0,3}#{1,6}\s/.test(raw)) checkHeadingAttrs(raw, i, pushText, spec);
 
@@ -284,7 +284,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   checkEvidence(text, lines, pushText, options.today);
   checkFootnotes(text, pushText);
   // Release headings and glossary terms are read with their `{{name}}` values in, as they render.
-  const expanded = lines.map((l) => substituteLine(l, fm.data, spec));
+  const expanded = lines.map((l) => substituteLine(l, fm.data));
   const terms = checkGlossary({ lines, expanded, spec }, fm.bodyStartLine, push, () => includedTermIds(text, options.readFile, getRendered));
   checkTermIds(terms, text, lines, fm.bodyStartLine, push);
   for (const block of findChangelogs(expanded, fm.bodyStartLine, spec)) checkChangelog(block.entries, lines, push);
@@ -347,12 +347,6 @@ function unknownKey(key: string, l: number, lines: string[], push: Push): void {
 /** Status values whose documents are not expected to be kept up to date. */
 const RETIRED_STATUS = ['archived', 'deprecated'];
 
-/**
- * The version a document without an `smd` key is read with, which the fix for the missing key writes, so that the
- * fix (and `smd validate --fix`) never changes which rules read it. `smd migrate --to 2` moves a document to spec v2.
- */
-const UNDECLARED_SPEC = 1;
-
 /** Front matter checks, driven by FRONTMATTER_SCHEMA. Keys outside the schema are custom metadata. */
 function checkFrontMatter(
   data: Record<string, unknown>, lines: string[], end: number, push: Push, options: ValidateOptions, isCode: (line: number) => boolean,
@@ -369,15 +363,12 @@ function checkFrontMatter(
     push(l, 0, lines[l]?.length ?? key.length, severity, code, message, fix?.(lines, l, key, String(data[key])));
   };
 
-  if (data.smd === undefined) {
-    push(0, 0, 3, 'info', 'frontmatter/version', `Add "smd: ${UNDECLARED_SPEC}" to the front matter so tools know which Semantic Markdown version this file targets.`,
-      { line: 1, column: 0, endColumn: 0, replacement: `smd: ${UNDECLARED_SPEC}\n`, title: `Add "smd: ${UNDECLARED_SPEC}"` });
-  } else {
+  if (data.smd !== undefined) {
     checkSmdVersion(data.smd, keyLine('smd'), lines, push);
   }
 
   // Custom keys the body shows with `{{key}}` are meant: no unknown-key hint for them.
-  const shown = new Set(findVariables(lines, end, isCode, specVersion(data)).map((v) => v.name.split('.')[0]));
+  const shown = new Set(findVariables(lines, end, isCode).map((v) => v.name.split('.')[0]));
   for (const [key, value] of Object.entries(data)) {
     const prop = frontMatterProperty(key);
     if (!prop) {
@@ -448,17 +439,17 @@ const fenceCloser = (fence: string) => new RegExp(`^\\s{0,3}${fence[0] === '`' ?
  * the body checks skip them, also inside math, so a fence is a fence whether math is open or not. Hence once one
  * opener is never closed, no line after it closes math, and every later multi-line opener is unclosed too.
  */
-function unclosedMathLines(lines: readonly string[], start: number, spec: SpecVersion, inCode: (line: number) => boolean): Set<number> {
+function unclosedMathLines(lines: readonly string[], start: number, _spec: SpecVersion, inCode: (line: number) => boolean): Set<number> {
   const opensBlock = (i: number) => {
     const trimmed = lines[i].trim();
-    return trimmed.startsWith('$$') && !inCode(i) && mathOpener(trimmed, spec) === 'block';
+    return trimmed.startsWith('$$') && !inCode(i) && mathOpener(trimmed) === 'block';
   };
   const unclosed = new Set<number>();
   let open = -1;
   outsideFences(lines, start, (i) => {
     if (open < 0) {
       if (opensBlock(i)) open = i;
-    } else if (closesDisplayMath(lines[i], spec)) {
+    } else if (closesDisplayMath(lines[i])) {
       open = -1;
     }
   });
@@ -488,35 +479,19 @@ function containerCloseFix(lines: string[], line: number, len: number, fence: ob
   return fence || mathStart >= 0 ? undefined : closeAtEndFix(lines, line, ':'.repeat(len));
 }
 
-/**
- * How a `$$` line outside code opens display math, given its trimmed text (see displayMathOpener). Spec v1 as the
- * validator always read it: `$$…$$` on one line, else math that a line ending with `$$` closes.
- */
-function mathOpener(trimmed: string, spec: SpecVersion): 'line' | 'block' | null {
-  if (spec === 2) return displayMathOpener(trimmed, spec);
-  const rest = trimmed.slice(2);
-  return rest.endsWith('$$') && rest.length > 2 ? 'line' : 'block';
+function mathOpener(trimmed: string): 'line' | 'block' | null {
+  return displayMathOpener(trimmed);
 }
 
 /** A closing fence: its zero-based line, its indentation and its colon count. */
 interface Closer { line: number; indent: number; colons: number }
 
-/**
- * A closing fence closes the open containers closedBy gives (containers.ts). Spec v1: the innermost, with the
- * `container/colons` hint when its colon count differs. Spec v2: the innermost with as many colons, reporting the
- * containers it closes with it (`container/unclosed`, a warning: they end where the document shows them end), or,
- * when no open container has as many, the innermost, with a `container/colons` warning.
- */
-function closeContainer(stack: OpenContainer[], closer: Closer, spec: SpecVersion, at: { lines: string[]; push: Push }): void {
+function closeContainer(stack: OpenContainer[], closer: Closer, at: { lines: string[]; push: Push }): void {
   const { line, indent, colons } = closer;
-  const closed = closeContainers(stack, colons, spec, (o) => o.len);
+  const closed = closeContainers(stack, colons, 2, (o) => o.len);
   const own = closed.at(-1);
   if (!own) {
     at.push(line, 0, at.lines[line]?.length ?? 1, 'warning', 'container/stray-close', `Closing "${':'.repeat(colons)}" has no matching opening container.`);
-    return;
-  }
-  if (spec === 1) {
-    checkCloser(line, indent, colons, own, at.push);
     return;
   }
   for (const inner of closed.slice(0, -1)) {
@@ -667,7 +642,7 @@ function checkInline(raw: string, line: number, push: Push, read: { variables: V
     checkDirective(at, { name: directiveName(m[2], spec), col, end, content: m[3], attrList: m[4] }, read.variables);
   }
   checkStyledSpans(at, directiveSpans);
-  checkInlineAttrLists(raw, text, line, push, spec);
+  checkInlineAttrLists(raw, text, line, push);
 }
 
 /** `:name[content]{attrs}` on a line: the name in lower case in spec v1, in any case in spec v2. */
@@ -712,7 +687,7 @@ function checkDirective(at: InlineAt, d: DirectiveUse, variables: Variables): vo
   const spec = isKnownDirective(d.name, at.spec) ? own(INLINE_DIRECTIVES, d.name) : undefined;
   if (!spec) { unknownDirective(at, d); return; }
   if (spec.content && !d.content) push(line, d.col, d.end, 'error', 'directive/content', `":${d.name}" needs content in brackets, e.g. ${spec.example}.`);
-  const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1), at.spec) : null;
+  const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1)) : null;
   if (d.attrList && !attrs) { attrSyntax(push, { line, column: d.col, end: d.end }, d.attrList, `:${d.name}`, 'Malformed attribute list.'); return; }
   // Checked with front matter variables replaced: :due[{{deadline}}] is the date in "deadline".
   const content = substituteLine(d.content?.slice(1, -1) ?? '', variables).trim();
@@ -737,7 +712,7 @@ function unknownDirective(at: InlineAt, d: DirectiveUse): void {
   }
   push(line, col, end, 'warning', 'directive/unknown',
     `Unknown inline directive ":${name}"${hint ? ` — did you mean ":${hint}"?` : '.'} It renders as its content, in a plain span.`, fix);
-  const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1), spec) : null;
+  const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1)) : null;
   if (d.attrList && !attrs) { attrSyntax(push, { line, column: col, end }, d.attrList, `:${name}`, 'Malformed attribute list.'); return; }
   for (const p of attrs ? attrsToStyle(attrs).problems : []) push(line, col, end, p.severity, 'attrs/value', p.message, styleFix(line, at.text, col, end, p));
 }
@@ -801,12 +776,12 @@ function checkDirectiveAttr(
 }
 
 /** `[text]{attrs}` styled spans; the attribute lists that belong to directives are skipped. */
-function checkStyledSpans({ line, text, push, spec }: InlineAt, directiveSpans: Array<[number, number]>): void {
+function checkStyledSpans({ line, text, push }: InlineAt, directiveSpans: Array<[number, number]>): void {
   for (const m of text.matchAll(/\]\{([^{}\n]*)\}/g)) {
     const col = m.index! + 1;
     const end = col + m[0].length - 1;
     if (directiveSpans.some(([s, e]) => col > s && col < e)) continue;
-    const attrs = parseAttrs(m[1], spec);
+    const attrs = parseAttrs(m[1]);
     if (!attrs) { attrSyntax(push, { line, column: col, end }, m[1], 'this styled span', 'Malformed attribute list. Expected {key=value key2="value 2" .class}.'); continue; }
     const keys = Object.keys(attrs.values);
     for (const key of keys) {
@@ -1355,7 +1330,7 @@ function ambiguousRef(id: string, owners: ReadonlyArray<{ line: number; file?: s
  * 1.6, `{{…}}` was plain text (templates, Handlebars or Jinja examples), so it must not start failing checks.
  */
 function checkVariables(lines: string[], bodyStart: number, data: Variables, push: Push, isCode: (line: number) => boolean): void {
-  const uses = findVariables(lines, bodyStart, isCode, specVersion(data));
+  const uses = findVariables(lines, bodyStart, isCode);
   if (!uses.length) return;
   const names = [...new Set([...Object.keys(data), ...variableNames(data).map((v) => v.name)])];
   for (const use of uses) {
@@ -1403,8 +1378,8 @@ function unknownRef(ref: FigureRef, ids: string[], push: Push): void {
  * a `{{name}}` value counts, as rendering marks it: uses are found in the lines as written and with the values in.
  */
 function checkGlossary(text: { lines: string[]; expanded: string[]; spec: SpecVersion }, bodyStart: number, push: Push, included: () => Set<string>): GlossaryEntry[] {
-  const { lines, expanded, spec } = text;
-  const glossary = findGlossary(lines, bodyStart, spec);
+  const { lines, expanded } = text;
+  const glossary = findGlossary(lines, bodyStart);
   for (const problem of glossary.problems) glossaryProblem(problem, push);
   const first = new Map<string, GlossaryEntry>();
   for (const entry of glossary.entries) {
@@ -1417,9 +1392,9 @@ function checkGlossary(text: { lines: string[]; expanded: string[]; spec: SpecVe
     }
   }
   if (!first.size) return [];
-  const used = new Set(findTermUses(lines, bodyStart, glossary, spec).map((u) => u.entry.id));
+  const used = new Set(findTermUses(lines, bodyStart, glossary).map((u) => u.entry.id));
   if (expanded.some((l, i) => l !== lines[i])) {
-    for (const use of findTermUses(expanded, bodyStart, glossary, spec)) used.add(use.entry.id);
+    for (const use of findTermUses(expanded, bodyStart, glossary)) used.add(use.entry.id);
   }
   const unused = [...first.values()].filter((e) => !used.has(e.id));
   const usedInIncludes = unused.length ? included() : new Set<string>();
@@ -1666,11 +1641,11 @@ function checkHeadingAttrs(raw: string, line: number, push: Push, spec: SpecVers
   if (!m) return;
   const col = m.index + m[0].indexOf('{');
   const end = col + m[1].length + 2;
-  const attrs = parseAttrs(m[1], spec);
+  const attrs = parseAttrs(m[1]);
   if (!attrs) { attrSyntax(push, { line, column: col, end }, m[1], 'this heading', 'Malformed heading attribute list. Expected {#id .class agent=skip}.'); return; }
   // In spec v2 an empty list, or one with a bare word, is heading text (RFC proposal 5): there is nothing to check.
-  if (spec >= 2 && !headingAttrList(raw, spec)) return;
-  checkHeadingHints(line, raw, m.index, col, end - 1, push, spec);
+  if (spec >= 2 && !headingAttrList(raw)) return;
+  checkHeadingHints(line, raw, m.index, col, end - 1, push);
   const keys = Object.keys(attrs.values);
   for (const [key, value] of Object.entries(attrs.values)) {
     if (key !== 'agent') {

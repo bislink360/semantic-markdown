@@ -44,7 +44,7 @@ export const COMMAND_OPTIONS: Readonly<Record<string, CommandOptions>> = {
   fmt: { flags: ['--check', '--stdout'] },
   merge: { flags: ['--install', '--uninstall'], values: ['--dir', '--command'] },
   review: { flags: ['--all', '--json'], values: ['--by', '--today', '--text', '--reason', '--kind', '--title'] },
-  migrate: { flags: ['--dry-run', '--check', '--json', '--keep-typography', '--link-domains', '--quote-variables', '--no-verify'], values: ['--to'], checksOwn: true },
+  migrate: { open: true },
   build: { flags: ['--md', '--clean', '--comments', '--no-content-policy'], values: ['--lang', '--url', '--out', '--title', '--base', '--image', '--today'] },
   export: {
     flags: ['--comments', '--help', '-h', '--landscape', '--html-only', '--no-content-policy', '--offline'],

@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Rules and suppression comments
 summary: Exercises the 1.2 validation additions so later releases are compared against them.
 status: draft

@@ -264,7 +264,7 @@ const CHECKED_CODES = [
   'link/missing-anchor', 'link/undefined-reference', 'footnote/undefined', 'figure/unknown-ref', 'link/missing-file', 'attrs/value', 'directive/unknown', 'attrs/value',
   'variable/undefined',
 ];
-const HEAD = ['---', 'smd: 1', 'title: V', '---', ''];
+const HEAD = ['---', 'smd: 2', 'title: V', '---', ''];
 const found = (text: string) => validateSmd(text, { today: TODAY, fileExists: () => false }).map((d) => `${d.line}:${d.code}`);
 
 test('validation reports nothing inside indented code or math, where nothing is syntax', () => {
@@ -386,7 +386,7 @@ test('a `$$` line in indented code opens no math: no false math/unclosed, and th
 });
 
 test('a `$$` line in indented code hides no {{name}} after it from the variable checks', () => {
-  const text = ['---', 'smd: 1', 'title: V', 'release: "2.0"', '---', '', 'Example:', '', '    $$', '    x', '', 'Version {{release}}, not {{relase}}.'].join('\n');
+  const text = ['---', 'smd: 2', 'title: V', 'release: "2.0"', '---', '', 'Example:', '', '    $$', '    x', '', 'Version {{release}}, not {{relase}}.'].join('\n');
   assert.match(renderSmd(text).html, /Version 2\.0, not \{\{relase\}\}\./);
   // `release` is shown, so it is no unknown key; `{{relase}}` is undefined.
   assert.deepEqual(found(text), ['11:variable/undefined']);

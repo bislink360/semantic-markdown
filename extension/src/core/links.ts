@@ -131,9 +131,9 @@ function closesLinkText(line: string, close: number): boolean {
 /** The `file="…"` of every `:::include` (outside code), at the column it starts. */
 function addIncludes(
   lines: string[], from: number,
-  add: (target: string, line: number, column: number, kind: LinkTarget['kind']) => unknown, spec: SpecVersion,
+  add: (target: string, line: number, column: number, kind: LinkTarget['kind']) => unknown, _spec: SpecVersion,
 ): void {
-  for (const { line, info } of findIncludes(lines, from, undefined, spec)) {
+  for (const { line, info } of findIncludes(lines, from, undefined)) {
     const file = info.attrs.values.file;
     const column = file ? lines[line].indexOf(file, lines[line].indexOf('file')) : -1;
     if (file && column >= 0) add(file, line, column, 'include');

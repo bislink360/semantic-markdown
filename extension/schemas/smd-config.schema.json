@@ -70,16 +70,6 @@
           ],
           "description": "Every attrs/… rule. Exact codes win."
         },
-        "heading/*": {
-          "enum": [
-            "off",
-            "error",
-            "warning",
-            "info",
-            "hint"
-          ],
-          "description": "Every heading/… rule. Exact codes win."
-        },
         "directive/*": {
           "enum": [
             "off",
@@ -640,16 +630,6 @@
           ],
           "description": "A key, #id or class is given twice in one attribute list; the last one is used"
         },
-        "heading/attrs-text": {
-          "enum": [
-            "off",
-            "error",
-            "warning",
-            "info",
-            "hint"
-          ],
-          "description": "A heading ends in {} or in a list with a bare word ({ok}), which spec v2 reads as heading text"
-        },
         "directive/unknown": {
           "enum": [
             "off",
@@ -849,16 +829,6 @@
             "hint"
           ],
           "description": "Includes nest more than 8 deep"
-        },
-        "include/section-match": {
-          "enum": [
-            "off",
-            "error",
-            "warning",
-            "info",
-            "hint"
-          ],
-          "description": "The :::include section finds a heading only by a part of its text; spec v2 matches an exact id or the whole text"
         },
         "include/too-large": {
           "enum": [

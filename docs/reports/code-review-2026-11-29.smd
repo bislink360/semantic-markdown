@@ -99,7 +99,7 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 
 :badge[Major release]{color=purple} · :progress{basis=tasks}
 
-- [ ] Execute Spec v1 removal (`sv-01` to `sv-07` in `ROADMAP.smd`): migrate tracked v1 documents, remove `migrate.ts` and ~55 files of `specVersion` branching, and update docs, skills and snapshots :priority[P1] {#ph4-1}
+- [x] Execute Spec v1 removal (`sv-01` to `sv-07` in `ROADMAP.smd`): migrate tracked v1 documents, remove `migrate.ts` and ~55 files of `specVersion` branching, and update docs, skills and snapshots :priority[P1] {#ph4-1}
 
 **Exit gate:** single spec-v2 code path across `core/`, tests and snapshots before deep core refactors begin.
 

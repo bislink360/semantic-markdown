@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Figures and numbered references
 summary: Exercises the 1.6 figure additions (:::figure captions, kinds and numbering, :ref references) so later releases are compared against them.
 status: draft

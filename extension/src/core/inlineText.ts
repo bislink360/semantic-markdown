@@ -105,7 +105,7 @@ function plain(s: string, { today, openTask, figures, blocks, spec, counts }: Te
       (content === undefined && rawAttrs === undefined
         ? m
         : directiveText(m, { pre, name: spec >= 2 ? name.toLowerCase() : name, content: content ?? '', rawAttrs: rawAttrs ?? '' }, { today, openTask, spec, counts })))
-    .replace(/(!?)\[([^\]]*)\]\{([^{}\n]*)\}/g, (m, bang, content, rawAttrs) => (bang || !parseAttrs(rawAttrs, spec) ? m : content))
+    .replace(/(!?)\[([^\]]*)\]\{([^{}\n]*)\}/g, (m, bang, content, rawAttrs) => (bang || !parseAttrs(rawAttrs) ? m : content))
     .replace(/==(?=\S)([^=]+?)(?<=\S)==/g, '$1');
 }
 
@@ -131,7 +131,7 @@ function directiveText(
   m: string, { pre, name, content, rawAttrs }: { pre: string; name: string; content: string; rawAttrs: string },
   { today, openTask, spec, counts }: { today: string | undefined; openTask: boolean; spec: SpecVersion; counts?: () => TaskCount },
 ): string {
-  const attrs = parseAttrs(rawAttrs, spec);
+  const attrs = parseAttrs(rawAttrs);
   if (spec >= 2 && !attrs) return m;
   if (spec >= 2 && !Object.hasOwn(INLINE_DIRECTIVES, name)) return `${pre}${content}`;
   if (!isKnownDirective(name, spec)) return m;

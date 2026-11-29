@@ -407,7 +407,7 @@ export class DocumentGraph {
   private sectionTarget(file: string, section: string): { status: TargetStatus; node?: GraphNode } {
     const doc = this.document(file);
     if (!('text' in doc)) return { status: doc.status };
-    const found = findSection(sectionsOf(parseSmd(doc.text).headings, doc.lines.length), section, doc.spec);
+    const found = findSection(sectionsOf(parseSmd(doc.text).headings, doc.lines.length), section);
     const node = found && this.nodeAt(file, found.start);
     return node ? { status: 'resolved', node } : { status: 'missing' };
   }

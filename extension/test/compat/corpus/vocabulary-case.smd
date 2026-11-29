@@ -1,21 +1,21 @@
 ---
-smd: 1
+smd: 2
 title: Vocabulary values in any case
 summary: Pins that enumerated values are matched in any case, so later releases are compared against it. `smd fmt` keeps them as written.
-status: Approved
-audience: Both
-theme: Light
+status: approved
+audience: both
+theme: light
 updated: 2026-10-15
 ---
 
 ## Values
 
-:::decision{status=Accepted date=2026-10-15}
+:::decision{status=accepted date=2026-10-15}
 Container values were always matched in any case; directive and front matter values are too, since 1.10.
 :::
 
-Conversion is :metric[3.1%]{label="Conversion" delta="+0.4%" trend=Up good=Up} this week.
+Conversion is :metric[3.1%]{label="Conversion" delta="+0.4%" trend=up good=up} this week.
 
-:::api{method=get path="/v1/items"}
+:::api{method=GET path="/v1/items"}
 Lists items.
 :::

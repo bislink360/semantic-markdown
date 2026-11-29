@@ -108,7 +108,7 @@ function listUses(value: string, offset: number, line: number, kind: IdUseKind, 
 }
 
 /** The ids each id attribute lists, on the opening lines of the containers it applies to. */
-function attributes(text: string, lines: string[], spec: SpecVersion): IdUse[] {
+function attributes(text: string, lines: string[], _spec: SpecVersion): IdUse[] {
   const uses: IdUse[] = [];
   for (const block of tagBlocks(text)) {
     const keys = Object.entries(ID_ATTRIBUTES).filter(([key, names]) => names.includes(block.name) && block.values[key] !== undefined).map(([key]) => key);
@@ -119,8 +119,8 @@ function attributes(text: string, lines: string[], spec: SpecVersion): IdUse[] {
     if (!open?.[4].startsWith('{')) continue;
     const rest = open[4];
     const restStart = raw.length - rest.length;
-    const end = findAttrsEnd(rest, 0, spec);
-    const items = end < 0 ? null : lexAttrItems(rest.slice(1, end), spec);
+    const end = findAttrsEnd(rest, 0);
+    const items = end < 0 ? null : lexAttrItems(rest.slice(1, end));
     for (const { match: m, pos } of items ?? []) {
       if (!m[3] || !keys.includes(m[3])) continue;
       const value = m[4] ?? m[5] ?? m[6];

@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Checkout squad — status 2026-09-26
 summary: On track for the 2026-10-20 A/B test; the one risk is Apple Pay domain verification, and we need a decision on guest wallet buttons by 2026-10-01.
 status: approved

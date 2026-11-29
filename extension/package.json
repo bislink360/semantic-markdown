@@ -218,18 +218,6 @@
         "category": "Semantic Markdown"
       },
       {
-        "command": "smd.previewMigration",
-        "title": "Preview Migration to Spec v2",
-        "category": "Semantic Markdown",
-        "enablement": "editorLangId == smd"
-      },
-      {
-        "command": "smd.migrateToV2",
-        "title": "Migrate to Spec v2",
-        "category": "Semantic Markdown",
-        "enablement": "editorLangId == smd"
-      },
-      {
         "command": "smd.showAgentView",
         "title": "Show Agent View (what AI agents read)",
         "category": "Semantic Markdown",

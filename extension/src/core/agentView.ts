@@ -211,7 +211,7 @@ function viewScope(text: string, options: AgentViewOptions): ViewScope {
   // what it shows (strict audience filtering).
   const inSkippedSection = (line: number) => skipped.some((s) => line >= s.start && line <= s.end);
   const inScope = (line: number) => !inSkippedSection(line) && (isPinned(line) || !selected || selected.some((s) => line >= s.start && line <= s.end));
-  const shown = shownValues(fm.data, text, specVersion(fm.data));
+  const shown = shownValues(fm.data, text);
   return {
     data: fm.data, shown, unread: unreadFrontMatter(text, fm), bodyStart: fm.bodyStartLine, lines, sections, selected, skipped, missingSections, resolved, inScope,
     pinned,

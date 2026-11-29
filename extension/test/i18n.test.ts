@@ -177,7 +177,7 @@ test('agent views and to-md stay English and unchanged by lang', () => {
 });
 
 test('validation: lang is checked, at most as information', () => {
-  const codes = (lang: string) => validateSmd(`---\nsmd: 1\nlang: ${lang}\n---\n\nBody\n`)
+  const codes = (lang: string) => validateSmd(`---\nsmd: 2\nlang: ${lang}\n---\n\nBody\n`)
     .filter((d) => d.code.startsWith('frontmatter/'))
     .map((d) => `${d.line}:${d.code}:${d.severity}`);
   for (const ok of ['de', 'pt-BR', 'en-GB', 'zh-Hant', 'ja']) assert.deepEqual(codes(ok), [], ok);

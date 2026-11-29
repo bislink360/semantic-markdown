@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Inline items across line breaks
 summary: Pins inline directives and styled spans whose brackets run over a line break, as CommonMark link text may, so later releases are compared against it.
 status: draft

@@ -47,7 +47,7 @@ export function getDocumentInfo(text: string, options: ValidateOptions = {}): Sm
 
   const stack: OpenBlock[] = [];
   let fence: string | null = null;
-  const inMath = displayMath(lines, rendered.spec);
+  const inMath = displayMath(lines);
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
     const line = lines[i];
     for (const s of stack) if (s.name === 'agent') s.body.push(line);
@@ -70,7 +70,7 @@ export function getDocumentInfo(text: string, options: ValidateOptions = {}): Sm
       continue;
     }
     const open = CONTAINER_OPEN.exec(line);
-    const info = open ? parseContainerInfo(open[3] + open[4], rendered.spec) : null;
+    const info = open ? parseContainerInfo(open[3] + open[4]) : null;
     if (open && info) {
       containers[info.name] = (containers[info.name] ?? 0) + 1;
       const v = info.attrs.values;

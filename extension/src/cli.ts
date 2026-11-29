@@ -10,7 +10,6 @@ import {
   type BudgetResult, type Diagnostic, type DiffResult, type Provenance, type ReportDocument, type Tokenizer,
 } from './core';
 import { agentText, incompleteLine, peopleOnly } from './core/applicability';
-import { MIGRATE_HELP, runMigrate } from './migrateCommand';
 import { MERGE_HELP, runMerge } from './mergeCommand';
 import { followOptions, runQuery, type QueryFlags } from './queryCommand';
 import { REVIEW_HELP, runReview } from './reviewCommand';
@@ -223,7 +222,7 @@ Checking and converting:
       --stdout  print the formatted file instead of writing it (one file)
       validate and fmt take any number of files: use them as a pre-commit hook (see docs/guides/install.md).
       After --, every argument is a file, even one that starts with "-".
-${MIGRATE_HELP}${REVIEW_HELP}${EXPORT_HELP}
+${REVIEW_HELP}${EXPORT_HELP}
   smd build <dir> [--out site] [--title "…"] [--base /docs/] [--url https://…/] [--image <url|path>] [--md] [--clean] [--comments] [--no-content-policy] [--today YYYY-MM-DD] [--lang <tag>]
       Static docs site: a page per .smd file in the same folders (links between documents rewritten,
       linked images copied), a sidebar, breadcrumbs, previous/next, backlinks, client-side search and
@@ -379,7 +378,13 @@ const COMMAND_REGISTRY = new CommandRegistry([
   { name: 'fmt', run: ({ positional, flags }) => fmt(positional.length ? positional : ['.'], flags.has('--check'), flags.has('--stdout')) },
   { name: 'merge', run: ({ positional, args }) => runMerge(positional, args) },
   { name: 'review', run: ({ args }) => runReview(args) },
-  { name: 'migrate', run: ({ positional, args }) => runMigrate(positional.length ? positional : ['.'], args) },
+  {
+    name: 'migrate',
+    run: () => {
+      console.error('smd migrate was removed with Spec v1 support. To migrate older smd: 1 documents, run: npx semantic-markdown@6 migrate --to 2 <files>');
+      return 1;
+    },
+  },
   { name: 'build', run: ({ positional, args }) => build(positional, args) },
   // smd export, and the older names of its formats, kept as aliases (exportCommand.ts).
   { name: 'export', aliases: ['render', 'to-md', 'pdf', 'docx'], run: ({ command, args }) => runExport(command, args) },

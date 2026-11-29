@@ -416,7 +416,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
       continue;
     }
     const open = CONTAINER_OPEN.exec(line);
-    const info = open ? parseContainerInfo(open[3] + open[4], spec) : null;
+    const info = open ? parseContainerInfo(open[3] + open[4]) : null;
     if (open && info) {
       flushDone(i);
       const title = info.title ? text(info.title) : '';
@@ -490,7 +490,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
     if (h) {
       flushDone(i);
       const headingBody = stripTrailingHashes(h[2]);
-      const id = headingAttrList(headingBody, spec)?.attrs.id;
+      const id = headingAttrList(headingBody)?.attrs.id;
       const shownId = id && namedInView(id) ? ` {#${id}}` : '';
       emit(`${h[1].trim()} ${headingText(headingBody, changelogs.get(i), text, spec)}${shownId}${lineRefs ? `  [L${i + 1}]` : ''}`, i);
       continue;
@@ -608,8 +608,8 @@ export function agentViewOfRange(
   return transform(lines.slice(0, end + 1), start, inScope, { ...options, ...whole }).trim();
 }
 
-function headingText(raw: string, entry: ChangelogEntry | undefined, text: (s: string) => string, spec: SpecVersion): string {
-  if (!entry) return text(withoutHeadingAttrs(raw, spec));
+function headingText(raw: string, entry: ChangelogEntry | undefined, text: (s: string) => string, _spec: SpecVersion): string {
+  if (!entry) return text(withoutHeadingAttrs(raw));
   const version = text(versionLabel(entry.version));
   return entry.date ? `${version} (${text(entry.date)})` : version;
 }

@@ -1,47 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agentView, applyFixes, renderSmd, smdToMarkdown, validateSmd } from '../src/core';
-import { migrationPlan } from '../src/core/migrate';
 import { ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective, V1_DIRECTIVES } from '../src/core/spec';
 
 /**
- * Semantic tags groundwork (docs/rfcs/semantic-tags.smd): the frozen spec v1 directive list (D5), `:ref[id]` to any
+ * Semantic tags groundwork (docs/rfcs/semantic-tags.smd): `:ref[id]` to any
  * block (D4, R14) and the id attribute checks `ref/unknown` and `ref/ambiguous` (R15 to R17). Test names give the
  * requirement and acceptance ids they cover.
  */
 
 const v2 = (body: string) => `---\nsmd: 2\ntitle: T\n---\n\n${body}\n`;
-const v1 = (body: string) => `---\nsmd: 1\ntitle: T\n---\n\n${body}\n`;
 const codes = (text: string, prefix: RegExp) => validateSmd(text).filter((d) => prefix.test(d.code));
 const refHtml = (text: string) => renderSmd(text).html.match(/<(?:a|span) class="smd-ref[^"]*"[^>]*>[^<]*<\/(?:a|span)>/g) ?? [];
 
-// D5: spec v1 keeps its directive list
-
-test('D5: the v1 directive list is the nine 3.0 names, frozen, and all of them are still directives', () => {
+test('D5: V1_DIRECTIVES remains frozen and isKnownDirective knows the vocabulary', () => {
   assert.deepEqual([...V1_DIRECTIVES], ['badge', 'kbd', 'progress', 'mention', 'status', 'priority', 'due', 'metric', 'ref']);
   assert.ok(Object.isFrozen(V1_DIRECTIVES));
   for (const name of V1_DIRECTIVES) assert.ok(Object.hasOwn(INLINE_DIRECTIVES, name), name);
-});
-
-test('D5: isKnownDirective reads the v1 list in spec v1 and the whole vocabulary in spec v2', () => {
   for (const name of Object.keys(INLINE_DIRECTIVES)) assert.equal(isKnownDirective(name, 2), true, name);
-  assert.equal(isKnownDirective('since', 1), false);
-  assert.equal(isKnownDirective('constructor', 1), false);
   assert.equal(isKnownDirective('constructor', 2), false);
-  assert.equal(isKnownDirective('Badge', 1), false);
-});
-
-test('AC17 (R61): an smd: 1 document with :since[1.6] renders it as text and gets no directive warning', () => {
-  const text = v1('Added :since[1.6] and :depends[R7] here.');
-  assert.match(renderSmd(text).html, /Added :since\[1\.6\] and :depends\[R7\] here\./);
-  assert.match(agentView(text).text, /Added :since\[1\.6\] and :depends\[R7\] here\./);
-  assert.deepEqual(codes(text, /^directive\//), []);
-});
-
-test('AC17 (R61): smd migrate --to 2 escapes v1 text such as :since[1.6] so it stays text', () => {
-  const plan = migrationPlan(v1('Added :since[1.6] here.'));
-  assert.match(plan.result, /Added \\:since\[1\.6\] here\./);
-  assert.match(renderSmd(plan.result).html, /Added :since\[1\.6\] here\./);
 });
 
 // D4, R14: :ref[id] to any block

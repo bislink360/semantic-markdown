@@ -9,8 +9,6 @@ import { documentIdIndex, type DocumentIds } from './includedIds';
 import { anchorIds } from './links';
 import { idOwners } from './parse';
 import { renderSmd, type RenderResult } from './render';
-import { attrValueFix } from './fixes';
-import { findSection, matchesExactly, sectionsOf } from './sections';
 import type { Fix, Severity } from './validate';
 
 /**
@@ -39,7 +37,7 @@ export function checkIncludes(text: string, report: IncludeReport, options: Incl
   const source = includeSource(options.readFile);
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
-  for (const block of findIncludes(lines, fm.bodyStartLine, undefined, spec)) {
+  for (const block of findIncludes(lines, fm.bodyStartLine, undefined)) {
     checkInclude(block, lines[block.line], { scope, source, report, options, spec });
   }
 }
@@ -70,27 +68,6 @@ function checkInclude(block: IncludeBlock, raw: string, check: Check): void {
   }
   const problem = includeProblem(request, check);
   if (problem) report(block.line, ...at(request.file), problem.code, problem.message);
-  else if (request.section) sectionMatch(block, raw, request, check);
-}
-
-/**
- * `section="deploy"` that finds `## Rapid deployment` only because the heading's text contains it. Spec v2 matches an
- * exact id or the whole heading text, so this is an info, with a fix to the id of the heading it finds. Spec v1 only.
- */
-function sectionMatch(block: IncludeBlock, raw: string, request: IncludeRequest, check: Check): void {
-  if (check.scope.spec === 2) return;
-  const path = includePath('', request.file);
-  const text = check.source.readFile?.(path);
-  if (text === undefined || !request.section) return;
-  const hit = findSection(sectionsOf(check.source.headings(text), text.split(/\r?\n/).length), request.section);
-  if (!hit || matchesExactly(hit.heading, request.section)) return;
-  const written = block.info.attrs.values.section ?? request.section;
-  const column = raw.indexOf(written);
-  const [start, end] = column < 0 ? [0, raw.length] : [column, column + written.length];
-  const { text: heading, slug } = hit.heading;
-  check.report(block.line, start, end, 'include/section-match',
-    `section="${request.section}" finds the heading "${heading}" in "${path}" only by a part of its text. In spec v2 (smd: 2) section= matches a heading's id or its whole text, so this include would find nothing. Use the heading's id: section="${slug}".`,
-    'info', attrValueFix(block.line, raw, raw.indexOf('include'), raw.length, 'section', written, slug));
 }
 
 /** The first problem an include leads to, with its rule code. */
@@ -108,7 +85,7 @@ function includeProblem(request: IncludeRequest, check: Check): { code: string; 
 /** A cycle, or a limit, that a loaded include runs into further down. */
 function nestedFailure(include: LoadedInclude, outer: IncludeScope, source: IncludeSource, spec: SpecVersion): IncludeFailure | undefined {
   const scope = innerScope(outer, include);
-  for (const block of findIncludes(include.lines, include.start, include.end, spec)) {
+  for (const block of findIncludes(include.lines, include.start, include.end)) {
     const request = includeRequest(block.info.attrs.values);
     const result = request && loadInclude(request, scope, source);
     if (!result) continue;

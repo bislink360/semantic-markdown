@@ -32,7 +32,7 @@ export function extractTasks(text: string, today?: string): TaskInfo[] {
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
   // `{{name}}` shows the values as the document shows them: spelled as written in spec v2.
-  const shown = shownValues(fm.data, text, spec) as Record<string, unknown>;
+  const shown = shownValues(fm.data, text) as Record<string, unknown>;
   const tasks: TaskInfo[] = [];
   let section: string | null = null;
   for (const item of scanTasks(text, fm.bodyStartLine, spec)) {
@@ -54,7 +54,7 @@ const TASK_FIELDS = {
 function taskInfo(
   item: { line: number; mark: string; body: string; id?: string }, section: string | null, { data, spec }: { data: Record<string, unknown>; spec: SpecVersion }, today?: string,
 ): TaskInfo {
-  const body = substituteLine(item.body, data, spec);
+  const body = substituteLine(item.body, data);
   const fields = TASK_FIELDS[spec];
   const due = fields.due.exec(body)?.[1]?.trim();
   const priority = fields.priority.exec(body)?.[1]?.trim();

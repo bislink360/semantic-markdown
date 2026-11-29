@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Front matter variables
 summary: Exercises the 1.6 front matter variables ({{name}} in text, nested keys, escapes, code and links left alone) so later releases are compared against them.
 status: draft

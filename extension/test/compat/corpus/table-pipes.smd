@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Pipes in table cells
 summary: Pins how a `|` reads in a table cell, as on GitHub, so later releases are compared against it. An escaped pipe stays in its cell; one in a code span still splits the cell.
 status: draft

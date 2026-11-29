@@ -98,7 +98,7 @@ const MATH_START = /^\s{0,3}\$\$/;
 
 /** Whether a line starts another block (BLOCK_START); in spec v2 a `$$` line does only when display math opens on it. */
 function startsBlock(line: string, spec: SpecVersion): boolean {
-  if (spec === 2 && MATH_START.test(line)) return displayMathOpener(line.trim(), spec) !== null;
+  if (spec === 2 && MATH_START.test(line)) return displayMathOpener(line.trim()) !== null;
   return BLOCK_START.some((re) => re.test(line));
 }
 

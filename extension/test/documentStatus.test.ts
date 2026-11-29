@@ -105,12 +105,10 @@ test('creates a minimal front matter when there is none', () => {
   assert.equal(setStatus('', 'draft', { eol: '\r\n' }), '---\r\nsmd: 2\r\nstatus: draft\r\n---\r\n', 'the editor\'s line ending for an empty document');
 });
 
-test('new front matter keeps the v1 rules of a document that spec v2 would read differently', () => {
-  // Since 2.0 new front matter says smd: 2 (SMD_VERSION), but only where spec v2 reads the document as v1 does: the
-  // typographer changes these quotes and dashes, which spec v2 leaves as written, so the document stays smd: 1.
-  assert.equal(setStatus('"Quoted" -- text\n', 'draft'), '---\nsmd: 1\nstatus: draft\n---\n\n"Quoted" -- text\n');
-  assert.equal(setStatus('Visit example.com\n', 'draft'), '---\nsmd: 1\nstatus: draft\n---\n\nVisit example.com\n', 'a bare domain link');
-  assert.equal(setStatus('See :abbr[HTML].\n', 'draft'), '---\nsmd: 1\nstatus: draft\n---\n\nSee :abbr[HTML].\n', 'text that v2 reads as a directive');
+test('new front matter always writes smd: 2', () => {
+  assert.equal(setStatus('"Quoted" -- text\n', 'draft'), '---\nsmd: 2\nstatus: draft\n---\n\n"Quoted" -- text\n');
+  assert.equal(setStatus('Visit example.com\n', 'draft'), '---\nsmd: 2\nstatus: draft\n---\n\nVisit example.com\n');
+  assert.equal(setStatus('See :abbr[HTML].\n', 'draft'), '---\nsmd: 2\nstatus: draft\n---\n\nSee :abbr[HTML].\n');
   assert.equal(setStatus('Plain text, no change.\n', 'draft'), '---\nsmd: 2\nstatus: draft\n---\n\nPlain text, no change.\n');
 });
 
