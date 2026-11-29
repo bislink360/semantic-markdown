@@ -14,7 +14,6 @@ import { registerStatusWorkflow } from './statusWorkflow';
 import { registerTasksView } from './tasksView';
 import { registerDocxExport } from './docxExport';
 import { registerPdfExport } from './pdfExport';
-import { registerStudy, stopStudy } from './study/session';
 
 /** The API VS Code's built-in Markdown preview uses (see markdownPreview.ts). */
 export interface SmdExtensionApi {
@@ -31,8 +30,6 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
   registerDocxExport(context);
   registerPdfExport(context);
   registerBlockEditor(context);
-  // Study 2 session logging: only in a study build (never released), and off until a session is turned on.
-  if (typeof __SMD_STUDY__ === 'boolean' && __SMD_STUDY__) registerStudy(context);
 
   const activeSmd = (): vscode.TextDocument | undefined => {
     const doc = vscode.window.activeTextEditor?.document;
@@ -137,9 +134,7 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
   return { extendMarkdownIt };
 }
 
-export function deactivate(): void {
-  if (typeof __SMD_STUDY__ === 'boolean' && __SMD_STUDY__) stopStudy();
-}
+export function deactivate(): void {}
 
 /** Save an export next to the document (the user picks the name), then open it beside the editor. */
 async function exportBeside(doc: vscode.TextDocument, ext: string, filters: Record<string, string[]>, content: string): Promise<void> {

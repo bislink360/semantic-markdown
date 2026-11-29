@@ -88,7 +88,7 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 
 - [x] Break the 31-file `core/` runtime import cycle (`CE2`: leaf `markdownItFactory.ts`, `review`/`riskMatrix` via `SmdContext`, remove `parse.ts` `__rules__` `CE8`) and lock CI at 0 runtime SCCs (`t-36`, `t-37`) :priority[P1] :depends[ph0-1, ph0-3] {#ph3-1}
 - [x] Clean core hygiene: use `maskCodeSpans` everywhere, unify `todayOf(options)` (`r-08`), add internal `Result<T, E>`, and remove unused internal dead code (`CE7`, `CE8`) :priority[P2] {#ph3-2}
-- [x] Clean host hygiene: extract `jsonrpc.ts` (`t-44`), inject loggers / scoped stderr console instead of mutating `console.*` (`HL5`; `extension/src/study/` retained per [Q3](#Q3) until Study 2 concludes) :priority[P2] {#ph3-3}
+- [x] Clean host hygiene: extract `jsonrpc.ts` (`t-44`), inject loggers / scoped stderr console instead of mutating `console.*`, and remove `extension/src/study/` (`HL5`, [Q3](#Q3)) :priority[P2] {#ph3-3}
 - [x] Extract shared `services/{validation,export,query}.ts` (`HL2`) and CLI `CommandSpec` registry + `OptionResult<T>` parsers (preserving `--help` format, `HL3`, `t-41`) :priority[P2] :depends[ph0-1] {#ph3-4}
 - [x] Unify VS Code (`language.ts`) and LSP (`lsp.ts`/`lspAssist.ts`) onto one host-agnostic `editor/` layer under `test/editor/` fixtures (`HL1`, `t-40`) :priority[P2] {#ph3-5}
 - [x] Type Block Editor messages (`EditorMessage`), add `ActiveEditorMode`/`PopoverState`, and split `webview/blockEditor.ts` and `blockEditorSession.ts` into focused controllers (`HL4`, `t-43`) :priority[P2] {#ph3-6}
@@ -387,8 +387,12 @@ For [S17](#S17), confining `file:` loads to workspace/document roots is always s
 Keep `file:` loads unconditionally confined to document/workspace roots, and gate external `http:`/`https:` blocking behind `--offline` (CLI) and `smd.export.pdfOffline` (VS Code, machine-scoped, default `false`). Exported PDF pages load pinned SRI Mermaid/KaTeX CDN assets and may embed remote logos, so opt-in offline blocking preserves default rendering while giving air-gapped and security-sensitive runs strict zero-network printing.
 :::
 
-:::question{#Q3 status=open owner=@roshanmadhushanka} Can extension/src/study/ be removed immediately in Phase 3, or wait until Study 2 finishes?
+:::question{#Q3 status=answered owner=@roshanmadhushanka} Can extension/src/study/ be removed immediately in Phase 3, or wait until Study 2 finishes?
 Research moved to `../semantic-markdown-research`, so deleting `extension/src/study/` and `__SMD_STUDY__` is simpler than introducing a `StudyHooks` interface if Study 2 no longer builds from this branch.
+:::
+
+:::comment{for=Q3 kind=answer by=@roshanmadhushanka date=2026-11-29}
+Remove `extension/src/study/`, `extension/src/webview/studyCues.ts`, `extension/scripts/study-build.mjs`, `extension/test/studyLog.test.ts`, `docs/maintainers/study-build.md`, and all `__SMD_STUDY__` hooks in this repository now (without touching the separate `semantic-markdown-research` project).
 :::
 
 ## Implementation notes
@@ -399,5 +403,5 @@ Research moved to `../semantic-markdown-research`, so deleting `extension/src/st
 - **PR scoping and bundle parity:** Keep each task to one focused PR. Rebuild and commit `skills/*/scripts/smd.cjs` and `integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs` in every PR that changes the engine, CLI or bridge.
 - **Verification commands:** Before finishing any PR, run `cd extension && npm run typecheck && npm run build:npm && npm test && node scripts/snapshots.mjs && npm run bench -- --check` and `node .claude/skills/smd-release/scripts/release-check.mjs --pr --tests-in-ci`. Also run `pytest` in `integrations/mkdocs`, `./gradlew buildPlugin verifyPluginStructure` in `integrations/jetbrains`, or `npm run typecheck && node scripts/build.mjs` in `integrations/obsidian` when touching those integrations.
 - **Roadmap sync:** Update local `ROADMAP.smd` when completing linked `t-##`, `r-##` or `sv-##` items; never commit `ROADMAP.smd`.
-- **Fallbacks for open questions:** While `Q3` is open, leave `extension/src/study/` intact and skip study removal until confirmed. (`Q1` and `Q2` are answered: keep `smd.images.folder` workspace-configurable inside the root with `isInside` + `realpathSync.native` containment; keep PDF `file:` confined to roots and gate external `http:`/`https:` blocking behind `--offline` / `smd.export.pdfOffline`.)
+- **Resolved questions:** `Q1`, `Q2`, and `Q3` are all answered: keep `smd.images.folder` workspace-configurable inside the root with `isInside` + `realpathSync.native` containment; keep PDF `file:` confined to roots and gate external `http:`/`https:` blocking behind `--offline` / `smd.export.pdfOffline`; and remove `extension/src/study/` and `__SMD_STUDY__` from this repository.
 :::

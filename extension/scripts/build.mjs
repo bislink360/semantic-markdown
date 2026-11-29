@@ -1,17 +1,13 @@
 // Bundles the extension and CLI with esbuild and copies browser vendor files into media/vendor.
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isStudyBuild, STUDY_PAGE_SCRIPT, studyDefine } from './study-build.mjs';
 import { writeCdnPins } from './cdn-pins.mjs';
 import { assetDefines, browserBundle, nodeBundle, versionDefines, WRITER_CLI_STUB } from './esbuild-common.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const watch = process.argv.includes('--watch');
-// A Study 2 study build (--study or SMD_STUDY_BUILD=1): session logging compiled in, never released.
-const study = isStudyBuild();
-if (study) console.warn('\n*** STUDY BUILD: Study 2 session logging is compiled in. Never publish or release this build. ***\n');
 
 // Vendor assets loaded by the preview webview.
 const vendor = join(root, 'media', 'vendor');
@@ -34,7 +30,6 @@ const common = nodeBundle({
   define: {
     ...versionDefines(root),
     ...assetDefines(root),
-    ...studyDefine(study),
   },
   minify: !watch,
   logLevel: 'info',
@@ -68,21 +63,6 @@ const builds = [
   }),
 ];
 
-// The preview's study page script exists only in a study build; any other build deletes a stale one, so a package
-// made after a study build doesn't carry it.
-const studyPage = join(root, ...STUDY_PAGE_SCRIPT.split('/'));
-if (study) {
-  builds.push(browserBundle({
-    entryPoints: [join(root, 'src', 'webview', 'studyCues.ts')],
-    outfile: studyPage,
-    format: 'iife',
-    minify: !watch,
-    logLevel: 'info',
-  }));
-} else {
-  rmSync(studyPage, { force: true });
-}
-
 if (watch) {
   for (const options of builds) await (await esbuild.context(options)).watch();
 } else {
@@ -91,7 +71,7 @@ if (watch) {
 
 // Keep one committed CLI bundle in skills/semantic-markdown-reader/scripts/smd.cjs; the writer skill forwards
 // to it via a 2-line stub in git (t-34), and release.yml stages the full bundle when zipping standalone skills.
-if (!watch && !study) {
+if (!watch) {
   const readerScripts = join(root, '..', 'skills', 'semantic-markdown-reader', 'scripts');
   const writerScripts = join(root, '..', 'skills', 'semantic-markdown-writer', 'scripts');
   mkdirSync(readerScripts, { recursive: true });

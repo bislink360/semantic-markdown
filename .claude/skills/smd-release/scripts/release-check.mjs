@@ -15,7 +15,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { cmpSemver, pickBaseTag, releaseTags } from './base-tag.mjs';
 
 const argv = process.argv.slice(2);
@@ -76,24 +75,11 @@ if (!PR_MODE) {
   }
 }
 log('building working tree…');
-// The Study 2 study build (session logging) is never released: refuse to build one here.
-const study = await import(pathToFileURL(join(EXT, 'scripts', 'study-build.mjs')).href).catch(() => null);
-if (study && process.env[study.STUDY_BUILD_ENV]) {
-  console.error(`${study.STUDY_BUILD_ENV} is set: that makes a study build, which is never released. Unset it and run again.`);
-  process.exit(2);
-}
 run('npm', ['run', 'build'], EXT);
 if (npmPkg) run('npm', ['run', 'build:npm'], EXT);
 const NEW_CLI = join(EXT, 'dist', 'cli.js');
 const cliVersionOut = run('node', [NEW_CLI, '--version'], ROOT, { allowFail: true }).out;
 if (!cliVersionOut.includes(version)) review.push(`The CLI --version output ("${cliVersionOut.trim()}") does not include package.json version ${version}.`);
-if (study) {
-  const bundle = readFileSync(join(EXT, 'dist', 'extension.js'), 'utf8');
-  const found = study.STUDY_MARKERS.filter((marker) => bundle.includes(marker));
-  const page = existsSync(join(EXT, ...study.STUDY_PAGE_SCRIPT.split('/')));
-  if (found.length || page) failures.push(`The extension bundle includes the study build's logging (${[...found, ...(page ? [study.STUDY_PAGE_SCRIPT] : [])].join(', ')}). Rebuild without --study or SMD_STUDY_BUILD.`);
-  else passed.push('No study logging in the extension bundle');
-}
 
 // --tests-in-ci: CI's own jobs run the typecheck and the (sharded) unit tests, so this check doesn't repeat them.
 if (flag('--tests-in-ci')) {
