@@ -1,7 +1,7 @@
 import { test } from 'node:test';
-import { checkIncrementalEdits } from './parseSamples';
+import { checkIncrementalEdits, INCREMENTAL_SPLIT } from './parseSamples';
 
-// Seed 102 once caught a `$$` inserted far below the math it closed. The other seed is in parseIncremental1.test.ts.
-test('incremental parsing matches a full parse through random edits (seed 102)', () => {
-  checkIncrementalEdits(102);
+// Seeded, so a failure is reproducible. Each seed's steps are split over parseIncremental1-4.test.ts so CI's shards run them in parallel.
+test('incremental parsing matches a full parse through random edits (seed 20260928, steps from the split)', () => {
+  checkIncrementalEdits(20260928, INCREMENTAL_SPLIT);
 });

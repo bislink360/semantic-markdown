@@ -55,9 +55,16 @@ const SNIPPETS = [
 /**
  * Applies 250 seeded random edits to the joined sample documents, each to the previous version (so parsing is
  * incremental from the second step on), and checks after every edit that the incremental parse and its anchor ids
- * match a full render. Each seed runs in its own test file so CI's shards can run them at the same time.
+ * match a full render. The steps are checked from `from` up to (not including) `to`: each seed's run is split
+ * over test files (parseIncremental1-4.test.ts) so CI's shards can run the parts at the same time. A part that
+ * starts later replays the earlier edits unchecked, then parses the previous step's text, so its first checked
+ * edit is parsed incrementally from the same text as in an unsplit run.
  */
-export function checkIncrementalEdits(start: number): void {
+export const INCREMENTAL_STEPS = 250;
+/** Where each seed's run is split: early steps cost more, so 100 of 250 gives parts of about equal time. */
+export const INCREMENTAL_SPLIT = 100;
+
+export function checkIncrementalEdits(start: number, from = 0, to = INCREMENTAL_STEPS): void {
   const samples = sampleDocuments();
   assert.ok(samples.length >= 10, `found ${samples.length} sample documents`);
   const base = samples.map((f) => fs.readFileSync(f, 'utf8')).join('\n\n');
@@ -66,7 +73,7 @@ export function checkIncrementalEdits(start: number): void {
   const random = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
   const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)];
   let text = base;
-  for (let step = 0; step < 250; step++) {
+  for (let step = 0; step < to; step++) {
     const lines = text.split('\n');
     const at = Math.floor(random() * lines.length);
     const op = random();
@@ -74,6 +81,10 @@ export function checkIncrementalEdits(start: number): void {
     else if (op < 0.8) lines.splice(at, 1);
     else lines[at] = `${lines[at]} ${pick(['x', '[a]{#e' + step + '}', '`code`', '{#h' + step + '}'])}`;
     text = lines.join('\n');
+    if (step < from) {
+      if (step === from - 1) parseSmd(text);
+      continue;
+    }
     const label = `seed ${start}, step ${step}`;
     assert.deepEqual(parseSmd(text).headings, renderSmd(text).headings, label);
     assert.deepEqual([...anchorIds(text)].sort(), [...anchorIdsFromHtml(text)].sort(), label);

@@ -7,7 +7,7 @@ import { anchorIds } from '../src/core/links';
 import { inlineMathLines, literalLines, mathOnLine, resetParseCache } from '../src/core/parse';
 import { allDocuments, anchorIdsFromHtml, repo } from './parseSamples';
 
-// The random-edit test of incremental parsing is in parseIncremental1/2.test.ts, one seed each.
+// The random-edit test of incremental parsing is in parseIncremental1-4.test.ts, two parts per seed.
 
 const EVERY_ID_SOURCE = [
   '---', 'smd: 1', 'title: Guide [x]{#title-span}', 'summary: Read [this]{#summary-span} first', '---', '',
