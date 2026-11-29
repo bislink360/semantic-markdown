@@ -20,7 +20,8 @@ defaults:
 
 jobs:
   # The unit tests are the slow part of CI, so they run apart from the build checks: each OS splits the suite
-  # into shards that run as parallel jobs. Adding a shard means adding it to the matrix and to SHARDS.
+  # into shards of about equal running time (scripts/test-weights.json) that run as parallel jobs. Adding a shard
+  # means adding it to the matrix and to SHARDS, here and in test-unbuilt.
   test:
     name: Unit tests (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
@@ -42,13 +43,19 @@ jobs:
       - name: Build extension, CLI and npm package
         run: npm run build:npm
       - name: Unit tests
-        run: npm test -- --test-shard=${{ matrix.shard }}/${{ env.SHARDS }}
+        run: npm test -- --shard=${{ matrix.shard }}/${{ env.SHARDS }}
 
   # The Release workflow's verify job runs the tests before anything is built: a test of a built file has to
   # skip then ("run npm run build first"), not fail. v1.7.0's first tag failed there.
   test-unbuilt:
-    name: Unit tests without a build (as the Release workflow runs them)
+    name: Unit tests without a build (as the Release workflow runs them, shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      SHARDS: 3
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,7 +64,7 @@ jobs:
           cache: npm
           cache-dependency-path: extension/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm test
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ env.SHARDS }}
 
   build:
     name: Build, typecheck & output checks (${{ matrix.os }})
