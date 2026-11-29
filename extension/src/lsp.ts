@@ -2,19 +2,21 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { formatSmd, parseSmd, renderPage, type Diagnostic, type ValidateOptions } from './core';
-import { encodeAnchor, headingAt, linksToAnchor, renameHeading } from './core/anchors';
-import { anchorNames, anchorOrAliasLine } from './core/headingAliases';
-import {
-  idDefinitionLines, idReferences, idUseAt, idUses as idUsesOf, namingUses, renameIdEdits, useTarget, type IdDocument, type IdTargetRef, type IdUse,
-} from './core/idRefs';
+import { parseSmd, renderPage, type Diagnostic, type ValidateOptions } from './core';
+import { anchorOrAliasLine } from './core/headingAliases';
+import { idDefinitionLines, idUseAt, idUses as idUsesOf, type IdDocument } from './core/idRefs';
 import { isDocumentPath, linkAt, splitTarget } from './core/links';
 import type { MermaidParse } from './core/mermaid';
 import { documentSymbols, fuzzyMatch, type SmdSymbol } from './core/symbols';
 import { loadRuleConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
 import { validateDocumentProgressive } from './services/validation';
-import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './lspAssist';
+import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './editor/assist';
+import { formatDocumentEdit } from './editor/formatting';
+import {
+  computeRenameEdits, findReferences, hasNavigationTarget, prepareRenameTarget, RENAME_USAGE,
+  type EditorWorkspace,
+} from './editor/navigation';
 import { chooseEncoding, TextDocument, TextDocuments, type Position, type PositionEncoding, type Range } from './lspDocuments';
 import { withStderrConsole } from './jsonrpc';
 import { frame, isObject, LspEndpoint, LspError, LSP_ERRORS, serveStream, type LspMessage } from './lspProtocol';
@@ -56,10 +58,6 @@ interface TextDocumentParams { textDocument: { uri: string }; position: Position
 
 /** A document of the workspace for find references and rename: its URI and text, by its key (see pathKey). */
 interface WorkspaceText { uri: string; text: string }
-/** What the cursor names for find references and rename: a block id (semantic tags R18) or a heading. */
-type RenameTarget =
-  | { kind: 'id'; target: IdTargetRef; use: IdUse; self: string }
-  | { kind: 'heading'; target: IdTargetRef; line: number; start: number; end: number; text: string };
 interface Validation { version: number; diagnostics: Diagnostic[] }
 
 export class SmdLanguageServer {
@@ -375,10 +373,6 @@ export class SmdLanguageServer {
 
   // Find references and rename: block ids and headings, across the workspace
 
-  private hasRenameTargetAt(document: TextDocument, line: number, column: number): boolean {
-    return Boolean(idUseAt(document.text, line, column) || headingAt(document.text, line));
-  }
-
   private workspaceTextsFor(document: TextDocument, reuse: boolean): Map<string, WorkspaceText> {
     const key = `${document.uri}@${document.version}`;
     if (reuse && this.lastWorkspaceScan && this.lastWorkspaceScan.key === key && Date.now() - this.lastWorkspaceScan.at < 5_000) {
@@ -389,108 +383,54 @@ export class SmdLanguageServer {
     return docs;
   }
 
+  private editorWorkspace(docs: Map<string, WorkspaceText>): EditorWorkspace {
+    return { docs: this.idDocuments(docs), resolve: this.resolver(docs) };
+  }
+
   private references(params: TextDocumentParams & { context?: { includeDeclaration?: boolean } }) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
-    if (!this.hasRenameTargetAt(document, line, column)) return null;
+    if (!hasNavigationTarget(document.text, line, column)) return null;
     const docs = this.workspaceTexts(document);
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) return null;
     const declaration = params.context?.includeDeclaration !== false;
-    const target = docs.get(found.target.key);
-    const locations: Array<{ uri: string; range: Range }> = [];
-    if (found.kind === 'heading' && declaration) {
-      locations.push({ uri: document.uri, range: document.range(line, found.start, found.end) });
-    }
-    // Links to a heading by its GitHub id (`#foo_bar` for `#foobar`) are references too.
-    const names = target ? anchorNames(target.text, found.target.id) : [found.target.id];
-    for (const id of names) {
-      for (const { key, use } of idReferences(this.idDocuments(docs), { key: found.target.key, id }, this.resolver(docs), declaration && found.kind === 'id')) {
-        const doc = docs.get(key);
-        if (doc) locations.push({ uri: doc.uri, range: this.textDocument(doc).range(use.line, use.column, use.endColumn) });
-      }
-    }
-    return locations;
+    const found = findReferences(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column, declaration);
+    return found.flatMap((loc) => {
+      const doc = docs.get(loc.key);
+      return doc ? [{ uri: doc.uri, range: this.textDocument(doc).range(loc.line, loc.start, loc.end) }] : [];
+    });
   }
 
   private prepareRename(params: TextDocumentParams) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
-    if (!this.hasRenameTargetAt(document, line, column)) return null;
+    if (!hasNavigationTarget(document.text, line, column)) return null;
     const docs = this.workspaceTextsFor(document, false);
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) return null;
-    if (found.kind === 'heading') return { range: document.range(line, found.start, found.end), placeholder: found.text };
-    // Refused up front (a heading's id from its text, an id two blocks give, an unknown id), with the reason.
-    const check = renameIdEdits(this.idDocuments(docs), found.target, found.use.id, this.resolver(docs), { key: found.self, line, column });
-    if ('error' in check) throw new LspError(LSP_ERRORS.requestFailed, check.error);
-    return { range: document.range(found.use.line, found.use.column, found.use.endColumn), placeholder: found.use.id };
+    const prepared = prepareRenameTarget(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column);
+    if (prepared.kind === 'none') return null;
+    if (prepared.kind === 'error') throw new LspError(LSP_ERRORS.requestFailed, prepared.error);
+    return { range: document.range(prepared.range.line, prepared.range.start, prepared.range.end), placeholder: prepared.placeholder };
   }
 
   private rename(params: TextDocumentParams & { newName: string }) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document || typeof params.newName !== 'string') return null;
     const { line, column } = document.locate(params.position);
-    if (!this.hasRenameTargetAt(document, line, column)) {
-      throw new LspError(LSP_ERRORS.requestFailed, 'Rename a heading, or a block id ({#R1}, verifies=R1, :ref[R1]), to update every reference to it.');
+    if (!hasNavigationTarget(document.text, line, column)) {
+      throw new LspError(LSP_ERRORS.requestFailed, RENAME_USAGE);
     }
     const docs = this.workspaceTextsFor(document, true);
     this.lastWorkspaceScan = undefined;
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) throw new LspError(LSP_ERRORS.requestFailed, 'Rename a heading, or a block id ({#R1}, verifies=R1, :ref[R1]), to update every reference to it.');
+    const computed = computeRenameEdits(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column, params.newName);
+    if (computed.kind === 'error') throw new LspError(LSP_ERRORS.requestFailed, computed.error);
     const changes = new Map<string, Array<{ range: Range; newText: string }>>();
-    const add = (key: string, l: number, start: number, end: number, newText: string) => {
-      const doc = docs.get(key);
-      if (!doc) return;
-      changes.set(doc.uri, [...(changes.get(doc.uri) ?? []), { range: this.textDocument(doc).range(l, start, end), newText }]);
-    };
-    if (found.kind === 'heading') {
-      this.renameHeadingEdits(document, found, params.newName, docs, add);
-    } else {
-      const result = renameIdEdits(this.idDocuments(docs), found.target, params.newName.trim(), this.resolver(docs), { key: found.self, line, column });
-      if ('error' in result) throw new LspError(LSP_ERRORS.requestFailed, result.error);
-      for (const e of result.edits) add(e.key, e.line, e.column, e.endColumn, e.newText);
+    for (const e of computed.edits) {
+      const doc = docs.get(e.key);
+      if (!doc) continue;
+      changes.set(doc.uri, [...(changes.get(doc.uri) ?? []), { range: this.textDocument(doc).range(e.line, e.start, e.end), newText: e.newText }]);
     }
     return { changes: Object.fromEntries(changes) };
-  }
-
-  /** Renaming a heading: its text, then every link, id attribute, `:ref` and `:depends` that names an anchor it changes. */
-  private renameHeadingEdits(
-    document: TextDocument, heading: Extract<RenameTarget, { kind: 'heading' }>, newText: string, docs: Map<string, WorkspaceText>,
-    add: (key: string, line: number, start: number, end: number, newText: string) => void,
-  ): void {
-    const { line } = heading;
-    const renamed = renameHeading(document.text, line, newText);
-    if (!renamed) return;
-    const self = heading.target.key;
-    add(self, line, heading.start, heading.end, renamed.lineText.slice(heading.start, renamed.lineText.length - (document.lines[line].length - heading.end)));
-    const resolve = this.resolver(docs);
-    for (const [key, doc] of docs) {
-      const pointsAt = (p: string) => resolve(key, p) === self;
-      // A link or `:ref` inside the renamed heading text is replaced along with it.
-      const inHeading = (l: number, column: number) => key === self && l === line && column >= heading.start && column < heading.end;
-      for (const { from, to } of renamed.changes) {
-        for (const l of linksToAnchor(doc.text, from, pointsAt)) {
-          if (!inHeading(l.line, l.column)) add(key, l.line, l.column, l.endColumn, encodeAnchor(l.raw, to));
-        }
-        for (const u of namingUses(doc.text, from, pointsAt)) if (!inHeading(u.line, u.column)) add(key, u.line, u.column, u.endColumn, to);
-      }
-    }
-  }
-
-  /** The block id under the cursor (in an id attribute, `:ref`, `:depends`, a link or its `{#id}`), else the heading on the line. */
-  private renameTarget(document: TextDocument, line: number, column: number, docs: Map<string, WorkspaceText>): RenameTarget | undefined {
-    const self = this.keyOf(document);
-    const use = idUseAt(document.text, line, column);
-    if (use) {
-      const target = useTarget(self, use, this.resolver(docs));
-      return target ? { kind: 'id', target, use, self } : undefined;
-    }
-    const heading = headingAt(document.text, line);
-    if (!heading) return undefined;
-    return { kind: 'heading', target: { key: self, id: heading.slug }, line, start: heading.start, end: heading.end, text: heading.text };
   }
 
   /** The .smd files under the workspace folders and the open documents (with their unsaved text), by key. */
@@ -541,7 +481,14 @@ export class SmdLanguageServer {
 
   private formatting(params: { textDocument: { uri: string } }) {
     const document = this.documents.get(params.textDocument.uri);
-    return document ? formattingEdits(document, formatSmd(document.text)) : null;
+    if (!document) return null;
+    const edit = formatDocumentEdit(document.text);
+    if (!edit) return [];
+    const range = {
+      start: document.position(edit.startLine, 0),
+      end: document.position(edit.endLine, edit.endChar),
+    };
+    return [{ range, newText: edit.newText }];
   }
 
   /**

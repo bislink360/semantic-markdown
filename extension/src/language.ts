@@ -6,19 +6,22 @@ import { existsFor, readerFor } from './files';
 import { DiagnosticSchedule } from './diagnosticSchedule';
 import { loadMermaidParser } from './mermaidLoader';
 import { validateDocumentProgressive } from './services/validation';
+import { formatDocumentEdit } from './editor/formatting';
+import {
+  computeRenameEdits, documentOutline, findReferences, hasNavigationTarget, prepareRenameTarget, RENAME_USAGE,
+} from './editor/navigation';
 import {
   CALLOUT_TYPES, CONTAINERS, INLINE_DIRECTIVES, NAMED_COLORS, SIZE_VALUES,
   STYLE_KEYS, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, MERMAID_TYPES, VARIABLE_SYNTAX,
-  formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, type Diagnostic, type SpecVersion,
+  FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, type Diagnostic, type SpecVersion,
 } from './core';
 import { closeContainers } from './core/containers';
 import {
   anchorTargets, findLinks, isDocumentPath, linkAt, pathCompletionContext, splitTarget, type LinkCompletionContext,
 } from './core/links';
-import { encodeAnchor, headingAt, linksToAnchor, renameHeading } from './core/anchors';
-import { anchorNames, anchorOrAliasLine, headingAlias } from './core/headingAliases';
+import { anchorOrAliasLine, headingAlias } from './core/headingAliases';
 import {
-  idDefinitionLines, idHover, idReferences, idUseAt, idUses, namingUses, renameIdEdits, useTarget, type IdDocument, type IdUse,
+  idDefinitionLines, idHover, idUseAt, idUses, type IdDocument, type IdUse,
 } from './core/idRefs';
 import { blockquoteToCallout, containerAt, isCallout, wrapLines, type LineEdit } from './core/refactors';
 import { footnoteAt, footnoteLabelPrefix, footnoteLabels, footnoteText } from './core/footnotes';
@@ -726,18 +729,28 @@ class ColorProvider implements vscode.DocumentColorProvider {
 
 class SymbolProvider implements vscode.DocumentSymbolProvider {
   provideDocumentSymbols(document: vscode.TextDocument): vscode.DocumentSymbol[] {
-    const headings = parseSmd(document.getText()).headings;
-    const roots: vscode.DocumentSymbol[] = [];
-    const stack: Array<{ level: number; symbol: vscode.DocumentSymbol }> = [];
-    headings.forEach((h, i) => {
+    const text = document.getText();
+    const headings = parseSmd(text).headings;
+    interface Node { level: number; line: number; symbol: vscode.DocumentSymbol }
+    const nodes: Node[] = headings.map((h, i) => {
       const next = headings.slice(i + 1).find((n) => n.level <= h.level);
       const endLine = Math.max(h.line, (next ? next.line : document.lineCount) - 1);
       const range = new vscode.Range(h.line, 0, endLine, document.lineAt(endLine).text.length);
-      const symbol = new vscode.DocumentSymbol(h.text || '(untitled)', `H${h.level}`, vscode.SymbolKind.String, range, document.lineAt(h.line).range);
-      while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
-      if (stack.length) stack[stack.length - 1].symbol.children.push(symbol); else roots.push(symbol);
-      stack.push({ level: h.level, symbol });
+      return { level: h.level, line: h.line, symbol: new vscode.DocumentSymbol(h.text || '(untitled)', `H${h.level}`, vscode.SymbolKind.String, range, document.lineAt(h.line).range) };
     });
+    for (const s of documentOutline(text)) {
+      if (s.kind === 'heading') continue;
+      const range = document.lineAt(Math.min(s.line, document.lineCount - 1)).range;
+      nodes.push({ level: 7, line: s.line, symbol: new vscode.DocumentSymbol(s.name, s.detail ?? s.kind, SYMBOL_KINDS[s.kind], range, range) });
+    }
+    nodes.sort((a, b) => a.line - b.line || a.level - b.level);
+    const roots: vscode.DocumentSymbol[] = [];
+    const stack: Node[] = [];
+    for (const node of nodes) {
+      while (stack.length && stack[stack.length - 1].level >= node.level) stack.pop();
+      (stack.length ? stack[stack.length - 1].symbol.children : roots).push(node.symbol);
+      if (node.level < 7) stack.push(node);
+    }
     return roots;
   }
 }
@@ -847,27 +860,6 @@ async function workspaceDocuments(current: vscode.TextDocument): Promise<Workspa
 const samePath = (a: string, b: string) =>
   process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
 
-/** Does a link path written in `from` point at `target`? An empty path is the document itself. */
-function pointsAt(from: vscode.Uri, linkPath: string, target: vscode.Uri): boolean {
-  if (!linkPath) return from.toString() === target.toString();
-  if (from.scheme !== 'file' || target.scheme !== 'file') return false;
-  return samePath(path.resolve(path.dirname(from.fsPath), linkPath), target.fsPath);
-}
-
-/** The anchor at a position: a heading, or the `#anchor` of a link to an existing document. */
-function anchorAt(document: vscode.TextDocument, position: vscode.Position): { uri: vscode.Uri; id: string } | undefined {
-  const text = document.getText();
-  const heading = headingAt(text, position.line);
-  if (heading) return { uri: document.uri, id: heading.slug };
-  const hit = linkAt(text, position.line, position.character);
-  const parts = hit && !hit.reference ? splitTarget(hit.link.target) : undefined;
-  if (!parts?.anchor) return undefined;
-  if (!parts.path) return { uri: document.uri, id: parts.anchor };
-  if (document.uri.scheme !== 'file' || !isDocumentPath(parts.path)) return undefined;
-  const target = path.resolve(path.dirname(document.uri.fsPath), parts.path);
-  return fs.existsSync(target) ? { uri: vscode.Uri.file(target), id: parts.anchor } : undefined;
-}
-
 /** The documents of the workspace as the core's id functions take them, with the paths written in them resolved. */
 interface IdWorkspace { docs: IdDocument[]; resolve: (from: string, rel: string) => string | undefined; uriOf: (key: string) => vscode.Uri }
 
@@ -898,59 +890,20 @@ async function idWorkspace(document: vscode.TextDocument): Promise<IdWorkspace> 
   };
 }
 
-/** A block id under the cursor, in its `{#id}`, an id attribute, `:ref`, `:depends` or a link, and what it names. */
-function blockIdAt(document: vscode.TextDocument, position: vscode.Position, ws: IdWorkspace) {
-  const use = idUseAt(document.getText(), position.line, position.character);
-  const target = use && useTarget(document.uri.toString(), use, ws.resolve);
-  return use && target ? { use, target } : undefined;
-}
-
 class ReferenceProvider implements vscode.ReferenceProvider {
   async provideReferences(document: vscode.TextDocument, position: vscode.Position, context: vscode.ReferenceContext): Promise<vscode.Location[]> {
-    const use = idUseAt(document.getText(), position.line, position.character);
-    if (use && use.kind !== 'link') return blockIdReferences(document, position, context);
-    const anchor = anchorAt(document, position);
-    if (!anchor) return [];
-    const docs = await workspaceDocuments(document);
-    const locations: vscode.Location[] = [];
-    const target = docs.find((d) => d.uri.toString() === anchor.uri.toString());
-    if (context.includeDeclaration) {
-      const line = target ? anchorOrAliasLine(target.text, anchor.id) : undefined;
-      if (target && line !== undefined) {
-        const h = headingAt(target.text, line);
-        locations.push(new vscode.Location(anchor.uri, new vscode.Range(line, h?.start ?? 0, line, h?.end ?? 0)));
-      }
-    }
-    // Links to a heading by its GitHub id (`#foo_bar` for `#foobar`) are references too.
-    const names = target ? anchorNames(target.text, anchor.id) : [anchor.id];
-    for (const doc of docs) {
-      for (const l of names.flatMap((name) => linksToAnchor(doc.text, name, (p) => pointsAt(doc.uri, p, anchor.uri)))) {
-        locations.push(new vscode.Location(doc.uri, new vscode.Range(l.line, l.column, l.line, l.endColumn)));
-      }
-      // Id attributes, `:ref` and `:depends` that name it.
-      for (const u of names.flatMap((name) => namingUses(doc.text, name, (p) => pointsAt(doc.uri, p, anchor.uri)))) {
-        locations.push(new vscode.Location(doc.uri, new vscode.Range(u.line, u.column, u.line, u.endColumn)));
-      }
-    }
-    return locations;
+    const text = document.getText();
+    if (!hasNavigationTarget(text, position.line, position.character)) return [];
+    const ws = await idWorkspace(document);
+    return findReferences(ws, document.uri.toString(), text, position.line, position.character, context.includeDeclaration)
+      .map((loc) => new vscode.Location(ws.uriOf(loc.key), new vscode.Range(loc.line, loc.start, loc.line, loc.end)));
   }
 }
 
-/** Every place in the workspace that names the block id under the cursor, and with the declaration its `{#id}`. */
-async function blockIdReferences(document: vscode.TextDocument, position: vscode.Position, context: vscode.ReferenceContext): Promise<vscode.Location[]> {
-  const ws = await idWorkspace(document);
-  const found = blockIdAt(document, position, ws);
-  if (!found) return [];
-  const target = ws.docs.find((d) => d.key === found.target.key);
-  const names = target ? anchorNames(target.text, found.target.id) : [found.target.id];
-  return names.flatMap((id) => idReferences(ws.docs, { key: found.target.key, id }, ws.resolve, context.includeDeclaration))
-    .map(({ key, use }) => new vscode.Location(ws.uriOf(key), new vscode.Range(use.line, use.column, use.line, use.endColumn)));
-}
-
 class RenameProvider implements vscode.RenameProvider {
-  private lastScan: { key: string; at: number; ws: Awaited<ReturnType<typeof idWorkspace>> } | undefined;
+  private lastScan: { key: string; at: number; ws: IdWorkspace } | undefined;
 
-  private async workspaceFor(document: vscode.TextDocument) {
+  private async workspaceFor(document: vscode.TextDocument): Promise<IdWorkspace> {
     const key = `${document.uri.toString()}@${document.version}`;
     if (this.lastScan && this.lastScan.key === key && Date.now() - this.lastScan.at < 5_000) {
       return this.lastScan.ws;
@@ -962,86 +915,34 @@ class RenameProvider implements vscode.RenameProvider {
 
   async prepareRename(document: vscode.TextDocument, position: vscode.Position): Promise<{ range: vscode.Range; placeholder: string }> {
     const text = document.getText();
-    const use = idUseAt(text, position.line, position.character);
-    if (use) {
-      // Refused up front, with the reason: a heading's id from its text, an id two blocks give, an unknown id.
-      const ws = await this.workspaceFor(document);
-      const checked = renameBlockIdWith(ws, document, position, use.id);
-      if ('error' in checked) throw new Error(checked.error);
-      return { range: new vscode.Range(use.line, use.column, use.line, use.endColumn), placeholder: use.id };
-    }
-    const heading = headingAt(text, position.line);
-    if (!heading) throw new Error('Rename a heading or a block id ({#R1}, verifies=R1, :ref[R1]) to update every reference to it.');
-    return { range: new vscode.Range(heading.line, heading.start, heading.line, heading.end), placeholder: heading.text };
+    if (!hasNavigationTarget(text, position.line, position.character)) throw new Error(RENAME_USAGE);
+    const ws = await this.workspaceFor(document);
+    const prepared = prepareRenameTarget(ws, document.uri.toString(), text, position.line, position.character);
+    if (prepared.kind === 'none') throw new Error(RENAME_USAGE);
+    if (prepared.kind === 'error') throw new Error(prepared.error);
+    return { range: new vscode.Range(prepared.range.line, prepared.range.start, prepared.range.line, prepared.range.end), placeholder: prepared.placeholder };
   }
 
   async provideRenameEdits(document: vscode.TextDocument, position: vscode.Position, newName: string): Promise<vscode.WorkspaceEdit | undefined> {
     const text = document.getText();
-    if (idUseAt(text, position.line, position.character)) {
-      const ws = await this.workspaceFor(document);
-      this.lastScan = undefined;
-      const renamed = renameBlockIdWith(ws, document, position, newName.trim());
-      if ('error' in renamed) throw new Error(renamed.error);
-      return renamed.edit;
-    }
-    const heading = headingAt(text, position.line);
-    const renamed = heading && renameHeading(text, position.line, newName);
-    if (!heading || !renamed) return undefined;
+    if (!hasNavigationTarget(text, position.line, position.character)) return undefined;
+    const ws = await this.workspaceFor(document);
+    this.lastScan = undefined;
+    const computed = computeRenameEdits(ws, document.uri.toString(), text, position.line, position.character, newName);
+    if (computed.kind === 'error') throw new Error(computed.error);
     const edit = new vscode.WorkspaceEdit();
-    const headingRange = new vscode.Range(heading.line, heading.start, heading.line, heading.end);
-    edit.replace(document.uri, headingRange, renamed.lineText.slice(heading.start, renamed.lineText.length - (text.split(/\r?\n/)[heading.line].length - heading.end)));
-    if (!renamed.changes.length) return edit;
-    for (const doc of await workspaceDocuments(document)) {
-      for (const { from, to } of renamed.changes) {
-        for (const l of linksToAnchor(doc.text, from, (p) => pointsAt(doc.uri, p, document.uri))) {
-          // A link inside the renamed heading text is replaced along with it.
-          if (doc.uri.toString() === document.uri.toString() && headingRange.contains(new vscode.Position(l.line, l.column))) continue;
-          edit.replace(doc.uri, new vscode.Range(l.line, l.column, l.line, l.endColumn), encodeAnchor(l.raw, to));
-        }
-        // Id attributes, `:ref` and `:depends` that name the heading's old id.
-        for (const u of namingUses(doc.text, from, (p) => pointsAt(doc.uri, p, document.uri))) {
-          if (doc.uri.toString() === document.uri.toString() && headingRange.contains(new vscode.Position(u.line, u.column))) continue;
-          edit.replace(doc.uri, new vscode.Range(u.line, u.column, u.line, u.endColumn), to);
-        }
-      }
-    }
+    for (const e of computed.edits) edit.replace(ws.uriOf(e.key), new vscode.Range(e.line, e.start, e.line, e.end), e.newText);
     return edit;
   }
-}
-
-/** The workspace edit that renames the block id under the cursor and every reference to it (R18), or why it can't. */
-function renameBlockIdWith(
-  ws: Awaited<ReturnType<typeof idWorkspace>>, document: vscode.TextDocument, position: vscode.Position, newId: string,
-): { edit: vscode.WorkspaceEdit } | { error: string } {
-  const found = blockIdAt(document, position, ws);
-  if (!found) return { error: 'This id names a document that can\'t be read.' };
-  const result = renameIdEdits(ws.docs, found.target, newId, ws.resolve, { key: document.uri.toString(), line: position.line, column: position.character });
-  if ('error' in result) return result;
-  const edit = new vscode.WorkspaceEdit();
-  for (const e of result.edits) edit.replace(ws.uriOf(e.key), new vscode.Range(e.line, e.column, e.line, e.endColumn), e.newText);
-  return { edit };
 }
 
 // Formatting (Format Document, format on save): the same rules as `smd fmt`
 
 class FormattingProvider implements vscode.DocumentFormattingEditProvider {
   provideDocumentFormattingEdits(document: vscode.TextDocument): vscode.TextEdit[] {
-    const text = document.getText();
-    const formatted = formatSmd(text);
-    if (formatted === text) return [];
-    // Replace only the changed lines, so the cursor and folds elsewhere stay put.
-    const before = text.split(/\r?\n/);
-    const after = formatted.split(/\r?\n/);
-    let start = 0;
-    while (start < before.length && start < after.length && before[start] === after[start]) start++;
-    let end = 0;
-    while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
-    const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-    const changed = after.slice(start, after.length - end).join(eol);
-    // Up to the first unchanged line, or through the end of the document when the change reaches it.
-    if (end > 0) return [vscode.TextEdit.replace(new vscode.Range(start, 0, before.length - end, 0), changed + (after.length - end > start ? eol : ''))];
-    const from = Math.min(start, document.lineCount - 1);
-    return [vscode.TextEdit.replace(new vscode.Range(new vscode.Position(from, 0), document.lineAt(document.lineCount - 1).range.end), after.slice(from).join(eol))];
+    const edit = formatDocumentEdit(document.getText());
+    if (!edit) return [];
+    return [vscode.TextEdit.replace(new vscode.Range(edit.startLine, 0, edit.endLine, edit.endChar), edit.newText)];
   }
 }
 

@@ -15,6 +15,7 @@ import {
   itemForLine, listKeyTarget, mergeProblems, REVIEW_LABELS, reviewAnnouncement, fixLabel, fixesAnnouncement, frontMatterValue, boundaryY, dropAnnouncement, dropIndex, dropMoves, dropTo, imageProblem, toBase64, orderMoves, problemsLabel, refreshedValue, shiftLine, textareaRows, toolbarKeyTarget, topRange, typeAhead, withoutLines,
   type GridAction, type GridCell, type GridRequest, type GridSize, type LineRange,
 } from './blockEditorModel';
+import { button, chromeRoot, h, PendingEditRegistry, type ActiveEditorMode } from './blockEditorState';
 
 interface Runtime {
   mode: string;
@@ -135,30 +136,6 @@ function start(rt: Runtime): void {
   const rootEl = document.getElementById('smd-root')!;
   const toolbarHost = document.getElementById('smd-ed-toolbar')!;
 
-  type Options = { className?: string; text?: string; attrs?: Record<string, string> };
-  function h<K extends keyof HTMLElementTagNameMap>(tag: K, options: Options = {}, children: (Node | null)[] = []): HTMLElementTagNameMap[K] {
-    const node = document.createElement(tag);
-    if (options.className) node.className = options.className;
-    if (options.text !== undefined) node.textContent = options.text;
-    for (const [name, value] of Object.entries(options.attrs ?? {})) node.setAttribute(name, value);
-    for (const child of children) if (child) node.append(child);
-    return node;
-  }
-
-  /** A closed shadow root with the editor's stylesheet. */
-  function chromeRoot(host: HTMLElement): ShadowRoot {
-    const root = host.attachShadow({ mode: 'closed' });
-    const css = document.body.dataset.smdEdCss;
-    if (css) root.append(h('link', { attrs: { rel: 'stylesheet', href: css } }));
-    return root;
-  }
-
-  function button(text: string, onClick: () => void, attrs: Record<string, string> = {}): HTMLButtonElement {
-    const b = h('button', { text, attrs: { type: 'button', ...attrs } });
-    b.addEventListener('click', onClick);
-    return b;
-  }
-
   let model: RenderMessage | null = null;
   let openTag = '';
   /** Top-level block elements by key (the block being edited is not here: its key may be out of date). */
@@ -178,18 +155,22 @@ function start(rt: Runtime): void {
   let currentLine = 0;
   let editing: Editing | null = null;
   let grid: Grid | null = null;
-  /** Row and column changes sent from the grid and not answered yet, and cell edits, by editId. */
-  const gridOps = new Map<string, GridRequest>();
-  const cellEdits = new Map<string, { cell: GridCell; previous: string }>();
+  const pendingEdits = new PendingEditRegistry();
+  const { gridOps, cellEdits } = pendingEdits;
+  const activeMode = (): ActiveEditorMode<Editing, Grid> =>
+    editing ? { kind: 'source', session: editing } : grid ? { kind: 'grid', grid } : { kind: 'idle' };
   /** The block being edited, in its source or in the grid: it keeps its place and its rendering until that ends. */
-  const held = (): Pick<Grid, 'key' | 'item' | 'top' | 'range'> | null => editing ?? grid;
+  const held = (): Pick<Grid, 'key' | 'item' | 'top' | 'range'> | null => {
+    const mode = activeMode();
+    return mode.kind === 'source' ? mode.session : mode.kind === 'grid' ? mode.grid : null;
+  };
   let pendingFocus: { version: number; focus: FocusRequest } | null = null;
   /** Drafts of edits sent as editing ended, in case one of them comes back as a conflict. */
   const closedDrafts = new Map<string, { key: string; range: LineRange; draft: string; original: string }>();
   let acked = 0;
   let sequence = 0;
   let restored = false;
-  const nextId = () => `e${Date.now().toString(36)}${(++sequence).toString(36)}`;
+  const nextId = () => pendingEdits.nextId();
   const nodeId = (node: HTMLElement) => {
     let id = nodeIds.get(node);
     if (!id) {

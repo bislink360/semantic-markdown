@@ -366,24 +366,26 @@ test('textareaRows grows with the text, within limits', () => {
 
 const pageSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'webview', 'blockEditor.ts'), 'utf8');
 const modelSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'webview', 'blockEditorModel.ts'), 'utf8');
+const stateSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'webview', 'blockEditorState.ts'), 'utf8');
 
 test('page: the editor chrome is built with createElement and textContent; innerHTML only takes rendered document HTML', () => {
-  const uses = [...pageSource.matchAll(/(\w+)\.innerHTML\s*=\s*([^;]+);/g)].map((m) => `${m[1]} = ${m[2].trim()}`).sort();
+  const all = `${pageSource}\n${stateSource}`;
+  const uses = [...all.matchAll(/(\w+)\.innerHTML\s*=\s*([^;]+);/g)].map((m) => `${m[1]} = ${m[2].trim()}`).sort();
   // The header, contents and footnotes; the article's opening tag; a block's HTML. All from the extension's renderer.
   assert.deepEqual(uses, ["content = view.html ?? ''", 'holder = html', 'template = `${open}</article>`']);
-  assert.doesNotMatch(pageSource, /insertAdjacentHTML|outerHTML\s*=|document\.write/);
-  assert.match(pageSource, /attachShadow\(\{ mode: 'closed' \}\)/);
-  assert.doesNotMatch(pageSource, /postMessage\([^)]*,\s*['"]\*['"]/, 'no postMessage to any origin');
+  assert.doesNotMatch(all, /insertAdjacentHTML|outerHTML\s*=|document\.write/);
+  assert.match(all, /attachShadow\(\{ mode: 'closed' \}\)/);
+  assert.doesNotMatch(all, /postMessage\([^)]*,\s*['"]\*['"]/, 'no postMessage to any origin');
   assert.match(pageSource, /if \(event\.origin !== window\.origin\) return;/, 'host messages only from the page\'s own origin');
-  assert.doesNotMatch(pageSource, /acquireVsCodeApi|setState\(/, 'the runtime owns the VS Code handle and the saved state');
+  assert.doesNotMatch(all, /acquireVsCodeApi|setState\(/, 'the runtime owns the VS Code handle and the saved state');
 });
 
 test('page: the webview code imports no part of the .smd engine (types only from the session)', () => {
-  for (const source of [pageSource, modelSource]) {
+  for (const source of [pageSource, modelSource, stateSource]) {
     const imports = [...source.matchAll(/^import (type )?[^;]*from '([^']+)';/gm)].map((m) => [m[1] ?? '', m[2]]);
     for (const [kind, from] of imports) {
       if (from === '../blockEditorSession') assert.equal(kind, 'type ', 'only types from the session module');
-      else assert.equal(from, './blockEditorModel');
+      else assert.ok(from === './blockEditorModel' || from === './blockEditorState', `unexpected webview import: ${from}`);
     }
   }
 });
