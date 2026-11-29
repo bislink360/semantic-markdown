@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
-import { DECISION_STATUS, extractTasks, parseSmd, specVersion, STATUS_VALUES, type Diagnostic } from './core';
+import { DECISION_STATUS, extractTasks, parseSmd, STATUS_VALUES, type Diagnostic } from './core';
+import { todayUtc } from './core/clock';
 import { findSection, sectionsOf } from './core/sections';
 import { applyLineEdits, type LineEdit } from './core/sourceEdit';
 import { isFrontMatterRefusal, setFrontMatterValue } from './core/frontMatterEdit';
@@ -160,7 +161,7 @@ async function addDecision(box: Sandbox, args: Args, today: string): Promise<str
   if (owner !== undefined && !/^@[\w.-]+(?:\/[\w.-]+)?$/.test(owner)) throw new ToolError('"owner" must look like "@maya" or "@org/team".');
   const status = (args.status as string | undefined) ?? 'proposed';
   const parsed = parseSmd(doc.text);
-  const section = findSection(sectionsOf(parsed.headings, doc.lines.length), args.section as string, specVersion(doc.text));
+  const section = findSection(sectionsOf(parsed.headings, doc.lines.length), args.section as string);
   if (!section) throw new ToolError(`No section matching "${args.section as string}" in ${doc.name}. Call "read" with mode "outline" to list them.`);
   let end = section.end;
   while (end > section.start && !doc.lines[end].trim()) end--;
@@ -215,9 +216,16 @@ function openDocument(box: Sandbox, args: Args): OpenDocument {
  * (another program holds the file open), the document is written in place.
  */
 export function replaceFile(file: string, before: string, out: string, name = file): void {
-  const temp = nodePath.join(nodePath.dirname(file), `.${nodePath.basename(file)}.${process.pid}.tmp`);
+  const suffix = randomBytes(8).toString('hex');
+  const temp = nodePath.join(nodePath.dirname(file), `.${nodePath.basename(file)}.${process.pid}.${suffix}.tmp`);
   try {
-    fs.writeFileSync(temp, out, { mode: fs.statSync(file).mode });
+    const mode = fs.statSync(file).mode;
+    const fd = fs.openSync(temp, 'wx', mode);
+    try {
+      fs.writeFileSync(fd, out, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
     if (read(file) !== before) throw new ToolError(`Not written: ${name} changed while the tool ran. Call "read" again.`);
     try {
       fs.renameSync(temp, file);
@@ -236,7 +244,7 @@ export function replaceFile(file: string, before: string, out: string, name = fi
  * `validate` tool finds them: with the rule config that applies to the file, and Mermaid's parser when it is shipped.
  */
 async function newErrors(before: string, after: string, file: string, box: Sandbox): Promise<Diagnostic[]> {
-  const options = { rules: loadRuleConfig(file).rules, parse: loadMermaidParser(), readFile: box.reader(file) };
+  const options = { rules: loadRuleConfig(file, undefined, box.root).rules, parse: loadMermaidParser(), readFile: box.reader(file), fileExists: box.fileExists(file) };
   const errors = async (text: string) => (await diagnose(text, file, options)).filter((d) => d.severity === 'error');
   const seen = new Map<string, number>();
   for (const d of await errors(before)) seen.set(`${d.code} ${d.message}`, (seen.get(`${d.code} ${d.message}`) ?? 0) + 1);
@@ -254,8 +262,4 @@ function frontMatterText(lines: readonly string[]): string {
   return close > 0 ? lines.slice(1, close).join('\n') : '';
 }
 
-function isoToday(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+const isoToday = todayUtc;

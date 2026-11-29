@@ -97,9 +97,6 @@ test('blockMerge: CRLF and mixed line breaks round-trip', () => {
 });
 
 test('blockMerge: in doubt, it merges nothing', () => {
-  const base = lines('---', 'smd: 2', '---', '- one', '- two');
-  const doubt = blockMerge(base, base.replace('smd: 2', 'smd: 1').replace('- one', '- ONE'), base.replace('- two', '- TWO'));
-  assert.ok(isMergeDoubt(doubt) && /spec versions/.test(doubt.doubt));
   // Each side reads key by key, but the merge would set "x" twice.
   const fm = lines('---', 'a: 1', 'b: 2', '---');
   const twice = blockMerge(fm, lines('---', 'x: 1', 'a: 9', 'b: 2', '---'), lines('---', 'a: 1', 'b: 8', 'x: 2', '---'));

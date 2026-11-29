@@ -28,7 +28,7 @@ test('front matter renders a document header and is validated', () => {
   assert.match(html, /smd-doc-status-approved/);
   assert.ok(codes('---\nsmd: 1\nstatus: done\n---\n').includes('frontmatter/status'));
   assert.ok(codes('---\nsmd: 1\ntitle: [unclosed\n---\n').includes('frontmatter/invalid'));
-  assert.ok(codes('---\ntitle: x\n---\n').includes('frontmatter/version'));
+  assert.ok(codes('---\nsmd: 1\ntitle: x\n---\n').includes('frontmatter/version'));
 });
 
 test('callouts render with type, title and collapsible variant', () => {
@@ -120,10 +120,10 @@ test('anchor links are checked against headings', () => {
 });
 
 test('applyFixes repairs typos', () => {
-  const src = '---\ntitle: x\n---\n:::warnign\nx\n:::';
+  const src = '---\nsmd: 1\ntitle: x\n---\n:::warnign\nx\n:::';
   const { text, applied } = applyFixes(src, validateSmd(src));
   assert.equal(applied, 2);
-  assert.match(text, /^---\nsmd: 1\ntitle: x/);
+  assert.match(text, /^---\nsmd: 2\ntitle: x/);
   assert.match(text, /:::warning/);
 });
 
@@ -175,18 +175,18 @@ test('a lone carriage return does not shift heading lines (found by fuzzing)', (
 
 test('front matter keys are matched literally (found by fuzzing)', () => {
   // Regex characters in a key used to throw while looking for its line.
-  const diagnostics = validateSmd('---\nsmd: 1\n"a(b": 1\n"[x": 2\n---\n# T');
+  const diagnostics = validateSmd('---\nsmd: 2\n"a(b": 1\n"[x": 2\n---\n# T');
   assert.deepEqual(diagnostics.map((d) => d.code), ['frontmatter/unknown-key', 'frontmatter/unknown-key']);
 });
 
 test('an unknown key YAML wrote differently gets no rename that rewrites --- (found by fuzzing)', () => {
-  const src = '---\nsmd: 1\n"titel": x\n---\n# T';
+  const src = '---\nsmd: 2\n"titel": x\n---\n# T';
   const hint = validateSmd(src).find((d) => d.code === 'frontmatter/unknown-key');
   assert.ok(hint);
   assert.equal(hint.line, 0);
   assert.equal(hint.fix, undefined);
   assert.equal(applyFixes(src, validateSmd(src)).text, src);
   // Written as-is, the rename is still offered.
-  const plain = validateSmd('---\nsmd: 1\ntitel: x\n---\n# T').find((d) => d.code === 'frontmatter/unknown-key');
+  const plain = validateSmd('---\nsmd: 2\ntitel: x\n---\n# T').find((d) => d.code === 'frontmatter/unknown-key');
   assert.deepEqual(plain?.fix && [plain.fix.line, plain.fix.replacement], [2, 'title']);
 });

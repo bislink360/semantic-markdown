@@ -62,7 +62,7 @@ test('R1 AC2: an id the grammar rejects on a heading and on a task is an error n
 // R1 (AC3): `{#id .class}` with a space is still an id and a class.
 
 test('R1 AC3: {#id .class} with a space reads as an id and a class on a container, a heading and in the preview', () => {
-  const info = parseContainerInfo('note{#a.b .wide}', 2);
+  const info = parseContainerInfo('note{#a.b .wide}');
   assert.equal(info?.attrs.id, 'a.b');
   assert.deepEqual(info?.attrs.classes, ['wide']);
   const text = doc('## Heading {#h.1 .wide}', '', ':::note{#a.b .wide}', 'x', ':::');

@@ -132,12 +132,13 @@ test('segments: nested containers, and an unclosed one running to the end of its
     ['container:tabs', 0, 8, [['container:tab', 1, 4, [['paragraph', 2, 3]]], ['container:tab', 4, 7, [['paragraph', 5, 6]]]]],
     ['gap', 8, 9], ['paragraph', 9, 10],
   ]);
-  // Colon counts are cosmetic: with the second tab's ::: missing, :::: closes the tab and the tabs run to the end.
+  // Spec v2 matches colon counts: with the second tab's ::: missing, :::: closes the outer tabs container and the tab stops before it.
   const missing = ['::::tabs', ':::tab One', 'A', ':::', ':::tab Two', 'B', '::::', '', 'After'].join('\n');
   assert.deepEqual(shape(segmentSmd(missing)), [
-    ['container:tabs', 0, 9, [
-      ['container:tab', 1, 4, [['paragraph', 2, 3]]], ['container:tab', 4, 7, [['paragraph', 5, 6]]], ['gap', 7, 8], ['paragraph', 8, 9],
+    ['container:tabs', 0, 7, [
+      ['container:tab', 1, 4, [['paragraph', 2, 3]]], ['container:tab', 4, 6, [['paragraph', 5, 6]]],
     ]],
+    ['gap', 7, 8], ['paragraph', 8, 9],
   ]);
   // A container inside one that is never closed is not closed either: both run to the end.
   const unclosed = [':::note', ':::tip', 'Text', '', ''].join('\n');

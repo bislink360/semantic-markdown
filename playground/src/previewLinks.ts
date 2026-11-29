@@ -60,7 +60,10 @@ function onMessage(event: MessageEvent): void {
   if (!isParentOrigin(event.origin, PARENT_ORIGIN) || event.source !== window.parent) return;
   if (port || !isPortHandshake(event.data, event.ports, true)) return;
   port = event.ports[0];
-  port.onmessage = (update) => window.dispatchEvent(new MessageEvent('message', { data: update.data }));
+  port.onmessage = (update) => {
+    const rt = (window as unknown as { smdRuntime?: { applyMessage?: (msg: unknown) => void } }).smdRuntime;
+    rt?.applyMessage?.(update.data);
+  };
 }
 
 if (typeof window !== 'undefined') window.addEventListener('message', onMessage);

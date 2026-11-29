@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Release history
 summary: Exercises the 1.6 changelog block (release headings with versions and dates, Keep a Changelog headings, sections and an unreleased entry) so later releases are compared against them.
 status: draft

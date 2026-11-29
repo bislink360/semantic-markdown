@@ -60,12 +60,17 @@ class OpenPreviewInBrowserAction : AnAction() {
     companion object {
         private val RELATIVE_SRC = Regex("""(<img\b[^>]*?\bsrc=")(?![a-zA-Z][a-zA-Z0-9+.-]*:|/|#)([^"]+)"""")
 
-        /** The page with each `<img src>` that is relative to the document made absolute (a file: URL). */
-        fun absoluteImages(html: String, documentFolder: Path): String =
-            RELATIVE_SRC.replace(html) { m ->
+        /** The page with each `<img src>` that is relative to the document made absolute (a file: URL), confined to documentFolder. */
+        fun absoluteImages(html: String, documentFolder: Path): String {
+            val root = documentFolder.toAbsolutePath().normalize()
+            return RELATIVE_SRC.replace(html) { m ->
                 // The renderer percent-encodes link targets (`a b.png` is `a%20b.png`); the URI's path decodes them.
-                val path = runCatching { java.net.URI(m.groupValues[2]).path }.getOrNull()
-                if (path.isNullOrEmpty()) m.value else m.groupValues[1] + documentFolder.resolve(path).toUri().toString()
+                val rel = runCatching { java.net.URI(m.groupValues[2]).path }.getOrNull()
+                if (rel.isNullOrEmpty()) return@replace m.value
+                val target = root.resolve(rel).normalize()
+                if (!target.startsWith(root)) return@replace m.value
+                m.groupValues[1] + target.toUri().toString() + "\""
             }
+        }
     }
 }

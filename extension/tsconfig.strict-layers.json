@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true
+  },
+  "include": [
+    "src/core/cdnPins.ts",
+    "src/core/clock.ts",
+    "src/core/codeSpans.ts",
+    "src/core/idGrammar.ts",
+    "src/core/paths.ts",
+    "src/core/result.ts",
+    "src/core/spec.ts",
+    "src/core/specVersion.ts",
+    "src/core/util.ts",
+    "src/cli/registry.ts"
+  ]
+}

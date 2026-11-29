@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import {
   addIssueLink, checkTaskLine, issueDraft, issueKey, issueTasks, planIssueSync, stripIssueRefs, taskIssueRef,
   type IssueRef, type IssueState, type IssueSyncAction, type IssueSyncKind, type IssueSyncPlan, type IssueTask,
-} from './core';
+} from './core/experimental';
 import { collect, read } from './workspace';
 
 /**

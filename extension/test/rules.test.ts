@@ -73,8 +73,8 @@ test('unknown codes in suppression comments are reported with a fix', () => {
 });
 
 test('codes removed in 2.0 (figure/kind, deprecated/agent-priority) say where their problems went, in settings and comments', () => {
-  assert.equal(RULE_CODES['figure/kind'], undefined);
-  assert.equal(RULE_CODES['deprecated/agent-priority'], undefined);
+  assert.equal((RULE_CODES as Record<string, string>)['figure/kind'], undefined);
+  assert.equal((RULE_CODES as Record<string, string>)['deprecated/agent-priority'], undefined);
   const { rules, problems } = readRuleConfig({ rules: { 'figure/kind': 'off', 'deprecated/agent-priority': 'off', 'deprecated/*': 'off', 'attrs/value': 'warning' } });
   assert.deepEqual(rules, { 'attrs/value': 'warning' }, 'a removed code sets nothing, so attrs/value is not turned off by accident');
   assert.deepEqual(problems, [

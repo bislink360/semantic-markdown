@@ -16,6 +16,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CSP_PLACEHOLDER, appCsp } from '../../playground/src/csp.mjs';
+import { browserBundle } from './esbuild-common.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const playground = join(root, '..', 'playground');
@@ -51,16 +52,12 @@ export function githubCssScoped() {
 }
 
 /** @type {import('esbuild').BuildOptions} */
-const common = {
-  bundle: true,
-  platform: 'browser',
+const common = browserBundle({
+  nodePaths: [join(root, 'node_modules')],
   // Classic scripts, not modules: module scripts don't load from file://.
   format: 'iife',
-  target: ['es2022'],
-  loader: { '.smd': 'text', '.md': 'text' },
-  legalComments: 'none',
   logLevel: 'warning',
-};
+});
 
 /** Base64 SHA-256 of a script's text, as a CSP hash source wants it. */
 export function scriptHash(text) {

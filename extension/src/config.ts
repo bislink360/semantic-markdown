@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { readRuleConfig, type RuleSettings } from './core';
+import { isInside } from './workspace';
 
 /** Config file names, checked in this order in each folder. */
 export const CONFIG_FILES = ['smd.config.json', '.smdrc', '.smdrc.json'];
@@ -18,16 +19,18 @@ export interface LoadedConfig {
  * search stops at the repository root (the folder with `.git`) or the filesystem root.
  * `cache` maps folders to results, so a run over many files reads each config once.
  */
-export function loadRuleConfig(documentPath: string, cache = new Map<string, LoadedConfig>()): LoadedConfig {
+export function loadRuleConfig(documentPath: string, cache = new Map<string, LoadedConfig>(), stopAt?: string): LoadedConfig {
   const visited: string[] = [];
+  const stop = stopAt ? path.resolve(stopAt) : undefined;
   let result: LoadedConfig = { rules: {}, problems: [] };
   for (let dir = path.dirname(path.resolve(documentPath)); ; dir = path.dirname(dir)) {
+    if (stop && !isInside(stop, dir)) break;
     const cached = cache.get(dir);
     if (cached) { result = cached; break; }
     visited.push(dir);
     const file = CONFIG_FILES.map((name) => path.join(dir, name)).find((f) => fs.existsSync(f));
     if (file) { result = readConfigFile(file); break; }
-    if (fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) break;
+    if ((stop && dir === stop) || fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) break;
   }
   for (const dir of visited) cache.set(dir, result);
   return result;

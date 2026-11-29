@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Display math in containers
 summary: Pins how `$$` display math reads inside containers, so later releases are compared against it. Math is opaque, as code is, so a line of colons inside it never closes a container.
 status: draft

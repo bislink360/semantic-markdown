@@ -10,6 +10,7 @@ import { renderOptions } from './preview';
 const BROWSER_SETTING = 'smd.export.browserPath';
 const FORMAT_SETTING = 'smd.export.pdfFormat';
 const LANDSCAPE_SETTING = 'smd.export.pdfLandscape';
+const OFFLINE_SETTING = 'smd.export.pdfOffline';
 
 /**
  * Export to PDF: the page Export to HTML writes, printed by a headless browser, found like `smd export --to pdf`
@@ -35,17 +36,22 @@ async function exportActiveDocument(context: vscode.ExtensionContext): Promise<v
   });
   if (!target) return;
   const config = vscode.workspace.getConfiguration();
-  const options = pdfOptions(config.get<string>(FORMAT_SETTING, 'A4'), config.get<boolean>(LANDSCAPE_SETTING, false));
+  const options = {
+    ...pdfOptions(config.get<string>(FORMAT_SETTING, 'A4'), config.get<boolean>(LANDSCAPE_SETTING, false)),
+    offline: config.get<boolean>(OFFLINE_SETTING, false),
+  };
   const media = (f: string) => fs.readFileSync(path.join(context.extensionPath, 'media', f), 'utf8');
   const text = doc.getText();
   const html = (nonce: string) => renderStandaloneHtml(text, media('smd.css'), media('runtime.js'), { ...renderOptions(doc), agentBlocks: 'collapsed', reviewBlocks: 'hidden', nonce });
   // The page is printed from beside the document, so relative images resolve; an unsaved one prints from the PDF's folder.
   const source = doc.isUntitled || doc.uri.scheme !== 'file' ? path.join(path.dirname(target.fsPath), 'untitled.smd') : doc.uri.fsPath;
+  const folder = vscode.workspace.isTrusted ? vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath : undefined;
+  const allowedRoots = [path.dirname(path.resolve(source)), ...(folder ? [folder] : [])];
   const warnings: string[] = [];
   try {
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Exporting ${path.basename(target.fsPath)}…` },
-      () => exportPdf(source, html, target.fsPath, options, { engine, warn: (message) => warnings.push(message) }),
+      () => exportPdf(source, html, target.fsPath, { ...options, allowedRoots }, { engine, warn: (message) => warnings.push(message) }),
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -61,7 +67,7 @@ async function exportActiveDocument(context: vscode.ExtensionContext): Promise<v
 /** The engine to print with, or undefined after saying why there is none, with a link to the setting. */
 async function engineOrHelp(doc: vscode.TextDocument): Promise<PdfEngine | undefined> {
   const configured = vscode.workspace.getConfiguration().get<string>(BROWSER_SETTING, '').trim();
-  const folder = vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath;
+  const folder = vscode.workspace.isTrusted ? vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath : undefined;
   try {
     return loadPdfEngine({ browser: configured || undefined, paths: [...(folder ? [folder] : []), ...searchPaths()] });
   } catch (err) {

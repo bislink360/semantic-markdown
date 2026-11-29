@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { smdToDocx, type DocxWriterOptions } from './core/docxWriter';
 import { unzipEntry } from './core/zip';
+import { embedRoots, isInside } from './workspace';
 
 /**
  * `smd docx` and Export to Word (.docx), with one of two engines:
@@ -129,9 +130,19 @@ export function exportBuiltinDocx(text: string, options: BuiltinDocxOptions): st
   return result.warnings;
 }
 
+const MAX_STYLE_XML_BYTES = 10 * 1024 * 1024;
+
 function readImage(dir: string, rel: string): Uint8Array | undefined {
+  if (/^[/\\]{2}/.test(rel)) return undefined;
+  const resolvedDir = path.resolve(dir);
+  const roots = embedRoots(path.join(resolvedDir, 'doc.smd'));
+  const target = path.resolve(resolvedDir, rel);
+  if (!roots.some((r) => isInside(r, target))) return undefined;
   try {
-    return fs.readFileSync(path.resolve(dir, rel));
+    const real = fs.realpathSync.native(target);
+    const realRoots = roots.map((r) => { try { return fs.realpathSync.native(r); } catch { return r; } });
+    if (!realRoots.some((r) => isInside(r, real))) return undefined;
+    return fs.readFileSync(real);
   } catch {
     return undefined;
   }
@@ -142,7 +153,7 @@ export function referenceStyles(file: string): string {
   if (!fileExists(file)) throw new DocxError(`Reference document not found: ${file}`);
   let styles: Uint8Array | undefined;
   try {
-    styles = unzipEntry(fs.readFileSync(file), 'word/styles.xml', (data) => inflateRawSync(data));
+    styles = unzipEntry(fs.readFileSync(file), 'word/styles.xml', (data) => inflateRawSync(data, { maxOutputLength: MAX_STYLE_XML_BYTES }));
   } catch (err) {
     throw new DocxError(`Reference document ${file} is not a .docx: ${err instanceof Error ? err.message : String(err)}`);
   }

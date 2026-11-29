@@ -1,18 +1,20 @@
-import { agentViewRanges, estimateTokens } from './agentView';
+import { agentViewRanges } from './agentViewTransform';
+import { documentBlocks, type DocumentBlock } from './documentBlocks';
+import { estimateTokens } from './inlineText';
 import { parseFrontMatter } from './frontmatter';
 import { refDirective } from './figures';
 import { splitIdRef } from './idTarget';
-import { resolveId } from './ids';
+import type { IdResolution } from './ids';
 import { includeRequest } from './include';
 import { findLinks, splitTarget } from './links';
-import { parseSmd } from './parse';
+import { idOwners, parseSmd, withParses, type IdBlock } from './parse';
 import { normalizePath, resolvePath } from './paths';
-import { documentBlocks, type DocumentBlock } from './query';
 import { findSection, sectionsOf } from './sections';
 import { EDGE_KINDS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { suggest } from './util';
-import { dependsLists } from './codeSpans';
+import { todayOf } from './clock';
+import { dependsLists, maskCodeSpans } from './codeSpans';
 
 /**
  * The reference graph of .smd documents (filtering G1 to G5, research contract "Edge semantics"). Edges are derived
@@ -157,11 +159,17 @@ interface Loaded {
   path: string;
   text: string;
   lines: string[];
+  bodyStartLine: number;
   spec: SpecVersion;
   blocks: DocumentBlock[];
   node: GraphNode;
   view?: (start: number, end: number) => string;
   edges?: GraphEdge[];
+  /** Document-level outgoing edges (from front matter), cached on first use. */
+  docOutgoing?: GraphEdge[];
+  /** Cached id resolution inputs so large graphs never thrash the 3-entry parseSmd cache. */
+  owners?: ReadonlyMap<string, readonly IdBlock[]>;
+  ids?: ReadonlySet<string>;
   /** The block that starts on each line: the first in `blocks` when several do. */
   starts?: Map<number, DocumentBlock>;
 }
@@ -182,7 +190,7 @@ export class DocumentGraph {
   private edgeIndex?: EdgeIndex;
 
   constructor(documents: readonly GraphDocument[], private readonly options: GraphOptions = {}) {
-    this.today = options.today ?? new Date().toISOString().slice(0, 10);
+    this.today = todayOf(options);
     this.given = [];
     for (const d of documents) {
       const path = normalizePath(d.path);
@@ -213,7 +221,7 @@ export class DocumentGraph {
     const fm = parseFrontMatter(text);
     const title = typeof fm.data.title === 'string' ? fm.data.title : path.slice(path.lastIndexOf('/') + 1);
     return {
-      path, text, lines: text.split(/\r?\n/), spec: specVersion(fm.data), blocks: documentBlocks(text, this.today),
+      path, text, lines: text.split(/\r?\n/), bodyStartLine: fm.bodyStartLine, spec: specVersion(fm.data), blocks: documentBlocks(text, this.today),
       node: { file: path, type: 'document', title, section: null },
     };
   }
@@ -238,7 +246,7 @@ export class DocumentGraph {
     if (!('text' in doc)) return { status: doc.status };
     const shared = this.options.ids?.(path, id);
     if (shared?.status === 'resolved') return this.blockOf(shared.file, shared.line, id);
-    const found = shared ?? resolveId(doc.text, id);
+    const found = shared ?? resolveDocId(doc, id);
     if (found.status === 'ambiguous') return { status: 'ambiguous', lines: found.lines };
     if (found.status === 'missing') return { status: 'missing' };
     if (found.line === undefined) return { status: 'resolved', node: { file: path, type: 'anchor', title: id, id, section: null } };
@@ -259,18 +267,25 @@ export class DocumentGraph {
   edgesOf(path: string): GraphEdge[] {
     const doc = this.document(path);
     if (!('text' in doc)) return [];
-    doc.edges ??= this.derive(doc);
+    doc.edges ??= withParses(() => this.derive(doc));
     return doc.edges;
   }
 
   /** Every edge written in the given documents. */
   allEdges(): GraphEdge[] {
-    return this.given.flatMap((p) => this.edgesOf(p));
+    return withParses(() => this.given.flatMap((p) => this.edgesOf(p)));
   }
 
   /** Edges written in `node` or a block inside it, or for a document node the edges of its front matter. */
   outgoing(node: GraphNode): GraphEdge[] {
-    return this.edgesOf(node.file).filter((e) => (node.line === undefined ? e.from.type === 'document' : contains(node, e.from)));
+    const doc = this.document(node.file);
+    if (!('text' in doc)) return [];
+    const edges = this.edgesOf(node.file);
+    if (node.line === undefined) {
+      doc.docOutgoing ??= edges.filter((e) => e.from.type === 'document');
+      return [...doc.docOutgoing];
+    }
+    return edges.filter((e) => contains(node, e.from));
   }
 
   /** Edges in the given documents whose target is `node`. */
@@ -305,7 +320,7 @@ export class DocumentGraph {
     const doc = this.document(node.file);
     if (!('text' in doc)) return '';
     doc.view ??= agentViewRanges(doc.text, { today: this.today });
-    if (node.line === undefined) return node.type === 'document' ? doc.view(parseFrontMatter(doc.text).bodyStartLine, doc.lines.length - 1) : '';
+    if (node.line === undefined) return node.type === 'document' ? doc.view(doc.bodyStartLine, doc.lines.length - 1) : '';
     return doc.view(node.line, node.endLine ?? node.line);
   }
 
@@ -358,8 +373,7 @@ export class DocumentGraph {
       add('link', sourceAt(link.line), link.line, link.target, file, parts.anchor ? this.resolve(file, parts.anchor) : this.fileTarget(file));
     }
 
-    const bodyStart = parseFrontMatter(doc.text).bodyStartLine;
-    for (const ref of refsIn(doc.lines, bodyStart, doc.spec)) idEdge('ref', sourceAt(ref.line), ref.line, ref.id);
+    for (const ref of refsIn(doc.lines, doc.bodyStartLine, doc.spec)) idEdge('ref', sourceAt(ref.line), ref.line, ref.id);
 
     for (const block of doc.blocks) {
       const from = toNode(doc.path, block);
@@ -393,10 +407,20 @@ export class DocumentGraph {
   private sectionTarget(file: string, section: string): { status: TargetStatus; node?: GraphNode } {
     const doc = this.document(file);
     if (!('text' in doc)) return { status: doc.status };
-    const found = findSection(sectionsOf(parseSmd(doc.text).headings, doc.lines.length), section, doc.spec);
+    const found = findSection(sectionsOf(parseSmd(doc.text).headings, doc.lines.length), section);
     const node = found && this.nodeAt(file, found.start);
     return node ? { status: 'resolved', node } : { status: 'missing' };
   }
+}
+
+/** Resolve an id against cached owner/id tables on `doc` (identical semantics to `resolveId`). */
+function resolveDocId(doc: Loaded, id: string): IdResolution {
+  const ownersMap = (doc.owners ??= idOwners(doc.text));
+  const idsSet = (doc.ids ??= parseSmd(doc.text).ids);
+  const owners = ownersMap.get(id);
+  if (owners && owners.length > 1) return { status: 'ambiguous', lines: owners.map((o) => o.line) };
+  if (owners) return { status: 'resolved', line: owners[0].line, stable: owners[0].stable };
+  return idsSet.has(id) ? { status: 'resolved', stable: true } : { status: 'missing' };
 }
 
 /** The block that starts on `line`, from an exact map of start lines. */
@@ -428,7 +452,7 @@ function refsIn(lines: string[], from: number, spec: SpecVersion): Array<{ id: s
       continue;
     }
     if (mark) { fence = mark[1]; continue; }
-    const text = lines[i].replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+    const text = maskCodeSpans(lines[i]);
     for (const m of text.matchAll(refDirective(spec))) if (m[2].trim()) refs.push({ id: m[2].trim(), line: i });
   }
   return refs;

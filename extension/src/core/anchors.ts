@@ -1,7 +1,9 @@
 import { githubAliases, headingAlias } from './headingAliases';
-import { findLinks, splitTarget } from './links';
+import { encodeAnchor, findLinks, splitTarget } from './links';
 import { parseSmd } from './parse';
-import { HEADING_ATTRS } from './render';
+import { HEADING_ATTRS } from './markdownItRules';
+
+export { encodeAnchor };
 
 /** A heading's editable text on its line (without `#` markers, closing `#`s or `{…}` attributes). */
 export interface HeadingRange {
@@ -85,11 +87,4 @@ export function renameHeading(text: string, line: number, newText: string): { li
     if (to !== undefined && to !== alias) changes.push({ from: alias, to });
   }
   return { lineText, changes };
-}
-
-/** The replacement for an anchor as written: percent-encoded if the original was. */
-export function encodeAnchor(raw: string, slug: string): string {
-  let decoded = raw;
-  try { decoded = decodeURIComponent(raw); } catch { /* keep as written */ }
-  return decoded === raw ? slug : encodeURIComponent(slug);
 }

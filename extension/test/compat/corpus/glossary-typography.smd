@@ -1,9 +1,10 @@
 ---
-smd: 1
+smd: 2
 title: Glossary terms with quotes and dashes
 summary: Pins how glossary terms with apostrophes, double quotes and dashes are found, so later releases are compared against it. The typographer curls the quotes and joins the dashes in rendered text, and the terms are still marked there.
 status: draft
 updated: 2026-10-15
+typography: true
 ---
 
 ## Overview

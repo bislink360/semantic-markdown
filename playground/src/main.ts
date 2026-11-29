@@ -162,8 +162,16 @@ function scheduleRender(): void {
   renderTimer = setTimeout(render, RENDER_DELAY);
 }
 
+let lastLineCount = -1;
+
 function updateGutter(): void {
-  gutter.textContent = lineNumbers(source.value);
+  const text = source.value;
+  let count = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+  if (count !== lastLineCount) {
+    lastLineCount = count;
+    gutter.textContent = lineNumbers(text);
+  }
   gutter.scrollTop = source.scrollTop;
 }
 

@@ -14,7 +14,7 @@ import {
   PREVIEW_SANDBOX, needsRebuild, previewDocument, previewTheme, updateMessage, type FrameAssets,
 } from '../../playground/src/frame';
 import { compareNote, diagnosticsSummary, renderPanes } from '../../playground/src/panes';
-import { githubHtml } from '../src/playground/githubHtml';
+import { githubHtml } from '../../playground/src/githubHtml';
 import { isParentOrigin, isPortHandshake, linkAction } from '../../playground/src/previewLinks';
 import { compareMode, markdownRenderer, readStored, themeSetting, writeStored, type KeyValueStore } from '../../playground/src/storage';
 import { appBundleOptions, indexHtml, playgroundAssets, scriptHash } from '../scripts/build-playground.mjs';

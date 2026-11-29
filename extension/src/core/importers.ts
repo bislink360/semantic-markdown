@@ -1,4 +1,5 @@
 import { isIsoDate } from './changelog';
+import { todayOf } from './clock';
 import { quote } from './format';
 import { markdownBodyForSmd, withoutHeadingAnchors } from './fromMarkdown';
 import { parseFrontMatter } from './frontmatter';
@@ -406,5 +407,5 @@ function document(head: readonly string[], kept: readonly string[], body: string
 }
 
 function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayOf();
 }

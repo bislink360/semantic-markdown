@@ -1,7 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { buildSite, type SiteBuild, type SiteSource } from './core/site';
-import { readerFor } from './workspace';
+import { isInside, readerFor } from './workspace';
+
+export { isInside };
 
 /**
  * `smd build`: reads the documents of a folder, builds the static site (core/site.ts) and writes it. Writing is
@@ -78,11 +80,6 @@ function sourceProblem(dir: string): string | undefined {
   return undefined;
 }
 
-export function isInside(parent: string, child: string): boolean {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-}
-
 /** The output folder can't be the source folder, be inside it, or contain it. */
 export function outProblem(dir: string, out: string): string | undefined {
   if (isInside(dir, out)) return `--out ${out} is inside the source folder ${dir}: choose a folder outside it, e.g. --out ../site.`;
@@ -113,18 +110,39 @@ function readMarker(file: string): string[] | undefined {
   }
 }
 
+function realDirInside(realOut: string, dir: string): boolean {
+  try {
+    return isInside(realOut, fs.realpathSync.native(dir));
+  } catch {
+    return false;
+  }
+}
+
+function isSymlink(file: string): boolean {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 /** `--clean`: delete the files the previous build wrote (only inside the output folder), then folders left empty. */
 export function removeFiles(out: string, files: string[]): void {
+  const realOut = fs.realpathSync.native(out);
   const dirs = new Set<string>();
   for (const rel of [...files, SITE_MARKER]) {
     const file = path.resolve(out, rel);
-    if (file === out || !isInside(out, file) || !fs.existsSync(file) || !fs.statSync(file).isFile()) continue;
+    if (file === out || !isInside(out, file) || !fs.existsSync(file)) continue;
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(file); } catch { continue; }
+    if (!stat.isFile() || stat.isSymbolicLink()) continue;
+    if (!realDirInside(realOut, path.dirname(file))) continue;
     fs.unlinkSync(file);
     for (let d = path.dirname(file); d !== out && isInside(out, d); d = path.dirname(d)) dirs.add(d);
   }
   // Deepest first, so a folder is checked after its subfolders.
   for (const d of [...dirs].sort((a, b) => b.length - a.length)) {
-    if (fs.existsSync(d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
+    if (fs.existsSync(d) && !isSymlink(d) && realDirInside(realOut, d) && !fs.readdirSync(d).length) fs.rmdirSync(d);
   }
 }
 
@@ -149,11 +167,14 @@ function toSitePath(root: string, file: string): string {
 }
 
 function writeSite(out: string, site: SiteBuild): string[] {
+  fs.mkdirSync(out, { recursive: true });
+  const realOut = fs.realpathSync.native(out);
   const written: string[] = [];
   for (const file of site.files) {
     const target = path.resolve(out, file.path);
     if (!isInside(out, target)) continue;
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (!realDirInside(realOut, path.dirname(target)) || isSymlink(target)) continue;
     fs.writeFileSync(target, file.content);
     written.push(file.path);
   }
@@ -162,15 +183,17 @@ function writeSite(out: string, site: SiteBuild): string[] {
 
 /** Copy the local files pages link to (images, downloads) that exist inside the source folder; dot files are never copied. */
 function copyAssets(dir: string, out: string, assets: string[]): string[] {
-  const realDir = fs.realpathSync(dir);
+  const realDir = fs.realpathSync.native(dir);
+  const realOut = fs.realpathSync.native(out);
   const copied: string[] = [];
   for (const asset of assets) {
     if (asset.split('/').some((part) => part.startsWith('.') || part === 'node_modules') || asset === SITE_MARKER) continue;
     const source = path.resolve(dir, asset);
     const target = path.resolve(out, asset);
     if (!isInside(dir, source) || !isInside(out, target) || !fs.existsSync(source)) continue;
-    if (!fs.statSync(source).isFile() || !isInside(realDir, fs.realpathSync(source))) continue;
+    if (!fs.statSync(source).isFile() || !isInside(realDir, fs.realpathSync.native(source))) continue;
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (!realDirInside(realOut, path.dirname(target)) || isSymlink(target)) continue;
     fs.copyFileSync(source, target);
     copied.push(asset);
   }

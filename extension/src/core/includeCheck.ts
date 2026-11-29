@@ -5,13 +5,11 @@ import {
 } from './include';
 import { includeSource } from './includeText';
 import { specVersion, type SpecVersion } from './specVersion';
-import { documentIdIndex } from './includedIds';
+import { documentIdIndex, type DocumentIds } from './includedIds';
 import { anchorIds } from './links';
 import { idOwners } from './parse';
-import { renderSmd } from './render';
-import { attrValueFix } from './fixes';
-import { findSection, matchesExactly, sectionsOf } from './sections';
-import type { Fix, Severity } from './validate';
+import { renderSmd, type RenderResult } from './render';
+import type { Push } from './validationContext';
 
 /**
  * Validation of `:::include` blocks. Every problem is a warning: the block still renders, with its fallback. Sections
@@ -20,8 +18,8 @@ import type { Fix, Severity } from './validate';
  * finds one that way, so its section is missing instead (`include/missing-section`).
  */
 
-/** Reports a problem on `line`, columns [column, endColumn): a warning unless `severity` says otherwise. */
-export type IncludeReport = (line: number, column: number, endColumn: number, code: string, message: string, severity?: Severity, fix?: Fix) => void;
+/** Canonical diagnostic reporter used by `checkIncludes`. */
+export type IncludeReport = Push;
 
 export interface IncludeCheckOptions {
   fileExists?: (relativePath: string) => boolean;
@@ -39,7 +37,7 @@ export function checkIncludes(text: string, report: IncludeReport, options: Incl
   const source = includeSource(options.readFile);
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
-  for (const block of findIncludes(lines, fm.bodyStartLine, undefined, spec)) {
+  for (const block of findIncludes(lines, fm.bodyStartLine, undefined)) {
     checkInclude(block, lines[block.line], { scope, source, report, options, spec });
   }
 }
@@ -58,39 +56,18 @@ function checkInclude(block: IncludeBlock, raw: string, check: Check): void {
     const c = raw.indexOf(s);
     return c < 0 ? [0, raw.length] : [c, c + s.length];
   };
-  const { report, options } = check;
+  const { report } = check;
   const level = block.info.attrs.values.level;
   if (level !== undefined && !isHeadingLevel(Number(level))) {
-    report(block.line, ...at('level'), 'attrs/value', `level="${level}" should be a heading level from 1 to 6.`);
+    report(block.line, ...at('level'), 'warning', 'attrs/value', `level="${level}" should be a heading level from 1 to 6.`);
   }
   const request = includeRequest(block.info.attrs.values);
   if (!request) {
-    report(block.line, ...at('include'), 'attrs/required', '":::include" needs a file attribute, e.g. :::include{file="shared/terms.smd"}.');
+    report(block.line, ...at('include'), 'warning', 'attrs/required', '":::include" needs a file attribute, e.g. :::include{file="shared/terms.smd"}.');
     return;
   }
   const problem = includeProblem(request, check);
-  if (problem) report(block.line, ...at(request.file), problem.code, problem.message);
-  else if (request.section) sectionMatch(block, raw, request, check);
-}
-
-/**
- * `section="deploy"` that finds `## Rapid deployment` only because the heading's text contains it. Spec v2 matches an
- * exact id or the whole heading text, so this is an info, with a fix to the id of the heading it finds. Spec v1 only.
- */
-function sectionMatch(block: IncludeBlock, raw: string, request: IncludeRequest, check: Check): void {
-  if (check.scope.spec === 2) return;
-  const path = includePath('', request.file);
-  const text = check.source.readFile?.(path);
-  if (text === undefined || !request.section) return;
-  const hit = findSection(sectionsOf(check.source.headings(text), text.split(/\r?\n/).length), request.section);
-  if (!hit || matchesExactly(hit.heading, request.section)) return;
-  const written = block.info.attrs.values.section ?? request.section;
-  const column = raw.indexOf(written);
-  const [start, end] = column < 0 ? [0, raw.length] : [column, column + written.length];
-  const { text: heading, slug } = hit.heading;
-  check.report(block.line, start, end, 'include/section-match',
-    `section="${request.section}" finds the heading "${heading}" in "${path}" only by a part of its text. In spec v2 (smd: 2) section= matches a heading's id or its whole text, so this include would find nothing. Use the heading's id: section="${slug}".`,
-    'info', attrValueFix(block.line, raw, raw.indexOf('include'), raw.length, 'section', written, slug));
+  if (problem) report(block.line, ...at(request.file), 'warning', problem.code, problem.message);
 }
 
 /** The first problem an include leads to, with its rule code. */
@@ -108,7 +85,7 @@ function includeProblem(request: IncludeRequest, check: Check): { code: string; 
 /** A cycle, or a limit, that a loaded include runs into further down. */
 function nestedFailure(include: LoadedInclude, outer: IncludeScope, source: IncludeSource, spec: SpecVersion): IncludeFailure | undefined {
   const scope = innerScope(outer, include);
-  for (const block of findIncludes(include.lines, include.start, include.end, spec)) {
+  for (const block of findIncludes(include.lines, include.start, include.end)) {
     const request = includeRequest(block.info.attrs.values);
     const result = request && loadInclude(request, scope, source);
     if (!result) continue;
@@ -146,32 +123,45 @@ function problemOf(failure: IncludeFailure, options: IncludeCheckOptions): { cod
  * other blocks its includes bring in (t-15). An include's fallback text is not shown once the file is read, so ids
  * only it gives are left out then.
  */
-export function documentIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function documentIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  shared?: { index?: () => DocumentIds; rendered?: () => RenderResult },
+): Set<string> {
   const ids = anchorIds(text);
   if (!readFile || !hasIncludes(text)) return ids;
-  const index = documentIdIndex(text, readFile);
+  const index = shared?.index ? shared.index() : documentIdIndex(text, readFile);
   const hidden = (line: number) => index.fallback.some(([a, b]) => line >= a && line <= b);
   for (const [id, owners] of idOwners(text)) if (owners.every((o) => hidden(o.line))) ids.delete(id);
   for (const id of index.owners.keys()) ids.add(id);
-  for (const h of renderSmd(text, { readFile }).headings) ids.add(h.slug);
+  const rendered = shared?.rendered ? shared.rendered() : renderSmd(text, { readFile });
+  for (const h of rendered.headings) ids.add(h.slug);
   return ids;
 }
 
 const FIGURE_ID = /<figure id="([^"]+)" class="smd-figure /g;
 
 /** Ids of the figures the document's includes bring in, which `:ref[id]` may name (none without includes). */
-export function includedFigureIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function includedFigureIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  rendered?: () => RenderResult,
+): Set<string> {
   if (!readFile || !hasIncludes(text)) return new Set();
-  const html = renderSmd(text, { readFile }).html;
+  const html = (rendered ? rendered() : renderSmd(text, { readFile })).html;
   return new Set([...html.matchAll(FIGURE_ID)].map((m) => decodeHtml(m[1])));
 }
 
 const TERM_USE = /<a class="smd-term" href="#([^"]+)"/g;
 
 /** Ids of the glossary terms the rendered document uses, included text too (none without includes). */
-export function includedTermIds(text: string, readFile?: (relativePath: string) => string | undefined): Set<string> {
+export function includedTermIds(
+  text: string,
+  readFile?: (relativePath: string) => string | undefined,
+  rendered?: () => RenderResult,
+): Set<string> {
   if (!readFile || !hasIncludes(text)) return new Set();
-  const html = renderSmd(text, { readFile }).html;
+  const html = (rendered ? rendered() : renderSmd(text, { readFile })).html;
   return new Set([...html.matchAll(TERM_USE)].map((m) => decodeHtml(m[1])));
 }
 

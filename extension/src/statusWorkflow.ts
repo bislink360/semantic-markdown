@@ -103,17 +103,28 @@ async function setStatus(status?: unknown, uri?: unknown): Promise<boolean> {
 export function registerStatusWorkflow(context: vscode.ExtensionContext): void {
   const bar = new StatusBar();
   bar.update();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+      bar.update();
+    }
+  };
   context.subscriptions.push(
     bar,
-    vscode.window.onDidChangeActiveTextEditor(() => bar.update()),
+    { dispose: () => clearTimeout(timer) },
+    vscode.window.onDidChangeActiveTextEditor(() => { clearTimeout(timer); timer = undefined; bar.update(); }),
     vscode.workspace.onDidChangeTextDocument((e) => {
-      if (e.document === vscode.window.activeTextEditor?.document) bar.update();
+      if (e.document !== vscode.window.activeTextEditor?.document) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = undefined; bar.update(); }, 150);
     }),
     // A document's language can change (e.g. "Change Language Mode") without the editor changing.
-    vscode.workspace.onDidOpenTextDocument(() => bar.update()),
+    vscode.workspace.onDidOpenTextDocument(() => { clearTimeout(timer); timer = undefined; bar.update(); }),
     vscode.commands.registerCommand('smd.setStatus', setStatus),
 
     // Internal (not in the command palette): lets integration tests read the status bar item.
-    vscode.commands.registerCommand('smd._statusBar', () => bar.snapshot()),
+    vscode.commands.registerCommand('smd._statusBar', () => { flush(); return bar.snapshot(); }),
   );
 }

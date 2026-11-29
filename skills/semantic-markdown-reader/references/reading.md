@@ -4,7 +4,7 @@ Read this only when `SKILL.md` doesn't cover what you need. Commands run as `nod
 
 `.smd` documents mix three kinds of content: presentation (colors, badges, layout), human context (background, research, history) and what you need (requirements, constraints, decisions, APIs, tasks). The agent view keeps only the last.
 
-A document with `smd: 2` in its front matter follows the spec v2 rules (no `smd`, or `smd: 1`, keeps v1); the CLI reads each document with its own rules, so you don't need to.
+Every document is read with the Semantic Markdown spec v2 rules (`smd: 2` or omitted).
 
 ## One document
 

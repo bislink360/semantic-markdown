@@ -106,8 +106,8 @@ test('vocabulary: changing a table throws in strict mode and changes nothing', (
 });
 
 const PRESET_DOC = [
-  '---', 'title: Plan', 'status: draft', '---', '', '# Plan', '', '## Setup', '', '## Setup', '',
-  '"Quotes" -- and dashes... at example.com', '', '| a | b |', '|---|---|', '| 1 | 2 |', '',
+  '---', 'title: Plan', 'status: draft', 'typography: true', '---', '', '# Plan', '', '## Setup', '', '## Setup', '',
+  '"Quotes" -- and dashes... at https://example.com', '', '| a | b |', '|---|---|', '| 1 | 2 |', '',
   ':::note Heads up', 'Use :badge[smd].', ':::', '', '```ts title="app.ts"', 'const a = 1;', '```', '',
 ].join('\n');
 
@@ -119,7 +119,7 @@ test('preset: smd renders like renderSmd', () => {
   const expected = renderSmd(PRESET_DOC, { today: TODAY }).html;
   // The same HTML, but for the line break after the header (the plugin renders it as a block).
   assert.equal(`<article class="smd-doc">${md.render(PRESET_DOC)}</article>`.replace('</header>\n', '</header>'), expected);
-  for (const part of ['smd-doc-header', 'id="setup-1"', 'smd-table-wrap', 'scope="col"', '“Quotes” – and dashes…', 'href="http://example.com"', 'smd-code-title', 'data-line']) {
+  for (const part of ['smd-doc-header', 'id="setup-1"', 'smd-table-wrap', 'scope="col"', '“Quotes” – and dashes…', 'href="https://example.com"', 'smd-code-title', 'data-line']) {
     assert.ok(expected.includes(part), `the comparison covers ${part}`);
   }
 });

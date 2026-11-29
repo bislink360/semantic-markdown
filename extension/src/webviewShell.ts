@@ -47,6 +47,7 @@ export function webviewCsp(cspSource: string, nonce: string): string {
     `style-src ${cspSource} 'unsafe-inline'`,
     `font-src ${cspSource} data:`,
     `script-src 'nonce-${nonce}'`,
+    `base-uri ${cspSource}`,
     `form-action 'none'`,
   ].join('; ');
 }

@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Glossary and abbreviations
 summary: Exercises the 1.6 glossary additions (:::glossary definition lists, defined terms with hover definitions) so later releases are compared against them.
 status: draft

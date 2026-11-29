@@ -261,11 +261,10 @@ test('R47: :depends renders as "depends on" with links, and the agent view keeps
   assert.match(smdToMarkdown(TASKS), /^- \[ \] Ship it \(depends on T1, R8\)$/m);
 });
 
-test('AC17 (R61): in spec v1 :depends stays text, and tasks have no dependencies', () => {
+test('AC17 (sv-02): every document reads :depends with spec v2 rules', () => {
   const text = v1('- [ ] Build it :depends[R7]');
-  assert.match(renderSmd(text).html, /Build it :depends\[R7\]/);
-  assert.match(agentView(text).text, /Build it :depends\[R7\]/);
-  assert.equal(extractTasks(text)[0].depends, undefined);
+  assert.match(renderSmd(text).html, /depends on.*R7/);
+  assert.deepEqual(extractTasks(text)[0].depends, ['R7']);
 });
 
 test('R47: tasks without :depends list as before', () => {

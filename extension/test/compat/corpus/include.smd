@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Transclusion
 summary: Exercises the 1.6 :::include block (a section moved to another level, a whole file, a missing file with a fallback body) so later releases are compared against them.
 status: draft

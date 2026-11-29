@@ -5,9 +5,10 @@ import { FigureCounter, figureTargets, type FigureNumber } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter, unreadFrontMatter } from './frontmatter';
 import { renderInlineDirective, renderUnknownDirective, withoutDueNotes } from './markdownItHtml';
+import { closesFence } from './scanBlocks';
 import { HEADING_ATTRS, headingAttrList, slugify } from './sections';
-import { INLINE_DIRECTIVES, isKnownDirective } from './spec';
-import { isSpecVersion, isV2, resolveSpec, specEnv, specOf, type SpecEnv, type SpecVersion } from './specVersion';
+import { INLINE_DIRECTIVES } from './spec';
+import { LATEST_SPEC, specEnv, type SpecEnv } from './specVersion';
 import { splitTaskId } from './taskId';
 import { typographyOf } from './typography';
 import type { IncludeResult, IncludeScope } from './include';
@@ -46,10 +47,9 @@ export function containerBlock(state: StateBlock, startLine: number, endLine: nu
   if (!open) return false;
   if (silent) return true;
 
-  const v2 = isV2(state.env);
   const outer = openAround.get(state) ?? [];
   const around = (state.parentType as string) === 'container' ? outer : [];
-  const close = findContainerClose(state, startLine, endLine, { colons: open[1].length, around, v2 });
+  const close = findContainerClose(state, startLine, endLine, { colons: open[1].length, around });
   const end = close.line === -1 ? endLine : close.line;
 
   const oldParent = state.parentType;
@@ -67,19 +67,17 @@ export function containerBlock(state: StateBlock, startLine: number, endLine: nu
   const closeToken = state.push('container_smd_close', 'div', -1);
   closeToken.markup = open[1];
   closeToken.block = true;
-  // Spec v2: the closing fence's line, when the container has one of its own (blocks.ts); not one around it closes it.
-  if (v2 && close.own) closeToken.map = [close.line, close.line + 1];
+  if (close.own) closeToken.map = [close.line, close.line + 1];
   state.parentType = oldParent;
   state.lineMax = oldLineMax;
   state.line = close.own ? close.line + 1 : end;
   return true;
 }
 
-/** The container being closed: its colon count, those of the containers it is directly in, and the version. */
+/** The container being closed: its colon count and those of the containers it is directly in. */
 interface ScannedContainer {
   colons: number;
   around: readonly number[];
-  v2: boolean;
 }
 
 interface ContainerScan extends ScannedContainer {
@@ -145,15 +143,13 @@ function closesContainer(state: StateBlock, l: number, text: string, scan: Conta
  * one around it; else the innermost.
  */
 function closeWith(scan: ContainerScan, colons: number): Closing {
-  if (scan.v2) {
-    const inner = scan.open.lastIndexOf(colons);
-    if (inner >= 0) {
-      scan.open.length = inner;
-      return null;
-    }
-    if (colons === scan.colons) return OWN;
-    if (scan.around.includes(colons)) return AROUND;
+  const inner = scan.open.lastIndexOf(colons);
+  if (inner >= 0) {
+    scan.open.length = inner;
+    return null;
   }
+  if (colons === scan.colons) return OWN;
+  if (scan.around.includes(colons)) return AROUND;
   if (!scan.open.length) return OWN;
   scan.open.pop();
   return null;
@@ -164,11 +160,6 @@ function opensDisplayMath(state: StateBlock, l: number, text: string, scan: Cont
   if (!scan.math || !text.startsWith('$$')) return false;
   scan.mathEnd = mathBlockEnd(state, l, scan.endLine);
   return scan.mathEnd >= 0;
-}
-
-/** A fence closes on a line of at least its own run of the same character and nothing else. */
-function closesFence(text: string, fence: string): boolean {
-  return text.startsWith(fence) && [...text.slice(fence.length).trim()].every((c) => c === fence[0]);
 }
 
 export interface ContainerMeta extends ContainerInfo {
@@ -183,15 +174,15 @@ export interface ContainerMeta extends ContainerInfo {
 }
 
 export function annotateContainers(state: StateCore): void {
-  annotateTokens(state.tokens, state.src, specOf(state.env));
+  annotateTokens(state.tokens, state.src);
 }
 
-/** Parse the opening line of every container in `tokens` (parsed from `src`, read with `spec`) into its meta. */
-export function annotateTokens(tokens: Token[], src: string, spec: SpecVersion = 1): void {
+/** Parse the opening line of every container in `tokens` (parsed from `src`) into its meta. */
+export function annotateTokens(tokens: Token[], src: string): void {
   const stack: Token[] = [];
   for (const token of tokens) {
     if (token.type === 'container_smd_open') {
-      const info = parseContainerInfo(token.info, spec) ?? { name: 'box', attrs: emptyAttrs(), title: '' };
+      const info = parseContainerInfo(token.info) ?? { name: 'box', attrs: emptyAttrs(), title: '' };
       const meta: ContainerMeta = { ...info, close: '</div>' };
       if (info.name === 'risk-matrix') meta.source = src;
       token.meta = meta;
@@ -308,10 +299,9 @@ export function styledSpan(state: StateInline, silent: boolean): boolean {
   if (state.src.charCodeAt(start) !== 0x5b /* [ */) return false;
   const labelEnd = state.md.helpers.parseLinkLabel(state, start, true);
   if (labelEnd < 0 || state.src[labelEnd + 1] !== '{') return false;
-  const spec = specOf(state.env);
-  const attrsEnd = findAttrsEnd(state.src, labelEnd + 1, spec);
+  const attrsEnd = findAttrsEnd(state.src, labelEnd + 1);
   if (attrsEnd < 0) return false;
-  const attrs = parseAttrs(state.src.slice(labelEnd + 2, attrsEnd), spec);
+  const attrs = parseAttrs(state.src.slice(labelEnd + 2, attrsEnd));
   if (!attrs) return false;
 
   if (!silent) {
@@ -338,31 +328,26 @@ function setSpanAttrs(open: Token, attrs: Attrs, base: string): void {
   if (attrs.id) open.attrSet('id', attrs.id);
 }
 
-/** A directive's name: lower case in spec v1 (`:Badge[x]` is text); any case in spec v2 (RFC proposal 11). */
-const DIRECTIVE_NAME_V1 = /^:([a-z][a-z0-9-]*)(?=[[{])/;
-const DIRECTIVE_NAME_V2 = /^:([A-Za-z][A-Za-z0-9-]*)(?=[[{])/;
+/** A directive's name in any case (lower-cased on read). */
+const DIRECTIVE_NAME = /^:([A-Za-z][A-Za-z0-9-]*)(?=[[{])/;
 
 /**
- * The name of the inline directive whose `:` is at `start` (lower-cased in spec v2), or undefined. The `:` comes at
- * the start, or after whitespace or opening punctuation (the prefix rule). In spec v1 only the vocabulary's names, as
- * written, are directives; in spec v2 any name is (RFC proposal 7b), in any case.
+ * The lower-cased name of the inline directive whose `:` is at `start`, or undefined. The `:` comes at
+ * the start, or after whitespace or opening punctuation (the prefix rule).
  */
-export function directiveNameAt(src: string, start: number, end: number, spec: SpecVersion): { name: string; length: number } | undefined {
+export function directiveNameAt(src: string, start: number, end: number): { name: string; length: number } | undefined {
   if (src.charCodeAt(start) !== 0x3a /* : */) return undefined;
   const prev = start > 0 ? src[start - 1] : ' ';
   if (!/[\s([{>*_~"'-]/.test(prev)) return undefined;
-  const m = (spec >= 2 ? DIRECTIVE_NAME_V2 : DIRECTIVE_NAME_V1).exec(src.slice(start, end));
+  const m = DIRECTIVE_NAME.exec(src.slice(start, end));
   if (!m) return undefined;
-  // The v1 names only (D5), and own ones: `:constructor[x]` is not a known directive (in spec v2 it is an unknown one).
-  if (spec < 2 && !isKnownDirective(m[1], 1)) return undefined;
-  return { name: spec >= 2 ? m[1].toLowerCase() : m[1], length: m[0].length };
+  return { name: m[1].toLowerCase(), length: m[0].length };
 }
 
-/** `:name[content]{attrs}` inline directives (badge, kbd, progress, mention, status…; in spec v2 any name). */
+/** `:name[content]{attrs}` inline directives (badge, kbd, progress, mention, status…; any name). */
 export function inlineDirective(state: StateInline, silent: boolean, ctx: SmdContext): boolean {
   const start = state.pos;
-  const spec = specOf(state.env);
-  const at = directiveNameAt(state.src, start, state.posMax, spec);
+  const at = directiveNameAt(state.src, start, state.posMax);
   if (!at) return false;
   const name = at.name;
   let pos = start + at.length;
@@ -376,9 +361,9 @@ export function inlineDirective(state: StateInline, silent: boolean, ctx: SmdCon
   }
   let attrs = emptyAttrs();
   if (state.src[pos] === '{') {
-    const end = findAttrsEnd(state.src, pos, spec);
+    const end = findAttrsEnd(state.src, pos);
     if (end < 0) return false;
-    const parsed = parseAttrs(state.src.slice(pos + 1, end), spec);
+    const parsed = parseAttrs(state.src.slice(pos + 1, end));
     if (!parsed) return false;
     attrs = parsed;
     pos = end + 1;
@@ -443,33 +428,24 @@ export function envVariables(env: unknown): Variables | undefined {
 export function collectVariables(state: StateCore): void {
   const env = state.env as VariableEnv | undefined;
   if (state.inlineMode || !env || typeof env !== 'object' || env.smdVariables) return;
-  if (state.src.startsWith('---')) env.smdVariables = shownValues(parseFrontMatter(state.src).data, state.src, specOf(env));
+  if (state.src.startsWith('---')) env.smdVariables = shownValues(parseFrontMatter(state.src).data, state.src);
 }
 
-// Spec version  (smd: 2)
+// Host typography & spec env setup
 
-/** The env of a parse inside a render: the scan of a file to include (see markdownItInclude.ts). */
 interface InnerEnv extends SpecEnv, VariableEnv {
   smdIncludeScan?: boolean;
 }
 
-/**
- * For markdown-it hosts: put the spec version on the env before block parsing, so every rule can read it with
- * `isV2(state.env)` (see specVersion.ts). The document's `smd` wins: in the source's front matter, else in
- * `env.smdVariables` (front matter the host removed and passed along), else the plugin's `spec` option, else 1. An
- * inline render inside a rule and the scan of an included file keep the version their env carries, their document's.
- * Each render works it out again, so an env used twice doesn't keep the last document's. The document's
- * `typography: true` goes on the env beside it, as `smdTypography`. renderSmd sets both itself and doesn't add this rule.
- */
-export function hostSpec(option: SpecVersion | undefined): (state: StateCore) => void {
+/** For markdown-it hosts: put `smdSpec: 2` and front matter `typography: true` on the env before block parsing. */
+export function hostSpec(): (state: StateCore) => void {
   return (state) => {
     const env = state.env as InnerEnv | undefined;
     if (!env || typeof env !== 'object') return;
-    if ((state.inlineMode || env.smdIncludeScan === true) && isSpecVersion(env.smdSpec)) return;
+    if ((state.inlineMode || env.smdIncludeScan === true) && env.smdSpec === LATEST_SPEC) return;
     const own = !state.inlineMode && state.src.startsWith('---') ? parseFrontMatter(state.src) : undefined;
     const data = own?.present && !own.error ? own.data : env.smdVariables;
-    env.smdSpec = resolveSpec(data, option);
-    // Spec v2 reads the document's `typography: true` from the same front matter (typography.ts); only then is it on the env.
+    env.smdSpec = LATEST_SPEC;
     if (typographyOf(data)) env.smdTypography = true;
     else delete env.smdTypography;
   };
@@ -573,11 +549,10 @@ export function mathBlock(state: StateBlock, startLine: number, endLine: number,
  * and closes.
  */
 function mathBlockEnd(state: StateBlock, startLine: number, endLine: number): number {
-  const spec = specOf(state.env);
-  const opener = displayMathOpener(lineText(state, startLine), spec);
+  const opener = displayMathOpener(lineText(state, startLine));
   if (opener !== 'block') return opener === 'line' ? startLine : -1;
   for (let l = startLine + 1; l < endLine; l++) {
-    if (closesDisplayMath(lineText(state, l), spec)) return l;
+    if (closesDisplayMath(lineText(state, l))) return l;
   }
   return -1;
 }
@@ -768,7 +743,7 @@ export function frontMatterBlock(state: StateBlock, startLine: number, _endLine:
   if (unread) {
     token.info = 'error';
     token.content = unread.join('\n');
-  } else if (isV2(state.env)) token.content = state.src.slice(0, state.eMarks[fm.bodyStartLine - 1]);
+  } else token.content = state.src.slice(0, state.eMarks[fm.bodyStartLine - 1]);
   state.line = fm.bodyStartLine;
   return true;
 }
@@ -952,14 +927,12 @@ function includedSlugs(tokens: Token[], later: Array<[Token, Heading, string]>):
 
 export function headingAttrs(state: StateCore): void {
   const tokens = state.tokens;
-  const spec = specOf(state.env);
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].type !== 'heading_open') continue;
     const inline = tokens[i + 1];
     const last = inline.children?.[inline.children.length - 1];
     if (!last || last.type !== 'text') continue;
-    // In spec v2 a trailing `{}` or `{word}` is heading text (RFC proposal 5).
-    const list = headingAttrList(last.content, spec);
+    const list = headingAttrList(last.content);
     if (!list) continue;
     const { match: m, attrs } = list;
     last.content = last.content.slice(0, m.index);

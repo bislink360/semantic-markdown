@@ -13,9 +13,20 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const weightsFile = join(root, 'scripts', 'test-weights.json');
-const names = readdirSync(join(root, 'test'))
-  .filter((f) => f.endsWith('.test.ts'))
-  .sort((a, b) => a.localeCompare(b));
+function collectTests(dir, prefix = '') {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (entry.name === 'integration' || entry.name === 'browser' || entry.name === 'bench') continue;
+      found.push(...collectTests(join(dir, entry.name), rel));
+    } else if (entry.name.endsWith('.test.ts')) {
+      found.push(rel);
+    }
+  }
+  return found;
+}
+const names = collectTests(join(root, 'test')).sort((a, b) => a.localeCompare(b));
 
 if (!names.length) {
   console.error('No test files found in test/.');

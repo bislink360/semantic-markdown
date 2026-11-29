@@ -1,4 +1,5 @@
 import { escapeHtml } from './attrs';
+import { todayOf } from './clock';
 import { decisionLog, headingAbove, isInactiveDecision, type DecisionEntry } from './decisions';
 import { compareTasks, extractTasks, type TaskInfo } from './meta';
 import { EN, label, term, type MessageKey, type Messages } from './i18n';
@@ -41,7 +42,7 @@ type DashboardTask = TaskInfo & { file: string; doc: DashboardDocument };
 
 /** The dashboard page body. */
 export function dashboardHtml(documents: DashboardDocument[], options: DashboardOptions): string {
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = todayOf(options);
   const tasks = documents
     .flatMap((doc) => extractTasks(doc.text, today).filter((t) => !t.done).map((t): DashboardTask => ({ ...t, file: doc.source, doc })))
     .sort(compareTasks);

@@ -1,3 +1,5 @@
+import { maskCodeSpans } from './codeSpans';
+import { forEachNonCodeLine } from './scanBlocks';
 import { FIGURE_KINDS } from './spec';
 import type { SpecVersion } from './specVersion';
 
@@ -70,28 +72,17 @@ const REF_DIRECTIVE_V2 = /(^|[\s([{>*_~"'-]):ref\[([^\]\n]*)\]/gi;
 export const refDirective = (spec: SpecVersion): RegExp => (spec >= 2 ? REF_DIRECTIVE_V2 : REF_DIRECTIVE);
 
 /** Every `:ref[id]` outside code fences and inline code, from `from` (the first body line) on. */
-export function findRefs(lines: string[], from = 0, spec: SpecVersion = 1): FigureRef[] {
+export function findRefs(lines: string[], from = 0, spec: SpecVersion = 2): FigureRef[] {
   const refs: FigureRef[] = [];
-  let fence: string | null = null;
-  for (let i = from; i < lines.length; i++) {
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (fence) {
-      if (mark && closesFence(lines[i], mark[1], fence)) fence = null;
-      continue;
-    }
-    if (mark) { fence = mark[1]; continue; }
-    refs.push(...refsOnLine(lines[i], i, spec));
-  }
+  forEachNonCodeLine(lines, from, (raw, i) => {
+    refs.push(...refsOnLine(raw, i, spec));
+  });
   return refs;
-}
-
-function closesFence(line: string, mark: string, fence: string): boolean {
-  return mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark;
 }
 
 function refsOnLine(raw: string, line: number, spec: SpecVersion): FigureRef[] {
   // Blank out inline code so its contents are never treated as syntax.
-  const text = raw.replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+  const text = maskCodeSpans(raw);
   return [...text.matchAll(refDirective(spec))].map((m) => {
     const column = m.index + m[1].length;
     return { id: m[2].trim(), line, column, endColumn: m.index + m[0].length };

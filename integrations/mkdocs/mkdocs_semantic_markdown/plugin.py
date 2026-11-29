@@ -25,8 +25,14 @@ ASSET_DIR = "assets/semantic-markdown"
 SMD_CSS, RUNTIME_JS = "smd.css", "runtime.js"
 MKDOCS_CSS, MKDOCS_JS = "mkdocs.css", "mkdocs.js"
 STATIC = Path(__file__).with_name("assets")
-KATEX_CSS = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">'
-MERMAID_JS = '<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>'
+KATEX_CSS = (
+    '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css" '
+    'integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">'
+)
+MERMAID_JS = (
+    '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js" '
+    'integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script>'
+)
 ID_ATTR = re.compile(r'\sid="([^"]*)"')
 
 # `validate: true`: smd errors become MkDocs warnings (so `mkdocs build --strict` fails), as `smd validate` fails on
@@ -94,6 +100,8 @@ class SemanticMarkdownPlugin(BasePlugin):
         self._bridge: NodeBridge | None = None
         self._rendered: dict[str, dict[str, Any]] = {}
         self._cdn: dict[str, str] = {}
+        self._katex_tag: str = KATEX_CSS
+        self._mermaid_tag: str = MERMAID_JS
 
     def on_config(self, config: MkDocsConfig) -> MkDocsConfig:
         for name in (SMD_CSS, MKDOCS_CSS):
@@ -107,6 +115,8 @@ class SemanticMarkdownPlugin(BasePlugin):
         self._close()
         self._bridge = NodeBridge(self.config["node"])
         assets = self._bridge.call("assets")
+        self._katex_tag = str(assets.get("katexTag") or KATEX_CSS).strip()
+        self._mermaid_tag = str(assets.get("mermaidTag") or MERMAID_JS).strip()
         contents = {
             SMD_CSS: assets["css"],
             RUNTIME_JS: assets["runtimeJs"],
@@ -155,7 +165,7 @@ class SemanticMarkdownPlugin(BasePlugin):
         body = result["html"]
         page.toc = get_toc(toc_tokens(result["headings"]))
         page.present_anchor_ids = {html.unescape(i) for i in ID_ATTR.findall(body)}
-        self._cdn[page.file.src_uri] = _cdn_tags(body)
+        self._cdn[page.file.src_uri] = _cdn_tags(body, self._katex_tag, self._mermaid_tag)
         return body
 
     def on_post_page(self, output: str, page: Page, config: MkDocsConfig) -> str:
@@ -197,11 +207,11 @@ def _replace(files: Files, file: File) -> None:
     files.append(file)
 
 
-def _cdn_tags(body: str) -> str:
-    """The KaTeX stylesheet and Mermaid for a page that has math or diagrams (the same rule as smd build)."""
+def _cdn_tags(body: str, katex_tag: str = KATEX_CSS, mermaid_tag: str = MERMAID_JS) -> str:
+    """The KaTeX stylesheet and Mermaid for a page that has math or diagrams (pinned with SRI)."""
     tags = []
     if 'class="katex' in body:
-        tags.append(KATEX_CSS)
+        tags.append(katex_tag)
     if 'class="smd-mermaid"' in body:
-        tags.append(MERMAID_JS)
+        tags.append(mermaid_tag)
     return "\n".join(tags)

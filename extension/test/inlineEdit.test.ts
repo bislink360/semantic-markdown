@@ -88,7 +88,7 @@ test('the scan finds every inline directive and span rendering numbers, in order
       const marks = [...block.html.matchAll(MARK)].map((m) => Number(m[1]));
       assert.deepEqual(marks.slice().sort((a, b) => a - b), rendered.map((_, i) => i), `${doc.name}, line ${block.start + 1}: one mark per item`);
       // Read with the document's version, as the Block Editor scans it; `{{name}}` shows the values as the document shows them.
-      const problem = agree(scanInline(lines.slice(block.start, block.end), { spec: specVersion(r.frontMatter) }), rendered, shownValues(r.frontMatter, doc.text, specVersion(r.frontMatter)));
+      const problem = agree(scanInline(lines.slice(block.start, block.end), { spec: specVersion(r.frontMatter) }), rendered, shownValues(r.frontMatter, doc.text));
       assert.equal(problem, undefined, `${doc.name}, lines ${block.start + 1}-${block.end}: ${problem}\n${lines.slice(block.start, block.end).join('\n')}`);
       total += rendered.length;
     }
@@ -139,7 +139,7 @@ test('the scan skips code, math, escapes, HTML, link destinations, image text, i
   assert.deepEqual(names(['[x](:badge[a]) ![:badge[b]](i.png) [:badge[c]](u)']), ['badge:c'], 'link text, not its destination or image text');
   assert.deepEqual(names([':::include{file="x.smd"}', ':badge[a]', ':::']), []);
   assert.deepEqual(names(['- a :badge[x]', '', '  [^1]: :badge[n]']), ['badge:x']);
-  assert.deepEqual(names(['a:badge[x] (:badge[y]) :ref[fig] :unknown[z]']), ['badge:y'], 'a directive after a word, :ref and unknown names are not numbered');
+  assert.deepEqual(names(['a:badge[x] (:badge[y]) :ref[fig] :unknown[z]']), ['badge:y', 'unknown:z'], 'a directive after a word and :ref are not numbered; unknown v2 directives are');
   assert.deepEqual(names([':::note :badge[title]', 'body :badge[b]', ':::']), ['badge:b'], 'a container title is rendered apart');
 });
 
@@ -172,7 +172,7 @@ test('editInline keeps quotes and order, adds keys where smd fmt puts them, and 
   // Both kinds of quote are written with \" (1.10), and the edited item reads back with the value.
   assert.equal(edit(':metric[1]{label=x}', { attrs: { label: 'say "hi" it\'s' } }), String.raw`:metric[1]{label="say \"hi\" it's"}`);
   assert.deepEqual(scanInline([String.raw`:metric[1]{label="say \"hi\" it's"}`])[0].values, { label: 'say "hi" it\'s' });
-  assert.equal(edit(':badge[A]', { attrs: { color: String.raw`a\"b'c` } }), null, 'a backslash before a quote would read as an escape');
+  assert.equal(edit(':badge[A]', { attrs: { color: String.raw`a\"b'c` } }), String.raw`:badge[A]{color="a\\\"b'c"}`, 'v2 escapes backslashes before quotes');
 });
 
 /** A random change an item's form could ask for. */

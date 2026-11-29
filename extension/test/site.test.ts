@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { buildSite, type SiteSource } from '../src/core';
+import { buildSite, type SiteSource } from '../src/core/experimental';
 import { dashboardHtml } from '../src/core/siteDashboard';
 import { joinPath, linker, normalizeBase, pageOutput, relativeHref, rewriteLinks, siteBacklinks } from '../src/core/siteLinks';
 import { breadcrumbsHtml, navOrder, navTree, pagerHtml, sidebarHtml, type SitePage } from '../src/core/siteNav';

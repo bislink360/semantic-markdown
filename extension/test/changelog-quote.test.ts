@@ -157,7 +157,8 @@ test('quote: renders as a figure with a cited blockquote and an attribution capt
 test('quote: cite keeps only http(s) and relative URLs', () => {
   for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'mailto:a@b.c', '//evil.test/x', String.raw`\\evil`, '/\\evil', 'a b', ' ']) {
     assert.equal(quoteCite(bad), undefined, bad);
-    const html = renderSmd(`:::quote{author=A source=S cite="${bad}"}\nx\n:::\n`).html;
+    const escaped = bad.replaceAll('\\', '\\\\');
+    const html = renderSmd(`:::quote{author=A source=S cite="${escaped}"}\nx\n:::\n`).html;
     assert.ok(!html.includes(' cite=') && !html.includes('href='), bad);
   }
   for (const good of ['https://x.test/a', 'http://x.test', 'notes.smd#part', '/quotes/1', '?q=1']) assert.equal(quoteCite(good), good);

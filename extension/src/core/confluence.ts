@@ -1,5 +1,5 @@
 import {
-  blockInlines, childBlocks, exportTree, type Block, type ExportOptions, type Inline, type ListItem, type Marks,
+  blockInlines, childBlocks, exportTree, visitBlock, type Block, type BlockVisitor, type ExportOptions, type Inline, type ListItem, type Marks,
 } from './exportTree';
 import { BACKGROUNDS, cssColour, TEXT_COLOURS } from './exportColors';
 
@@ -103,37 +103,26 @@ const MARK_TAGS: Array<[keyof Marks, string]> = [['underline', 'u'], ['italic', 
 class ConfluenceWriter {
   private taskId = 0;
 
+  private readonly visitors: BlockVisitor<string> = {
+    heading: (b) => `<h${b.level}>${b.id && this.anchors.has(b.id) ? anchorMacro(b.id) : ''}${this.inlines(b.content)}</h${b.level}>`,
+    paragraph: (b) => (b.content.length ? `<p>${this.inlines(b.content)}</p>` : ''),
+    list: (b) => this.list(b.ordered, b.items),
+    code: (b) => this.code(b.code, b.lang, b.title),
+    math: (b) => macro('code', param('title', 'LaTeX'), `<ac:plain-text-body>${cdata(b.tex)}</ac:plain-text-body>`),
+    quote: (b) => `<blockquote>${this.blocks(b.blocks)}</blockquote>`,
+    callout: (b) => macro(CALLOUT_MACROS.get(b.type) ?? 'info', param('title', b.title), richBody(this.blocks(b.blocks))),
+    panel: (b) => macro('panel', param('title', b.title), richBody(this.blocks(b.blocks))),
+    expand: (b) => macro('expand', param('title', b.title), richBody(this.blocks(b.blocks))),
+    rule: () => '<hr />',
+    table: (b) => this.table(b.header, b.rows),
+    anchor: (b) => (this.anchors.has(b.id) ? `<p>${anchorMacro(b.id)}</p>` : ''),
+    footnotes: (b) => `<hr />${this.list(true, b.items.map((i) => ({ blocks: [{ kind: 'anchor', id: `fn-${i.n}` }, ...i.blocks] })))}`,
+  };
+
   constructor(private readonly anchors: Set<string>) {}
 
   block(b: Block): string {
-    switch (b.kind) {
-      case 'heading':
-        return `<h${b.level}>${b.id && this.anchors.has(b.id) ? anchorMacro(b.id) : ''}${this.inlines(b.content)}</h${b.level}>`;
-      case 'paragraph':
-        return b.content.length ? `<p>${this.inlines(b.content)}</p>` : '';
-      case 'list':
-        return this.list(b.ordered, b.items);
-      case 'code':
-        return this.code(b.code, b.lang, b.title);
-      case 'math':
-        return macro('code', param('title', 'LaTeX'), `<ac:plain-text-body>${cdata(b.tex)}</ac:plain-text-body>`);
-      case 'quote':
-        return `<blockquote>${this.blocks(b.blocks)}</blockquote>`;
-      case 'callout':
-        return macro(CALLOUT_MACROS.get(b.type) ?? 'info', param('title', b.title), richBody(this.blocks(b.blocks)));
-      case 'panel':
-        return macro('panel', param('title', b.title), richBody(this.blocks(b.blocks)));
-      case 'expand':
-        return macro('expand', param('title', b.title), richBody(this.blocks(b.blocks)));
-      case 'rule':
-        return '<hr />';
-      case 'table':
-        return this.table(b.header, b.rows);
-      case 'anchor':
-        return this.anchors.has(b.id) ? `<p>${anchorMacro(b.id)}</p>` : '';
-      case 'footnotes':
-        return `<hr />${this.list(true, b.items.map((i) => ({ blocks: [{ kind: 'anchor', id: `fn-${i.n}` }, ...i.blocks] })))}`;
-    }
+    return visitBlock(b, this.visitors);
   }
 
   private blocks(list: Block[]): string {

@@ -2,6 +2,7 @@ import type MarkdownIt from 'markdown-it';
 import type { Options, Renderer, Token } from 'markdown-it';
 import katex from 'katex';
 import { attrsToStyle, escapeHtml, htmlAttrs, resolveColor, type Attrs } from './attrs';
+import { todayOf } from './clock';
 import { FigureCounter, type FigureNumber } from './figures';
 import { idHref, ownSupersededId, splitIdRef } from './idTarget';
 import { unknownContainerTitle } from './containers';
@@ -15,7 +16,7 @@ import { progressState, type ProgressState, type TaskCount } from './progress';
 import { quoteCite } from './quote';
 import { CALLOUT_TYPES, idList, STATUS_VALUES } from './spec';
 import type { ReviewItem } from './review';
-import { CLOSED_STATES, hasReviewBlocks, readReviewItems, type ReviewType } from './reviewKinds';
+import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 import type { SpecEnv } from './specVersion';
 import type { SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
@@ -226,11 +227,13 @@ function decisionOpen(c: ContainerView): string {
 }
 
 /** The review items of the last document rendered, by opening line (the env's source is the whole document). */
-let reviewCache: { source: string; items: ReadonlyMap<number, ReviewItem> } | undefined;
+let reviewCache: { source: string; reader: (source: string) => ReviewItem[]; items: ReadonlyMap<number, ReviewItem> } | undefined;
 
-function reviewItemAt(source: string | undefined, line: number): ReviewItem | undefined {
-  if (!source || !hasReviewBlocks(source)) return undefined;
-  if (reviewCache?.source !== source) reviewCache = { source, items: new Map(readReviewItems(source).map((r) => [r.line, r])) };
+function reviewItemAt(source: string | undefined, line: number, reader: ((source: string) => ReviewItem[]) | undefined): ReviewItem | undefined {
+  if (!source || !reader || !hasReviewBlocks(source)) return undefined;
+  if (reviewCache?.source !== source || reviewCache.reader !== reader) {
+    reviewCache = { source, reader, items: new Map(reader(source).map((r) => [r.line, r])) };
+  }
   return reviewCache.items.get(line);
 }
 
@@ -243,7 +246,7 @@ function reviewOpen(c: ContainerView): string {
   const { values } = c.attrs;
   const { m } = c;
   const line = Number(/\d+/.exec(c.dataLine)?.[0] ?? -1);
-  const item = reviewItemAt(c.env?.source, line);
+  const item = reviewItemAt(c.env?.source, line, c.ctx.reviewItems);
   const status = (item?.status ?? values.status ?? 'open').toLowerCase();
   const closed = CLOSED_STATES[type].includes(status);
   const kind = (values.kind ?? 'remark').toLowerCase();
@@ -544,9 +547,10 @@ function apiOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const values = c.attrs.values;
   const method = (values.method ?? 'GET').toUpperCase();
+  const methodClass = method.toLowerCase().replace(/[^a-z0-9-]/g, '');
   const auth = values.auth ? `<span class="smd-api-auth">🔒 ${escapeHtml(values.auth)}</span>` : '';
   return `<div${htmlAttrs(c.attrs, ['smd-api'], c.style)}${c.dataLine}>` +
-    `<div class="smd-api-head"><span class="smd-api-method smd-api-${method.toLowerCase()}">${escapeHtml(method)}</span>` +
+    `<div class="smd-api-head"><span class="smd-api-method${methodClass ? ` smd-api-${methodClass}` : ''}">${escapeHtml(method)}</span>` +
     `<code class="smd-api-path">${escapeHtml(values.path ?? '/')}</code>${c.meta.title ? `<span class="smd-api-title">${c.inline(c.meta.title)}</span>` : ''}${auth}</div>` +
     `<div class="smd-api-body">\n`;
 }
@@ -868,7 +872,7 @@ function depends({ content, m }: Directive): string {
 }
 
 /** overdue | soon (≤ 7 days) | later | invalid */
-export function dueState(date: string, today = new Date().toISOString().slice(0, 10)): 'overdue' | 'soon' | 'later' | 'invalid' {
+export function dueState(date: string, today = todayOf()): 'overdue' | 'soon' | 'later' | 'invalid' {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return 'invalid';
   const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
   if (days < 0) return 'overdue';
@@ -902,7 +906,7 @@ export const footnoteClose: RenderRule = () => '</li>\n';
 
 export function renderMath(tex: string, display: boolean): string {
   try {
-    return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml' });
+    return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'htmlAndMathml', maxSize: 100 });
   } catch (e) {
     return `<span class="smd-error">${escapeHtml(String(e))}</span>`;
   }

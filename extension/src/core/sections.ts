@@ -1,6 +1,5 @@
 import { isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
 import type { Heading } from './render';
-import type { SpecVersion } from './specVersion';
 
 /** Heading ids and sections: a heading up to the next heading of the same or a higher level. */
 
@@ -14,31 +13,25 @@ export interface HeadingAttrList {
 }
 
 /**
- * The attribute list ending a heading's text, as rendering reads it with the rules of `spec`: a trailing `{…}` that
- * parses. In spec v2 it must also have items, each `#id`, `.class` or `key=value` (RFC proposal 5): an empty `{}` or
- * a list with a bare word (`{ok}`) is heading text. Undefined when the heading has none.
+ * The attribute list ending a heading's text: a trailing `{…}` that parses and has items, each `#id`, `.class` or
+ * `key=value` (an empty `{}` or bare word `{ok}` is heading text). Undefined when the heading has none.
  */
-export function headingAttrList(text: string, spec: SpecVersion = 1): HeadingAttrList | undefined {
+export function headingAttrList(text: string): HeadingAttrList | undefined {
   const match = HEADING_ATTRS.exec(text);
-  const attrs = match ? parseAttrs(match[1], spec) : null;
-  if (!match || !attrs || (spec >= 2 && !recognisableItems(match[1], spec))) return undefined;
+  const attrs = match ? parseAttrs(match[1]) : null;
+  if (!match || !attrs || !recognisableItems(match[1])) return undefined;
   return { match, attrs };
 }
 
 /** A list that has items, none of them a bare word. */
-function recognisableItems(src: string, spec: SpecVersion): boolean {
-  const items = lexAttrItems(src, spec);
+function recognisableItems(src: string): boolean {
+  const items = lexAttrItems(src);
   return !!items?.length && !items.some(({ match }) => isFlagItem(match));
 }
 
-/**
- * A heading's text without its trailing attribute list, for the line-based readers. In spec v1 any trailing `{…}` is
- * removed, as these readers always did, whether or not it parses; in spec v2 only a list that rendering reads as
- * attributes (headingAttrList), so the rest stays heading text, as it renders.
- */
-export function withoutHeadingAttrs(text: string, spec: SpecVersion = 1): string {
-  if (spec < 2) return text.replace(HEADING_ATTRS, '');
-  const list = headingAttrList(text, spec);
+/** A heading's text without its trailing attribute list. */
+export function withoutHeadingAttrs(text: string): string {
+  const list = headingAttrList(text);
   return list ? text.slice(0, list.match.index) : text;
 }
 
@@ -78,14 +71,9 @@ export function matchesExactly(h: Heading, query: string): boolean {
   return sameId(h, q) || h.text.trim().toLowerCase() === q;
 }
 
-/**
- * The one section an `:::include{section}` names (SPEC §3.4): the first whose id it is, else the first it matches. Spec
- * v1 matches a part of a heading's text too ({@link matchesHeading}); spec v2 only an id or the whole text in any case
- * ({@link matchesExactly}). The including document's version decides.
- */
-export function findSection(sections: Section[], query: string, spec: SpecVersion = 1): Section | undefined {
+/** The one section an `:::include{section}` names: the first whose id it is, else exact whole text match. */
+export function findSection(sections: Section[], query: string): Section | undefined {
   const q = normalizeQuery(query);
-  const matches = spec === 2 ? matchesExactly : matchesHeading;
-  const hits = sections.filter((s) => matches(s.heading, q));
+  const hits = sections.filter((s) => matchesExactly(s.heading, q));
   return hits.find((s) => sameId(s.heading, q)) ?? hits[0];
 }

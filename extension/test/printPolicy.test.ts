@@ -172,7 +172,7 @@ test('t-12: in a real browser the print page blocks the document\'s active conte
   skip: !browsers.length && 'no Chrome, Edge, Chromium or Brave installed',
   timeout: 120_000,
 }, async () => {
-  const { dir, source } = folder();
+  const { dir } = folder();
   const file = join(dir, 'print.html');
   fs.writeFileSync(file, lightTheme(page(HOSTILE, NONCE)));
   const url = pathToFileURL(file).href;

@@ -1,12 +1,14 @@
-import type MarkdownIt from 'markdown-it';
+import MarkdownIt from 'markdown-it';
 import type { StateInline, Token } from 'markdown-it';
 import { alertOf } from './alerts';
 import { closesDisplayMath, displayMathOpener, isKnownContainer } from './containers';
-import { FigureCounter, figureTargets, type Figure } from './figures';
+import { FigureCounter, type Figure } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
 import { acceptAnyFootnote, mathInline, type ContainerMeta, type TaskBoxMeta } from './markdownItRules';
-import { createMarkdownIt, type Env, type Heading, type ResolvedOptions } from './render';
+import {
+  baseSmdContext, createMarkdownItWithContext, titleMarkdown, type Env, type Heading, type ResolvedOptions,
+} from './markdownItFactory';
 import { CONTAINERS } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { shownValues, type Variables } from './variables';
@@ -157,15 +159,16 @@ interface ParseVariables {
 function documentVariablesOf(lines: string[], fm: { data: Record<string, unknown>; bodyStartLine: number }, text: string): ParseVariables {
   const uses = lines.some((l) => l.includes('{{'));
   const spec = specVersion(fm.data);
-  return { key: uses ? text.split(/\r?\n/, fm.bodyStartLine).join('\n') : '', data: uses ? shownValues(fm.data, text, spec) : {}, spec };
+  return { key: uses ? text.split(/\r?\n/, fm.bodyStartLine).join('\n') : '', data: uses ? shownValues(fm.data, text) : {}, spec };
 }
 
 const OPTIONS: ResolvedOptions = { allowHtml: true, agentBlocks: 'collapsed', reviewBlocks: 'shown', readFile: undefined, today: '' };
 let md: MarkdownIt | undefined;
-const parser = () => (md ??= recordingInlineItems(recordingInlineMath(recordingDefinitions(inPlaceFootnotes(createMarkdownIt(OPTIONS))))));
+const parser = () => (md ??= recordingInlineMath(recordingDefinitions(inPlaceFootnotes(createMarkdownItWithContext(OPTIONS, baseSmdContext({
+  onInlineItem: recordInlineItem,
+}))))));
 /** Container titles render as inline Markdown with raw HTML off (see renderContainer). */
-let titleMd: MarkdownIt | undefined;
-const titleParser = () => (titleMd ??= createMarkdownIt({ allowHtml: false }));
+const titleParser = () => titleMarkdown();
 /** The containers whose title renders, taken from the vocabulary so the two cannot drift (spec §3). */
 const TITLED = new Set<string>(Object.entries(CONTAINERS).filter(([, def]) => def.title).map(([name]) => name));
 /** Whether a container renders its title: the ones above, and unknown containers (spec §3). */
@@ -182,29 +185,13 @@ type ItemsByText = Map<string, Array<[number, number]>>;
 
 type ParseEnv = Env & { definitions: Definition[]; inlineMath?: InlineMath[]; inlineItems?: ItemsByText };
 
-/** The inline rules whose items the line-based views convert (see InlineItem). */
-const ITEM_RULES = new Set(['smd_directive', 'smd_span', 'smd_mark']);
-
-/**
- * Wrap the rules of inline directives, styled spans and marks so each item they accept over a line break is recorded
- * with its columns in the text being parsed, for an env that asks (see parseRange).
- */
-function recordingInlineItems(instance: MarkdownIt): MarkdownIt {
-  const rules = (instance.inline.ruler as unknown as { __rules__: Array<{ name: string; fn: (state: StateInline, silent: boolean) => boolean }> }).__rules__;
-  for (const { name, fn } of rules.filter((r) => ITEM_RULES.has(r.name))) {
-    instance.inline.ruler.at(name, (state, silent) => {
-      const start = state.pos;
-      const accepted = fn(state, silent);
-      const found = (state.env as ParseEnv).inlineItems;
-      if (accepted && !silent && found && state.src.slice(start, state.pos).includes('\n')) {
-        const items = found.get(state.src) ?? [];
-        if (!items.some(([s, e]) => s === start && e === state.pos)) items.push([start, state.pos]);
-        found.set(state.src, items);
-      }
-      return accepted;
-    });
-  }
-  return instance;
+/** Record an inline directive, styled span or mark accepted over a line break (invoked via SmdContext.onInlineItem). */
+function recordInlineItem(state: StateInline, start: number, end: number): void {
+  const found = (state.env as ParseEnv).inlineItems;
+  if (!found || !state.src.slice(start, end).includes('\n')) return;
+  const items = found.get(state.src) ?? [];
+  if (!items.some(([s, e]) => s === start && e === end)) items.push([start, end]);
+  found.set(state.src, items);
 }
 
 /** Wrap the inline math rule so every `$…$` it accepts is recorded with its columns, for an env that asks (see inlineMathSpans). */
@@ -220,12 +207,13 @@ function recordingInlineMath(instance: MarkdownIt): MarkdownIt {
 
 /**
  * Wrap the reference rule so every definition markdown-it accepts is recorded with its line, including
- * ones inside containers, lists or quotes. (A label that is already known is not stored again, so the
- * references object alone can't say where definitions are.)
+ * ones inside containers, lists or quotes. Uses markdown-it's public Ruler.enableOnly/getRules API
+ * instead of touching private `__rules__` internals.
  */
 function recordingDefinitions(instance: MarkdownIt): MarkdownIt {
-  const rules = (instance.block.ruler as unknown as { __rules__: Array<{ name: string; fn: (...args: unknown[]) => boolean }> }).__rules__;
-  const rule = rules.find((r) => r.name === 'reference')!.fn;
+  const probe = new MarkdownIt();
+  probe.block.ruler.enableOnly('reference');
+  const [rule] = probe.block.ruler.getRules('');
   instance.block.ruler.at('reference', (state, startLine, endLine, silent) => {
     const accepted = rule(state, startLine, endLine, silent);
     if (accepted && !silent) {
@@ -268,10 +256,26 @@ export function withParses<T>(make: () => T): T {
   }
 }
 
-/** The opening lines of the fenced code blocks of each result (see fenceLines): zero-based, in the whole document. */
-const fenceStarts = new WeakMap<ParseResult, number[]>();
-/** The GitHub alerts of each result (see alertLines), in the whole document. */
-const alertsOf = new WeakMap<ParseResult, AlertLines[]>();
+/**
+ * Internal derived fields attached directly to each `ParseResult` via a non-enumerable symbol,
+ * replacing the seven external `WeakMap` side-channels (`CE5`).
+ */
+interface DocumentInternals {
+  readonly fences: readonly number[];
+  readonly alerts: readonly AlertLines[];
+  readonly comments: ReadonlyArray<readonly [number, number]>;
+  readonly owners: ReadonlyMap<string, readonly IdBlock[]>;
+  readonly tasks: ReadonlySet<number>;
+  readonly rows: ReadonlySet<number>;
+  readonly items: readonly InlineItem[];
+}
+
+const DOCUMENT_INTERNALS = Symbol('smd.document');
+
+/** Value object carrying both the public `ParseResult` fields and internal derived indices. */
+export type SmdDocument = ParseResult & { readonly [DOCUMENT_INTERNALS]?: DocumentInternals };
+
+const internalsOf = (text: string): DocumentInternals | undefined => (parseSmd(text) as SmdDocument)[DOCUMENT_INTERNALS];
 
 const shiftAlert = (a: AlertLines, delta: number): AlertLines => ({ ...a, start: a.start + delta, end: a.end + delta, marker: a.marker + delta });
 
@@ -280,7 +284,7 @@ const shiftAlert = (a: AlertLines, delta: number): AlertLines => ({ ...a, start:
  * order, with zero-based lines in the whole document, as markdown-it reads them.
  */
 export function alertLines(text: string): readonly AlertLines[] {
-  return alertsOf.get(parseSmd(text)) ?? [];
+  return internalsOf(text)?.alerts ?? [];
 }
 
 /**
@@ -288,9 +292,6 @@ export function alertLines(text: string): readonly AlertLines[] {
  * `stable`) or an element with an id attribute (a task's or container's `{#id}`, a figure, raw HTML).
  */
 export interface IdBlock { line: number; heading: boolean; stable: boolean }
-
-/** The blocks that give each id, of each result (see idOwners). */
-const ownersOf = new WeakMap<ParseResult, ReadonlyMap<string, readonly IdBlock[]>>();
 
 function addOwner(owners: Map<string, IdBlock[]>, id: string, owner: IdBlock): void {
   const list = owners.get(id);
@@ -304,13 +305,8 @@ function addOwner(owners: Map<string, IdBlock[]>, id: string, owner: IdBlock): v
  * footnote definitions and the front matter title, are not listed.
  */
 export function idOwners(text: string): ReadonlyMap<string, readonly IdBlock[]> {
-  return ownersOf.get(parseSmd(text)) ?? new Map();
+  return internalsOf(text)?.owners ?? new Map();
 }
-
-/** The task lines of each result (see renderedTaskLines), in the whole document. */
-const tasksOf = new WeakMap<ParseResult, ReadonlySet<number>>();
-/** The multi-line inline items of each result (see inlineItemLines), in the whole document. */
-const itemsOf = new WeakMap<ParseResult, InlineItem[]>();
 
 const shiftItem = (item: InlineItem, delta: number): InlineItem =>
   (delta ? { ...item, parts: item.parts.map(([line, start, end]) => [line + delta, start, end] as const) } : item);
@@ -320,15 +316,12 @@ const shiftItem = (item: InlineItem, delta: number): InlineItem =>
  * reads them: a task-shaped line in code, in raw HTML or display math, or one that continues a paragraph is not one.
  */
 export function renderedTaskLines(text: string): ReadonlySet<number> {
-  return tasksOf.get(parseSmd(text)) ?? new Set();
+  return internalsOf(text)?.tasks ?? new Set();
 }
-
-/** The table row lines of each result (see tableRowLines), in the whole document. */
-const rowsOf = new WeakMap<ParseResult, ReadonlySet<number>>();
 
 /** The zero-based lines of a document's table rows, the header row and body rows (not the delimiter row), as markdown-it reads them. */
 export function tableRowLines(text: string): ReadonlySet<number> {
-  return rowsOf.get(parseSmd(text)) ?? new Set();
+  return internalsOf(text)?.rows ?? new Set();
 }
 
 /**
@@ -337,7 +330,7 @@ export function tableRowLines(text: string): ReadonlySet<number> {
  */
 export function inlineItemLines(text: string, offset = 0): InlineItemLines {
   const found = new Map<number, InlinePart[]>();
-  for (const item of itemsOf.get(parseSmd(text)) ?? []) {
+  for (const item of internalsOf(text)?.items ?? []) {
     const moved = shiftItem(item, offset);
     moved.parts.forEach(([line, start, end], index) => found.set(line, [...(found.get(line) ?? []), { start, end, item: moved, index }]));
   }
@@ -424,31 +417,23 @@ export function parseSmd(text: string): ParseResult {
   const code = state.blocks.flatMap((b) => b.code).map(inDocument);
   const math = state.blocks.flatMap((b) => b.math).map(inDocument);
   const inlineMath = new Map(state.blocks.flatMap((b) => b.inlineMath).map(([line, spans]) => [line + fm.bodyStartLine, spans]));
-  const result: ParseResult = {
-    headings, ids, frontMatter: fm.data, figures: numberFigures(state.blocks, fm.bodyStartLine), code, math, inlineMath, spec: state.vars.spec,
+  const internals: DocumentInternals = {
+    fences: state.blocks.flatMap((b) => b.fences).map((line) => line + fm.bodyStartLine),
+    alerts: state.blocks.flatMap((b) => b.alerts).map((a) => shiftAlert(a, fm.bodyStartLine)),
+    comments: state.blocks.flatMap((b) => b.comments).map(inDocument),
+    owners,
+    tasks: new Set(state.blocks.flatMap((b) => b.tasks).map((line) => line + fm.bodyStartLine)),
+    rows: new Set(state.blocks.flatMap((b) => b.rows).map((line) => line + fm.bodyStartLine)),
+    items: state.blocks.flatMap((b) => b.items).map((item) => shiftItem(item, fm.bodyStartLine)),
   };
-  fenceStarts.set(result, state.blocks.flatMap((b) => b.fences).map((line) => line + fm.bodyStartLine));
-  alertsOf.set(result, state.blocks.flatMap((b) => b.alerts).map((a) => shiftAlert(a, fm.bodyStartLine)));
-  commentsOf.set(result, state.blocks.flatMap((b) => b.comments).map(inDocument));
-  ownersOf.set(result, owners);
-  tasksOf.set(result, new Set(state.blocks.flatMap((b) => b.tasks).map((line) => line + fm.bodyStartLine)));
-  rowsOf.set(result, new Set(state.blocks.flatMap((b) => b.rows).map((line) => line + fm.bodyStartLine)));
-  itemsOf.set(result, state.blocks.flatMap((b) => b.items).map((item) => shiftItem(item, fm.bodyStartLine)));
+  const result: SmdDocument = {
+    headings, ids, frontMatter: fm.data, figures: numberFigures(state.blocks, fm.bodyStartLine), code, math, inlineMath, spec: state.vars.spec,
+    [DOCUMENT_INTERNALS]: internals,
+  };
   results.unshift({ text, result });
   results.length = Math.min(results.length, 3);
   kept?.set(text, result);
   return result;
-}
-
-/** A document's figures by the line of their opening fence and by id (the first figure with an id wins). */
-export interface FigureIndex {
-  byLine: ReadonlyMap<number, Figure>;
-  byId: ReadonlyMap<string, Figure>;
-}
-
-export function figureIndex(text: string): FigureIndex {
-  const figures = parseSmd(text).figures;
-  return { byLine: new Map(figures.map((f) => [f.line, f])), byId: figureTargets(figures) };
 }
 
 /** The zero-based lines of a document that are code (see ParseResult.code), plus `offset`. */
@@ -461,7 +446,7 @@ export function codeLines(text: string, offset = 0): Set<number> {
  * reads them: a fence-shaped line in other code, in display math or in raw HTML opens nothing.
  */
 export function fenceLines(text: string): Set<number> {
-  return new Set(fenceStarts.get(parseSmd(text)));
+  return new Set(internalsOf(text)?.fences);
 }
 
 /**
@@ -604,12 +589,11 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
   // that closing line decides whether the opener starts math.
   // An opener is closed by the next line ending with `$$` (spec v2: the next line that is only `$$`, which closes any
   // math that reaches it), so only openers from the last such line before the edit onward can depend on it.
-  const spec = old.vars.spec;
   let limit = prefix;
   let lastClose = prefix - 1;
-  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose], spec)) lastClose--;
+  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose])) lastClose--;
   for (let p = Math.max(0, lastClose); p < prefix; p++) {
-    if (isMathOpener(lines[p], spec)) { limit = p + 1; break; }
+    if (isMathOpener(lines[p])) { limit = p + 1; break; }
   }
   let k = -1;
   for (let i = 0; i < old.blocks.length && old.blocks[i].start < limit; i++) k = i;
@@ -644,22 +628,12 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
  * A line that may open multi-line display math (see mathBlock in render.ts). Any indentation or quote
  * prefix counts, since math can open inside lists and quotes: a false positive only widens a window.
  */
-function isMathOpener(line: string, spec: SpecVersion): boolean {
-  return displayMathOpener(line.replace(/^[\s>]*/, ''), spec) === 'block';
+function isMathOpener(line: string): boolean {
+  return displayMathOpener(line.replace(/^[\s>]*/, '')) === 'block';
 }
 
-/**
- * The line that closes display math opening on line `p`, or lines.length when none does, for the window to reach.
- * Spec v1: the next line ending with `$$`. Spec v2: math closes on a line that is only `$$` once its indentation and
- * quote markers are left out, so any such line may be the one; the last is taken, which only widens the window.
- */
-function mathCloseAfter(lines: string[], p: number, spec: SpecVersion): number {
-  if (spec === 1) {
-    let close = p + 1;
-    while (close < lines.length && !lines[close].trimEnd().endsWith('$$')) close++;
-    return close;
-  }
-  for (let close = lines.length - 1; close > p; close--) if (closesDisplayMath(lines[close].replace(/^[\s>]*/, ''), spec)) return close;
+function mathCloseAfter(lines: string[], p: number): number {
+  for (let close = lines.length - 1; close > p; close--) if (closesDisplayMath(lines[close].replace(/^[\s>]*/, ''))) return close;
   return lines.length;
 }
 
@@ -709,8 +683,8 @@ function parseRange(
       .filter((t) => t.map && ['smd_math_block', 'fence', 'code_block', 'html_block'].includes(t.type))
       .map((t) => [from + t.map![0], from + t.map![1]]);
     for (let p = from; p < to; p++) {
-      if (!isMathOpener(lines[p], scope.spec) || skip.some(([a, b]) => p >= a && p < b)) continue;
-      const close = mathCloseAfter(lines, p, scope.spec);
+      if (!isMathOpener(lines[p]) || skip.some(([a, b]) => p >= a && p < b)) continue;
+      const close = mathCloseAfter(lines, p);
       if (close >= to && close < lines.length) mathHorizon = Math.max(mathHorizon, close + 1);
     }
   }
@@ -809,7 +783,7 @@ function documentNotes(blocks: Block[]): { notes: Block['notes']; refs: Block['n
   return { notes, refs };
 }
 
-function newEnv(lineOffset: number, labels: Iterable<string>, smdVariables: Variables = {}, smdSpec: SpecVersion = 1): ParseEnv {
+function newEnv(lineOffset: number, labels: Iterable<string>, smdVariables: Variables = {}, smdSpec: SpecVersion = 2): ParseEnv {
   const references: Record<string, unknown> = {};
   for (const label of labels) references[label] = { href: '', title: '' };
   // Blocks are parsed apart from the front matter, so its variables and spec version come along explicitly (never from the source).
@@ -847,16 +821,13 @@ function commentsIn(tokens: Token[], from: number): Array<[number, number]> {
     .map((t): [number, number] => [from + t.map![0], from + t.map![1]]);
 }
 
-/** The block-level HTML comments of each result (see htmlCommentLines). */
-const commentsOf = new WeakMap<ParseResult, ReadonlyArray<readonly [number, number]>>();
-
 /**
  * The block-level HTML comments of a document as markdown-it reads them, [first, end) zero-based lines in the whole
  * document: a `<!--` that opens an HTML block, up to the line with `-->` or the end. One inside another HTML block,
  * or in code, is not one.
  */
 export function htmlCommentLines(text: string): ReadonlyArray<readonly [number, number]> {
-  return commentsOf.get(parseSmd(text)) ?? [];
+  return internalsOf(text)?.comments ?? [];
 }
 
 function linesOf(tokens: Token[], from: number, types: string[]): Array<[number, number]> {
@@ -961,7 +932,7 @@ function htmlIds(t: Token, out: IdSink): void {
   for (const m of t.content.matchAll(/\s(?:id|name)="([^"]*)"/g)) addId(out, unescapeHtml(m[1]));
 }
 
-function collectIds(tokens: Token[], out: IdSink, skipHeadings = false, spec: SpecVersion = 1): void {
+function collectIds(tokens: Token[], out: IdSink, skipHeadings = false, spec: SpecVersion = 2): void {
   for (const t of tokens) {
     const id = t.attrGet('id');
     if (id && !(skipHeadings && t.type === 'heading_open')) addId(out, id);

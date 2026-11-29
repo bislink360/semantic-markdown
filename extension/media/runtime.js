@@ -143,6 +143,8 @@
   }
 
   /** An id not used in the document yet (panes rendered by older versions have none). */
+  const labelCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
   /**
    * A label in the document's language: from the nearest data-smd-labels (JSON the renderer adds to documents with
    * a non-English `lang`), else the English text given.
@@ -150,12 +152,16 @@
   function uiLabel(el, key, english) {
     const host = el && el.closest ? el.closest('[data-smd-labels]') : null;
     if (!host) return english;
-    try {
-      const text = JSON.parse(host.getAttribute('data-smd-labels'))[key];
-      return typeof text === 'string' && text ? text : english;
-    } catch {
-      return english;
+    const raw = host.getAttribute('data-smd-labels');
+    let entry = labelCache && labelCache.get(host);
+    if (!entry || entry.raw !== raw) {
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch { parsed = null; }
+      entry = { raw, parsed };
+      if (labelCache) labelCache.set(host, entry);
     }
+    const text = entry.parsed && entry.parsed[key];
+    return typeof text === 'string' && text ? text : english;
   }
 
   function freshId(doc, prefix) {
@@ -532,12 +538,6 @@
       return;
     }
     const theme = currentTheme();
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: 'base',
-      themeVariables: mermaidTheme(theme === 'dark'),
-    });
     // Unchanged diagrams reuse their SVG synchronously, so they never flash back to source.
     const pending = [];
     reusedDiagrams = 0;
@@ -560,6 +560,13 @@
         host.style.height = heights[i] + 'px';
       }
       pending.push({ host, src, key });
+    });
+    if (!pending.length) return;
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'base',
+      themeVariables: mermaidTheme(theme === 'dark'),
     });
     for (const { host, src, key } of pending) {
       const id = 'smd-mermaid-' + ++diagramSeq;
@@ -769,8 +776,9 @@
     if (vscode && isPreview && line !== null) vscode.postMessage({ type: 'revealLine', line });
   });
 
-  // Renders and scroll sync from the extension (or the playground's editor). The Block Editor has its own messages.
-  if (isPreview) {
+  // Renders and scroll sync from the VS Code extension only. Static sites and exported pages never accept
+  // cross-origin window messages; the playground delivers updates over its authenticated MessageChannel port.
+  if (vscode && isPreview) {
     window.addEventListener('message', (event) => {
       const msg = event.data || {};
       if (msg.type === 'update') {
@@ -823,6 +831,16 @@
       appState = value;
       saveState();
     },
+    /** Playground-only update entry point called from previewLinks.ts over its authenticated MessageChannel port. */
+    ...(mode === 'playground'
+      ? {
+          applyMessage: (msg) => {
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'update') applyUpdate(msg);
+            else if (msg.type === 'scrollToLine') scrollToLine(msg.line);
+          },
+        }
+      : {}),
   });
 
   const rendering = hydrate(document);

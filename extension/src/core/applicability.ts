@@ -303,38 +303,40 @@ function parentHides(block: TagBlock, includeHuman: boolean): boolean {
   return false;
 }
 
-/** The plan for one view, or undefined when the document holds no constraint and no dependency. */
-export function mandatoryPlan(input: ScopeInput): MandatoryPlan | undefined {
-  const { text, sections, selected, inScope } = input;
-  const hasInclude = /:{3,}\s*include\b/i.test(text);
-  if (!MAY_HOLD.test(text) && !hasInclude) return undefined;
+/**
+ * Stateful planner that collects mandatory constraints, includes, and dependencies for one view (`CE3`).
+ */
+export class MandatoryPlanner {
+  private readonly constraints: FoundConstraint[] = [];
+  private readonly includes: FoundInclude[] = [];
+  private readonly docs: ScannedDoc[] = [];
+  private readonly source: ReturnType<typeof includeSource>;
 
-  const constraints: FoundConstraint[] = [];
-  const includes: FoundInclude[] = [];
-  const docs: ScannedDoc[] = [];
-  const source = includeSource(input.readFile);
+  constructor(private readonly input: ScopeInput) {
+    this.source = includeSource(input.readFile);
+  }
 
-  // The document's own hidden parts: every section marked {agent=skip}, selected or not (naming a section never unlocks
-  // it), and :::human blocks.
-  const rootBlocks = tagBlocks(text);
-  const humans = input.includeHuman ? [] : rootBlocks.filter((b) => b.name === 'human').map((b) => [b.line, b.endLine] as [number, number]);
-  const skippedHidden = input.skipped.map((s) => [s.start, s.end] as [number, number]);
-  const rootHidden = [...skippedHidden, ...humans];
-  docs.push({ path: GRAPH_ROOT, text, hidden: rootHidden });
-
-  const scan = (doc: string, blocks: TagBlock[], range: [number, number], hidden: Array<[number, number]>, scope: IncludeScope, at?: { pos: number; shown: boolean }) => {
+  scanDocument(
+    doc: string,
+    blocks: TagBlock[],
+    range: [number, number],
+    hidden: Array<[number, number]>,
+    scope: IncludeScope,
+    at?: { pos: number; shown: boolean },
+  ): void {
+    const { input } = this;
     for (const b of blocks) {
       if (b.line < range[0] || b.line > range[1] || within(b.line, hidden) || parentHides(b, input.includeHuman)) continue;
       const pos = at?.pos ?? b.line;
-      const shown = at ? at.shown : inScope(b.line);
-      if (isRuleBlock(b)) constraints.push({ doc, block: b, pos, inPlace: shown });
+      const shown = at ? at.shown : input.inScope(b.line);
+      if (isRuleBlock(b)) this.constraints.push({ doc, block: b, pos, inPlace: shown });
       if (b.name !== 'include') continue;
       const request = includeRequest({ ...b.values });
       if (!request) continue;
       const found: FoundInclude = { doc, line: b.line, path: request.file, label: request.file, pos, shown, start: 0, end: -1, ok: false };
-      includes.push(found);
+      this.includes.push(found);
       if (!input.includes) { found.reason = 'includes are off'; continue; }
-      const result = loadInclude(request, scope, source);
+      const result = loadInclude(request, scope, this.source);
       found.path = result.ok ? result.include.path : result.path;
       found.label = includeLabel(found.path, request.section);
       if (!result.ok) {
@@ -349,11 +351,37 @@ export function mandatoryPlan(input: ScopeInput): MandatoryPlan | undefined {
         .filter((s) => s.heading.agent === 'skip').map((s) => [s.start, s.end]);
       const incBlocks = tagBlocks(incText);
       if (!input.includeHuman) incHidden.push(...incBlocks.filter((x) => x.name === 'human').map((x) => [x.line, x.endLine] as [number, number]));
-      if (!docs.some((d) => d.path === inc.path)) docs.push({ path: inc.path, text: incText, hidden: incHidden });
-      scan(inc.path, incBlocks, [inc.start, inc.end], incHidden, innerScope(scope, inc), { pos, shown });
+      if (!this.docs.some((d) => d.path === inc.path)) this.docs.push({ path: inc.path, text: incText, hidden: incHidden });
+      this.scanDocument(inc.path, incBlocks, [inc.start, inc.end], incHidden, innerScope(scope, inc), { pos, shown });
     }
-  };
-  scan(ROOT_DOC, rootBlocks, [input.bodyStart, input.lines.length - 1], rootHidden, rootScope(text));
+  }
+
+  collect(): {
+    constraints: FoundConstraint[];
+    includes: FoundInclude[];
+    docs: ScannedDoc[];
+    rootBlocks: TagBlock[];
+    humans: Array<[number, number]>;
+    rootHidden: Array<[number, number]>;
+  } {
+    const { input } = this;
+    const rootBlocks = tagBlocks(input.text);
+    const humans = input.includeHuman ? [] : rootBlocks.filter((b) => b.name === 'human').map((b) => [b.line, b.endLine] as [number, number]);
+    const skippedHidden = input.skipped.map((s) => [s.start, s.end] as [number, number]);
+    const rootHidden = [...skippedHidden, ...humans];
+    this.docs.push({ path: GRAPH_ROOT, text: input.text, hidden: rootHidden });
+    this.scanDocument(ROOT_DOC, rootBlocks, [input.bodyStart, input.lines.length - 1], rootHidden, rootScope(input.text));
+    return { constraints: this.constraints, includes: this.includes, docs: this.docs, rootBlocks, humans, rootHidden };
+  }
+}
+
+/** The plan for one view, or undefined when the document holds no constraint and no dependency. */
+export function mandatoryPlan(input: ScopeInput): MandatoryPlan | undefined {
+  const { text, sections, selected, inScope } = input;
+  const hasInclude = /:{3,}\s*include\b/i.test(text);
+  if (!MAY_HOLD.test(text) && !hasInclude) return undefined;
+
+  const { constraints, includes, docs, humans } = new MandatoryPlanner(input).collect();
 
   const hasConstraints = constraints.some((c) => c.block.name === 'constraint');
   // An include the reader tried and failed to read leaves the view incomplete, rules or not (decided 2026-11-12).

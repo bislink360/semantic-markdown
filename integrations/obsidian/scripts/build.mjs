@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { obsidianCss } from './styles.mjs';
+import { browserBundle } from '../../../extension/scripts/esbuild-common.mjs';
 
 export const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const extensionRoot = resolve(pluginRoot, '../../extension');
@@ -25,12 +26,10 @@ export function readManifest() {
 /** esbuild options for main.js. */
 export function buildOptions(outfile = join(pluginRoot, 'main.js')) {
   const { version } = readManifest();
-  return {
+  return browserBundle({
     entryPoints: [join(pluginRoot, 'src', 'main.ts')],
     outfile,
-    bundle: true,
     format: 'cjs',
-    platform: 'browser',
     // Obsidian's mobile apps run on the system web view, so leave room for older ones.
     target: 'es2018',
     external: EXTERNAL,
@@ -38,9 +37,8 @@ export function buildOptions(outfile = join(pluginRoot, 'main.js')) {
     sourcemap: false,
     logLevel: 'warning',
     banner: { js: `/* Semantic Markdown for Obsidian ${version} (Apache-2.0). Source: https://github.com/bislink360/semantic-markdown/tree/main/integrations/obsidian */` },
-    loader: { '.md': 'text', '.smd': 'text' },
     define: { __SMD_PKG_VERSION__: JSON.stringify(version) },
-  };
+  });
 }
 
 export function loadEsbuild() {

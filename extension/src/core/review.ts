@@ -1,8 +1,9 @@
+import { todayOf } from './clock';
 import { removeContainerAttr, setContainerAttr } from './attrEdit';
-import { CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
+import { CONTAINER_CLOSE } from './containers';
 import { quote } from './format';
 import { parseFrontMatter } from './frontmatter';
-import { documentBlocks, type DocumentBlock } from './query';
+import { documentBlocks, type DocumentBlock } from './documentBlocks';
 import { blockRevision, REVIEW_CONTAINERS, type BlockRevision } from './revision';
 import { CONTAINERS, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
@@ -14,7 +15,7 @@ import { specVersion, type SpecVersion } from './specVersion';
  * accepted suggestion replaces), keeps every line ending as it was, and never formats. Browser-safe.
  */
 
-import { CLOSED_STATES, hasReviewBlocks, setReviewReader, type ReviewType } from './reviewKinds';
+import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 
 export { CLOSED_STATES, hasReviewBlocks, type ReviewType };
 
@@ -137,7 +138,7 @@ export interface ReviewWrite extends ReviewActor {
 }
 
 const refuse = (error: string): ReviewResult => ({ ok: false, error });
-const dateOf = (actor: ReviewActor) => actor.today ?? new Date().toISOString().slice(0, 10);
+const dateOf = (actor: ReviewActor) => todayOf(actor);
 
 /** `@maya` from `maya` or `@maya`; undefined when blank or not one word. */
 export function normalizeActor(name: string | undefined): string | undefined {
@@ -269,7 +270,6 @@ function findTarget(doc: Doc, id: string): Target | string {
   return { id: clean, revision, block };
 }
 
-const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 
 /** The line a new block goes after: a container's last line, a heading's own section, the end of a task's list. */
@@ -621,11 +621,3 @@ export function withoutReviewBlocks(text: string): string {
   }
   return rows.toString();
 }
-
-/** Whether a line opens a review block (outside code; the caller knows). */
-export function isReviewOpening(line: string): boolean {
-  const m = CONTAINER_OPEN.exec(line);
-  return !!m && REVIEW_CONTAINERS.includes(m[3].toLowerCase());
-}
-
-setReviewReader(reviewItems);

@@ -1,26 +1,53 @@
 import { alertCallout } from './alerts';
-import { markdownForV2 } from './migrate';
+import { todayOf } from './clock';
+import { maskCodeSpans } from './codeSpans';
 import { parseSmd } from './parse';
-import { SMD_VERSION } from './spec';
+import { INLINE_DIRECTIVES, SMD_VERSION } from './spec';
+import { own } from './util';
+
+/** Escape unknown `:name[…]` patterns in plain Markdown outside code fences/spans so spec v2 keeps them literal. */
+function escapeUnknownDirectives(text: string): string {
+  const lines = text.split('\n');
+  let fence = '';
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && raw.slice(m[0].length).trim() === '') fence = '';
+      continue;
+    }
+    if (m) { fence = m[1]; continue; }
+    if (!raw.includes(':')) continue;
+    const masked = maskCodeSpans(raw);
+    const cols: number[] = [];
+    const re = /(^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)\[/g;
+    for (const hit of masked.matchAll(re)) {
+      const col = hit.index! + hit[1].length;
+      if (col > 0 && raw[col - 1] === '\\') continue;
+      if (!own(INLINE_DIRECTIVES, hit[2].toLowerCase())) cols.push(col);
+    }
+    if (!cols.length) continue;
+    let next = raw;
+    for (const col of cols.reverse()) next = `${next.slice(0, col)}\\${next.slice(col)}`;
+    lines[i] = next;
+  }
+  return lines.join('\n');
+}
 
 /**
- * Upgrade plain Markdown: add front matter with `smd: 2` (SMD_VERSION) and turn GitHub alerts into callouts. Spec v2
- * shows text as GitHub does (no typographic replacements, only GFM autolinks, a heading's `{word}` as text); the few
- * places where it would read the Markdown otherwise than v1 (and GitHub) do are rewritten (markdownForV2).
+ * Upgrade plain Markdown: add front matter with `smd: 2` (SMD_VERSION) and turn GitHub alerts into callouts.
  */
 export function markdownToSmd(md: string, fallbackTitle: string): string {
   let body = alertsToCallouts(md);
   if (/^---\r?\n/.test(body)) {
-    // Front matter that already says which version reads it keeps it, and its text stays as written.
     if (/^smd\s*:/m.test(body.split(/\r?\n---/)[0])) return withoutHeadingAnchors(body);
-    return withoutHeadingAnchors(markdownForV2(body).replace(/^---\r?\n/, `---\nsmd: ${SMD_VERSION}\n`));
+    return withoutHeadingAnchors(escapeUnknownDirectives(body).replace(/^---\r?\n/, `---\nsmd: ${SMD_VERSION}\n`));
   }
-  // The Markdown is read with the v1 rules until it says smd: 2: keep that reading (see markdownForV2).
-  body = markdownForV2(body);
+  body = escapeUnknownDirectives(body);
   const h1 = /^#\s+(.+)$/m.exec(body);
   const title = h1 ? h1[1].trim() : fallbackTitle;
   if (h1) body = body.replace(h1[0] + '\n', '').replace(/^\s*\n/, '');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayOf();
   return withoutHeadingAnchors(`---\nsmd: ${SMD_VERSION}\ntitle: ${JSON.stringify(title)}\nstatus: draft\nupdated: ${today}\n---\n\n${body}`);
 }
 
@@ -29,7 +56,6 @@ function alertsToCallouts(md: string): string {
   const lines = md.split(/\r?\n/);
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    // The marker in any case, as GitHub reads it; the same callouts as rendering gives alerts.
     const callout = lines[i].startsWith('>') ? alertCallout(lines[i].slice(1).trim()) : undefined;
     if (!callout) { out.push(lines[i]); continue; }
     out.push(`:::${callout}`);
@@ -40,12 +66,10 @@ function alertsToCallouts(md: string): string {
 }
 
 /**
- * A Markdown body without front matter as `smd from-md` converts it for a spec v2 document: GitHub alerts as
- * callouts, then the rewrites that keep its v1 reading (markdownForV2). The importers (fromMadr.ts, fromSpecKit.ts)
- * start from it, so they convert the prose exactly as `smd from-md` does.
+ * A Markdown body without front matter as `smd from-md` converts it for a spec v2 document.
  */
 export function markdownBodyForSmd(body: string): string {
-  return markdownForV2(alertsToCallouts(body));
+  return escapeUnknownDirectives(alertsToCallouts(body));
 }
 
 /** An anchor line as `smd to-md` writes it before a heading. */
@@ -72,6 +96,6 @@ export function withoutHeadingAnchors(smd: string): string {
 }
 
 /** Fill a template's {{title}} and {{today}} placeholders. */
-export function fillTemplate(text: string, title: string, today = new Date().toISOString().slice(0, 10)): string {
+export function fillTemplate(text: string, title: string, today = todayOf()): string {
   return text.replace(/\{\{title\}\}/g, title.replace(/"/g, "'")).replace(/\{\{today\}\}/g, today);
 }

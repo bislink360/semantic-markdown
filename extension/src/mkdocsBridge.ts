@@ -2,12 +2,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { loadRuleConfig, type LoadedConfig } from './config';
 import { SMD_CSS, SMD_RUNTIME_JS } from './core/assets';
+import { katexStylesheetTag, mermaidScriptTag } from './core/cdnAssets';
 import { parseFrontMatter } from './core/frontmatter';
 import { renderParsed, type Heading } from './core/render';
 import { relativeHref, rewriteLinks, type LinkContext } from './core/siteLinks';
 import { validateSmd, type Diagnostic } from './core/validate';
-import { isInside } from './siteBuild';
-import { readerFor } from './workspace';
+import { existsFrom, isInside, readerFor } from './workspace';
 
 /**
  * The renderer behind the MkDocs plugin (integrations/mkdocs). The plugin starts one `node bridge.cjs` per build
@@ -107,7 +107,7 @@ export class MkdocsBridge {
       case 'hello':
         return { protocol: BRIDGE_PROTOCOL, version: typeof __SMD_PKG_VERSION__ === 'string' ? __SMD_PKG_VERSION__ : '0.0.0-dev', node: process.versions.node };
       case 'assets':
-        return { css: scopeCodeColors(SMD_CSS), runtimeJs: SMD_RUNTIME_JS };
+        return { css: scopeCodeColors(SMD_CSS), runtimeJs: SMD_RUNTIME_JS, katexTag: katexStylesheetTag(), mermaidTag: mermaidScriptTag() };
       case 'site':
         return this.setSite(params);
       case 'render':
@@ -140,6 +140,17 @@ export class MkdocsBridge {
     const source = requireString(params, 'path').replace(/\\/g, '/');
     const file = path.resolve(site.docsDir, source);
     if (!isInside(site.docsDir, file)) throw new RequestError(`${source} is outside the docs folder.`);
+    if (typeof params.text !== 'string') {
+      let realDocs: string;
+      let realFile: string;
+      try {
+        realDocs = fs.realpathSync.native(site.docsDir);
+        realFile = fs.realpathSync.native(file);
+      } catch {
+        throw new RequestError(`Cannot read ${source}.`);
+      }
+      if (!isInside(realDocs, realFile)) throw new RequestError(`${source} is outside the docs folder.`);
+    }
     const text = typeof params.text === 'string' ? params.text : readText(file, source);
     const readFile = readerFor(file, [site.docsDir]);
     const fm = parseFrontMatter(text);
@@ -158,12 +169,8 @@ export class MkdocsBridge {
 
   /** The document's problems, with the rules of its nearest `smd.config.json`/`.smdrc` (as `smd validate` reads them). */
   private diagnostics(text: string, file: string, site: SiteContext): BridgeDiagnostic[] {
-    const dir = path.dirname(file);
-    const fileExists = (relative: string) => {
-      const target = path.resolve(dir, relative);
-      return isInside(site.docsDir, target) && fs.existsSync(target);
-    };
-    const rules = loadRuleConfig(file, this.configs).rules;
+    const fileExists = existsFrom(file, [site.docsDir]);
+    const rules = loadRuleConfig(file, this.configs, site.docsDir).rules;
     return validateSmd(text, { fileExists, readFile: readerFor(file, [site.docsDir]), today: site.today, rules })
       .sort((a, b) => a.line - b.line || a.column - b.column)
       .map((d) => ({ line: d.line + 1, column: d.column + 1, severity: d.severity, code: d.code, message: d.message }));

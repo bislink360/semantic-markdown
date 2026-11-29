@@ -14,7 +14,6 @@
  */
 import { closesDisplayMath, displayMathOpener } from './containers';
 import { parseFrontMatter, sourceSpelledData } from './frontmatter';
-import { specVersion, type SpecVersion } from './specVersion';
 
 /** A document's front matter, as parsed. */
 export type Variables = Readonly<Record<string, unknown>>;
@@ -25,8 +24,8 @@ export type Variables = Readonly<Record<string, unknown>>;
  * (`version: 2.10` shows `2.10`, `ok: True` shows `True`). Quoted, block and date values show the same in both.
  * `source` is the document's text; front matter a host removed and passed as data has no source, so it shows as parsed.
  */
-export function shownValues(data: Variables, source: string | undefined, spec: SpecVersion): Variables {
-  if (spec !== 2 || !source?.startsWith('---')) return data;
+export function shownValues(data: Variables, source: string | undefined): Variables {
+  if (!source?.startsWith('---')) return data;
   return sourceSpelledData(source) ?? data;
 }
 
@@ -97,20 +96,52 @@ export function variableAt(text: string, at: number, end = text.length): Variabl
 
 /**
  * Spans of a line where `{{…}}` is not text: link destinations `](…)`, attribute lists after `]` or a
- * directive name, HTML tags, comments and autolinks, and `$inline math$`.
+ * directive name, HTML tags, comments and autolinks (inline `$math$` is scanned linearly below).
  */
 const LITERAL = new RegExp([
   String.raw`\]\([^)\n]*\)`,
   String.raw`[\]\w]\{(?:[^{}\n]|\{\{[^{}\n]*\}\})*\}`, // NOSONAR(typescript:S5852): one line of text
   String.raw`<!--.*?-->`,
   String.raw`<\/?[A-Za-z][^<>\n]*>`,
-  String.raw`\$(?=[^\s$])[^$\n]*?[^\s\\]\$(?!\d)`, // NOSONAR(typescript:S5852): one line of text
 ].join('|'), 'g');
+
+/** Linear O(n) scan of single-line `$inline math$` spans (same boundary rules as the regex, no quadratic backtracking). */
+function inlineMathSpans(text: string): Array<[number, number]> {
+  if (!text.includes('$')) return [];
+  const spans: Array<[number, number]> = [];
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('$', i);
+    if (open < 0 || open + 2 >= text.length) break;
+    const afterOpen = text[open + 1];
+    if (afterOpen === '$' || /\s/.test(afterOpen)) { i = open + 1; continue; }
+    let close = text.indexOf('$', open + 1);
+    while (close >= 0) {
+      if (text.slice(open + 1, close).includes('\n')) { close = -1; break; }
+      const beforeClose = text[close - 1];
+      const afterClose = text[close + 1] ?? '';
+      if (beforeClose !== '\\' && !/\s/.test(beforeClose) && !/\d/.test(afterClose)) {
+        spans.push([open, close + 1]);
+        i = close + 1;
+        break;
+      }
+      // Next valid opener cannot sit inside the rejected `$…$` pair, so advance linearly to the closing `$`.
+      i = close;
+      close = -1;
+      break;
+    }
+    if (close < 0 && i <= open) break;
+  }
+  return spans;
+}
 
 /** Every `{{name}}` in a line's text (code spans already removed or blanked), outside literal spans. */
 export function variablesIn(text: string): VariableRef[] {
   if (!text.includes('{{')) return [];
-  const literal = [...text.matchAll(LITERAL)].map((m) => [m.index, m.index + m[0].length]);
+  const literal: Array<[number, number]> = [
+    ...[...text.matchAll(LITERAL)].map((m): [number, number] => [m.index, m.index + m[0].length]),
+    ...inlineMathSpans(text),
+  ];
   const found: VariableRef[] = [];
   for (let at = text.indexOf('{{'); at >= 0; at = text.indexOf('{{', at + 1)) {
     if (literal.some(([start, end]) => at >= start && at < end)) continue;
@@ -141,26 +172,17 @@ const CODE_SPAN = /(`+[^`]*`+)/;
 /** A line with its inline code blanked out, so columns stay put and code is never read as syntax. */
 const blankCode = (line: string) => line.replaceAll(/(`+)[\s\S]*?\1/g, (m) => ' '.repeat(m.length));
 
-/** A line whose text is never substituted: a reference definition (`[label]: url`) or `$$ display math`. */
-const LITERAL_LINE = /^\s{0,3}(?:\[[^\]]+\]:|\$\$)/;
-/** A reference definition, for spec v2, where a line starting with `$$` is math only as displayMathOpener says. */
+/** A reference definition (`[label]: url`). */
 const DEFINITION_LINE = /^\s{0,3}\[[^\]]+\]:/;
 
-/**
- * A line whose text is never substituted. Spec v1: a reference definition or a line starting with `$$`. Spec v2: a
- * reference definition or display math that opens on the line (a line starting with `$$` and more text is text).
- */
-function literalLine(line: string, spec: SpecVersion): boolean {
-  if (spec === 1) return LITERAL_LINE.test(line);
-  return DEFINITION_LINE.test(line) || (/^\s{0,3}\$\$/.test(line) && displayMathOpener(line.trim(), spec) !== null);
+/** A line whose text is never substituted: a reference definition or display math that opens on the line. */
+function literalLine(line: string): boolean {
+  return DEFINITION_LINE.test(line) || (/^\s{0,3}\$\$/.test(line) && displayMathOpener(line.trim()) !== null);
 }
 
-/**
- * substituteVariables on a line, leaving its code spans, reference definitions and display math untouched; `spec` is
- * the version the document is read with.
- */
-export function substituteLine(line: string, variables: Variables | undefined, spec: SpecVersion = 1): string {
-  if (!variables || !line.includes('{{') || literalLine(line, spec)) return line;
+/** substituteVariables on a line, leaving its code spans, reference definitions and display math untouched. */
+export function substituteLine(line: string, variables: Variables | undefined): string {
+  if (!variables || !line.includes('{{') || literalLine(line)) return line;
   return line.split(CODE_SPAN).map((part, i) => (i % 2 === 1 ? part : substituteVariables(part, variables))).join('');
 }
 
@@ -173,45 +195,42 @@ export interface VariableUse extends VariableRef {
 type Block = { kind: 'fence'; mark: string } | { kind: 'math' } | { kind: 'comment' } | null;
 
 /** The block that continues after `line` once inside `block`, or null when the line closes it. */
-function stillInside(block: NonNullable<Block>, line: string, spec: SpecVersion): Block {
+function stillInside(block: NonNullable<Block>, line: string): Block {
   if (block.kind === 'fence') {
     const mark = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
     return mark?.[0] === block.mark[0] && mark.length >= block.mark.length ? null : block;
   }
-  if (block.kind === 'math') return closesDisplayMath(line, spec) ? null : block;
+  if (block.kind === 'math') return closesDisplayMath(line) ? null : block;
   return line.includes('-->') ? null : block;
 }
 
-/** Whether a line opens `$$` math that runs on to later lines (spec v1 as these scans always read it). */
-function opensMath(math: string, spec: SpecVersion): boolean {
-  if (spec === 1) return math.startsWith('$$') && !(math.length > 3 && math.endsWith('$$'));
-  return displayMathOpener(math, spec) === 'block';
+/** Whether a line opens `$$` math that runs on to later lines. */
+function opensMath(math: string): boolean {
+  return displayMathOpener(math) === 'block';
 }
 
 /** The block a line outside any block opens: a code fence, `$$` math or an HTML comment that runs on. */
-function opens(line: string, spec: SpecVersion): Block {
+function opens(line: string): Block {
   const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
   if (fence) return { kind: 'fence', mark: fence[1] };
-  if (opensMath(line.trim(), spec)) return { kind: 'math' };
+  if (opensMath(line.trim())) return { kind: 'math' };
   const comment = line.lastIndexOf('<!--');
   return comment >= 0 && !line.includes('-->', comment) ? { kind: 'comment' } : null;
 }
 
 /**
  * Every `{{name}}` in the body of a document, from line `from` (the first body line) on: outside code
- * fences, `$$` math, HTML comments and reference definitions, and outside inline code. `isCode` tells which lines
- * are code as rendering reads them (see ParseResult.code): a `$$` line there is code and opens no math. `spec` is the
- * version the document is read with (display math delimiters).
+ * fences, `$$` math, HTML comments and reference definitions, and outside inline code.
  */
-export function findVariables(lines: string[], from = 0, isCode: (line: number) => boolean = () => false, spec: SpecVersion = 1): VariableUse[] {
+export function findVariables(lines: string[], from = 0, isCode: (line: number) => boolean = () => false): VariableUse[] {
   const uses: VariableUse[] = [];
   let block: Block = null;
   for (let i = from; i < lines.length; i++) {
     const line = lines[i];
-    if (block) { block = stillInside(block, line, spec); continue; }
-    block = opens(line, spec);
+    if (block) { block = stillInside(block, line); continue; }
+    block = opens(line);
     if (block?.kind === 'math' && isCode(i)) { block = null; continue; }
-    if (block?.kind === 'fence' || block?.kind === 'math' || literalLine(line, spec)) continue;
+    if (block?.kind === 'fence' || block?.kind === 'math' || literalLine(line)) continue;
     // A comment that runs on to later lines hides the rest of this one.
     const visible = block ? line.slice(0, line.lastIndexOf('<!--')) : line;
     for (const ref of variablesIn(blankCode(visible))) uses.push({ ...ref, line: i });
@@ -249,10 +268,10 @@ function nameStart(prefix: string): number | undefined {
  * Is `line` inside a code fence, `$$` math or an HTML comment that starts on an earlier body line? `isCode` tells
  * which lines are code as rendering reads them (see findVariables): a `$$` line there opens no math.
  */
-function insideBlock(lines: string[], from: number, line: number, isCode: (line: number) => boolean, spec: SpecVersion): boolean {
+function insideBlock(lines: string[], from: number, line: number, isCode: (line: number) => boolean): boolean {
   let block: Block = null;
   for (let i = from; i < line; i++) {
-    block = block ? stillInside(block, lines[i], spec) : opens(lines[i], spec);
+    block = block ? stillInside(block, lines[i]) : opens(lines[i]);
     if (block?.kind === 'math' && isCode(i)) block = null;
   }
   return block !== null;
@@ -278,9 +297,9 @@ export function variableCompletion(
   const from = nameStart(lineText.slice(0, column));
   if (from === undefined) return undefined;
   const fm = parseFrontMatter(text);
-  if (line < fm.bodyStartLine || insideBlock(lines, fm.bodyStartLine, line, isCode, specVersion(fm.data))) return undefined;
+  if (line < fm.bodyStartLine || insideBlock(lines, fm.bodyStartLine, line, isCode)) return undefined;
   const close = !/^[\w.-]*[ \t]*\}\}/.test(lineText.slice(column));
-  return { from, close, names: variableNames(shownValues(fm.data, text, specVersion(fm.data))) };
+  return { from, close, names: variableNames(shownValues(fm.data, text)) };
 }
 
 /**
@@ -293,9 +312,9 @@ export function variableHover(
   const fm = parseFrontMatter(text);
   const lines = text.split(/\r?\n/);
   if (line < fm.bodyStartLine || !lines[line]?.includes('{{')) return undefined;
-  const ref = findVariables(lines.slice(0, line + 1), fm.bodyStartLine, isCode, specVersion(fm.data)).find((r) => r.line === line && column >= r.column && column <= r.endColumn);
+  const ref = findVariables(lines.slice(0, line + 1), fm.bodyStartLine, isCode).find((r) => r.line === line && column >= r.column && column <= r.endColumn);
   if (!ref) return undefined;
-  const shown = shownValues(fm.data, text, specVersion(fm.data));
+  const shown = shownValues(fm.data, text);
   return { markdown: `**{{${ref.name}}}** — ${valueDescription(lookupVariable(shown, ref.name))}`, start: ref.column, end: ref.endColumn };
 }
 
@@ -314,15 +333,12 @@ function codeSpan(s: string): string {
   return `${fence}${pad}${s}${pad}${fence}`;
 }
 
-/**
- * The values `{{name}}` shows in a document given as lines ({@link shownValues}, by the document's own spec version),
- * reading only the front matter lines.
- */
+/** The values `{{name}}` shows in a document given as lines ({@link shownValues}), reading only the front matter lines. */
 export function documentVariables(lines: readonly string[]): Variables {
   if (lines[0]?.trimEnd() !== '---') return {};
   const end = lines.findIndex((l, i) => i > 0 && ['---', '...'].includes(l.trimEnd()));
   if (end < 0) return {};
   const source = lines.slice(0, end + 1).join('\n');
   const data = parseFrontMatter(source).data;
-  return shownValues(data, source, specVersion(data));
+  return shownValues(data, source);
 }

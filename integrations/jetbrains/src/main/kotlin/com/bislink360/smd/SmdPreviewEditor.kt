@@ -25,6 +25,10 @@ import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
 import com.intellij.ui.jcef.JBCefJSQuery
 import com.intellij.util.Alarm
+import org.cef.browser.CefBrowser
+import org.cef.browser.CefFrame
+import org.cef.handler.CefRequestHandlerAdapter
+import org.cef.network.CefRequest
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -50,11 +54,26 @@ class SmdPreviewEditor(private val project: Project, private val file: VirtualFi
     @Volatile private var scrollY = 0
     @Volatile private var waits = 0
     @Volatile private var disposed = false
+    @Volatile private var currentDocUrl = ""
 
     init {
         if (browser != null) {
             Disposer.register(this, browser)
             browser.setOpenLinksInExternalBrowser(true)
+            browser.jbCefClient.addRequestHandler(object : CefRequestHandlerAdapter() {
+                override fun onBeforeBrowse(
+                    cefBrowser: CefBrowser?,
+                    frame: CefFrame?,
+                    request: CefRequest?,
+                    userGesture: Boolean,
+                    isRedirect: Boolean,
+                ): Boolean {
+                    val url = request?.url ?: return true
+                    if (url == "about:blank" || url == currentDocUrl) return false
+                    if (!userGesture) return true
+                    return !ALLOWED_EXTERNAL_SCHEMES.any { url.startsWith(it, ignoreCase = true) }
+                }
+            }, browser.cefBrowser)
             scrollQuery?.let { query ->
                 Disposer.register(this, query)
                 query.addHandler { y -> scrollY = y.toDoubleOrNull()?.toInt() ?: scrollY; null }
@@ -87,19 +106,22 @@ class SmdPreviewEditor(private val project: Project, private val file: VirtualFi
         }
         waits = 0
         val uri = runCatching { file.toNioPath().toUri().toString() }.getOrElse { file.url }
+        currentDocUrl = uri
         val params = RenderHtmlParams(TextDocumentIdentifier(uri), text, if (JBColor.isBright()) "light" else "dark")
-        val html = try {
-            server.sendRequestSync(RENDER_TIMEOUT_MS) { (it as SmdLanguageServerApi).renderHtml(params) }?.html
+        val result = try {
+            server.sendRequestSync(RENDER_TIMEOUT_MS) { (it as SmdLanguageServerApi).renderHtml(params) }
         } catch (e: Exception) {
             return show(message("The preview could not be rendered: ${StringUtil.escapeXmlEntities(e.message ?: e.toString())}"))
         } ?: return
-        show(keepScroll(html), uri)
+        val html = result.html ?: return
+        show(keepScroll(html, result.nonce), uri)
     }
 
     /** The page with a script that restores the scroll position and reports it when it changes. */
-    private fun keepScroll(html: String): String {
+    private fun keepScroll(html: String, nonce: String?): String {
         val report = scrollQuery?.inject("String(window.scrollY)") ?: ""
-        val script = "<script>(function(){var y=$scrollY;function go(){if(y)window.scrollTo(0,y);}go();" +
+        val nonceAttr = if (nonce != null && NONCE_PATTERN.matches(nonce)) " nonce=\"$nonce\"" else ""
+        val script = "<script$nonceAttr>(function(){var y=$scrollY;function go(){if(y)window.scrollTo(0,y);}go();" +
             "addEventListener('load',go);var t;addEventListener('scroll',function(){clearTimeout(t);" +
             "t=setTimeout(function(){$report},100);},{passive:true});})();</script>"
         val end = html.lastIndexOf("</body>")
@@ -133,5 +155,7 @@ class SmdPreviewEditor(private val project: Project, private val file: VirtualFi
         const val RENDER_DELAY_MS = 300
         const val RENDER_TIMEOUT_MS = 10_000
         const val SERVER_WAITS = 60
+        val NONCE_PATTERN = Regex("^[A-Za-z0-9+/_-]{16,}={0,2}$")
+        val ALLOWED_EXTERNAL_SCHEMES = listOf("http://", "https://", "mailto:")
     }
 }

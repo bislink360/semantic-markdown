@@ -1,3 +1,4 @@
+import { todayOf } from './clock';
 import {
   decisionBadge, decisionHref, decisionLog, documentTitle, escapeInline, headingAbove, linkTarget, plural, type DecisionEntry,
 } from './decisions';
@@ -105,7 +106,7 @@ export function statusReport(before: ReportDocument[] | null, after: ReportDocum
 
 /** How the tasks and decisions changed from `before` (null when there is no earlier version) to `after`. */
 export function statusChanges(before: ReportDocument[] | null, after: ReportDocument[], options: StatusReportOptions = {}): StatusChanges {
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = todayOf(options);
   const now = after.flatMap((d) => documentTasks(d, today));
   const open = now.filter((t) => !t.done).sort(compareTasks);
   const tasks = before ? taskChanges(before.flatMap((d) => documentTasks(d, today)), now) : { done: [], added: [], removed: [] };

@@ -65,7 +65,7 @@ function attribute(element: string, name: string, value: string | undefined): st
   return `${key}="${escapeAttr(shown)}"`;
 }
 
-function tag(whole: string, close: string, name: string, attrs: string, selfClose: string): string {
+function tag(_whole: string, close: string, name: string, attrs: string, selfClose: string): string {
   const element = name.toLowerCase();
   if (!ELEMENTS.has(element)) return '';
   if (close) return `</${element}>`;

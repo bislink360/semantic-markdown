@@ -2,10 +2,12 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
-  checkMermaid, extractTasks, orderByPrerequisites, querySmd, validateSmd, type DecisionEntry, type Diagnostic, type DocumentRead, type MermaidParse,
-  type QueryMatch, type QueryOptions, type RuleSettings, type Selector, type StatusChanges, type TaskInfo,
+  extractTasks, orderByPrerequisites, querySmd, type DecisionEntry, type Diagnostic, type DocumentRead, type MermaidParse,
+  type QueryMatch, type QueryOptions, type RuleSettings, type Selector, type TaskInfo,
 } from './core';
+import type { StatusChanges } from './core/experimental';
 import { agentText } from './core/applicability';
+import { validateDocument } from './services/validation';
 import { compareTasks } from './taskGroups';
 
 /** Reading .smd files from disk, shared by the CLI and the MCP server. */
@@ -15,9 +17,9 @@ export type TaskRow = TaskInfo & { file: string };
 export type QueryRow = Omit<QueryMatch, 'ancestors'> & { file: string };
 
 /** The .smd files under `target` (itself when it is a file), skipping node_modules and dot folders. */
-export function collect(target: string): string[] {
+export function collect(target: string, log: (message: string) => void = (m) => console.error(m)): string[] {
   if (!fs.existsSync(target)) {
-    console.error(`Not found: ${target}`);
+    log(`Not found: ${target}`);
     return [];
   }
   if (fs.statSync(target).isFile()) return [target];
@@ -25,21 +27,37 @@ export function collect(target: string): string[] {
   for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const full = path.join(target, entry.name);
-    if (entry.isDirectory()) out.push(...collect(full));
+    if (entry.isDirectory()) out.push(...collect(full, log));
     else if (entry.name.endsWith('.smd')) out.push(full);
   }
   return out;
 }
 
-export function existsFrom(file: string) {
+/**
+ * Link-target existence check confined to `roots` (lexical and real path). External/network paths (`//`, `/\`, `\/`,
+ * `\\`) and paths outside `roots` count as unchecked (`true`), so validation neither probes Windows UNC shares nor
+ * leaks file existence outside the sandbox.
+ */
+export function existsFrom(file: string, roots = embedRoots(file)) {
   const dir = path.dirname(path.resolve(file));
-  return (rel: string) => fs.existsSync(path.resolve(dir, rel));
+  const realRoots = roots.map(realPath);
+  return (rel: string): boolean => {
+    if (/^[/\\]{2}/.test(rel)) return true;
+    const target = path.resolve(dir, rel);
+    if (!roots.some((r) => isInside(r, target))) return true;
+    let real: string;
+    try { real = fs.realpathSync.native(target); } catch { return false; }
+    if (!realRoots.some((r) => isInside(r, real))) return true;
+    return true;
+  };
 }
 
-/** Folders a document may embed files from: the working directory, its own folder and the enclosing Git repository. */
-function embedRoots(file: string): string[] {
+/** Folders a document may embed files from: its own folder, the enclosing Git repository, and cwd when inside cwd. */
+export function embedRoots(file: string): string[] {
   const dir = path.dirname(path.resolve(file));
-  const roots = [path.resolve(process.cwd()), dir];
+  const roots = [dir];
+  const cwd = path.resolve(process.cwd());
+  if (isInside(cwd, dir)) roots.push(cwd);
   // Also allow the enclosing Git repository (docs/ commonly embeds ../src/…).
   for (let d = dir; ; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, '.git'))) { roots.push(d); break; }
@@ -106,15 +124,20 @@ export interface DiagnoseOptions {
   parse?: MermaidParse;
   /** Reader for code embeds (default: readerFor(file)). */
   readFile?: (relativePath: string) => string | undefined;
+  /** Existence check for relative links (default: existsFrom(file)). */
+  fileExists?: (relativePath: string) => boolean;
 }
 
 /** Every diagnostic for one document, in source order. */
 export async function diagnose(text: string, file: string, options: DiagnoseOptions): Promise<Diagnostic[]> {
-  const { rules, today, staleAfterDays, parse } = options;
-  const readFile = options.readFile ?? readerFor(file);
-  const found = validateSmd(text, { fileExists: existsFrom(file), readFile, today, staleAfterDays, rules });
-  if (parse) found.push(...await checkMermaid(text, parse, rules));
-  return found.sort((a, b) => a.line - b.line || a.column - b.column);
+  return validateDocument(text, {
+    rules: options.rules,
+    today: options.today,
+    staleAfterDays: options.staleAfterDays,
+    parse: options.parse,
+    readFile: options.readFile ?? readerFor(file),
+    fileExists: options.fileExists ?? existsFrom(file),
+  });
 }
 
 export interface TaskFilter {
@@ -170,8 +193,14 @@ export function taskSummary(rows: TaskRow[], all: boolean): string {
 }
 
 /** Blocks in `files` that match `selectors`. `name` labels each file. */
-export function queryRows(files: string[], selectors: Selector[], options: QueryOptions, name = (file: string) => file): QueryRow[] {
-  return files.flatMap((file) => querySmd(read(file), selectors, options).map(({ ancestors: _, ...m }) => ({ file: name(file), ...m })));
+export function queryRows(
+  files: string[],
+  selectors: Selector[],
+  options: QueryOptions,
+  name = (file: string) => file,
+  readText: (file: string) => string = read,
+): QueryRow[] {
+  return files.flatMap((file) => querySmd(readText(file), selectors, options).map(({ ancestors: _, ...m }) => ({ file: name(file), ...m })));
 }
 
 /** Matches as text: each location and its agent view, or (with `titles`) one line per match. Empty when none. */

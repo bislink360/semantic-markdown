@@ -4,10 +4,22 @@ What changes when you move across a major release, and what to do about it. What
 
 ## Contents
 
+- [Upgrading to 7.0](#upgrading-to-70)
 - [Upgrading to 6.0](#upgrading-to-60)
 - [Upgrading to 5.0](#upgrading-to-50)
 - [Moving from Styled Markdown](#moving-from-styled-markdown) (3.0)
 - [Upgrading to 2.0](#upgrading-to-20)
+
+## Upgrading to 7.0
+
+7.0 removes Spec v1 support (`smd: 1`) and the migration commands, reading every document with the Spec v2 rules:
+
+- **Every document reads with Spec v2 rules.** `smd: 2`, `smd: 1`, a missing `smd` key, and documents without front matter all read identically under Spec v2 (straight quotes unless `typography: true`, GFM autolink literals only, colon-matched container closing, exact `:::include` section matching, `\\` backslash escapes in quoted attributes, `$$` alone on its line for multi-line display math, and unknown `:name[…]` directives reported as `directive/unknown`).
+- **`frontmatter/version` on `smd: 1`.** Documents declaring `smd: 1` emit a `frontmatter/version` warning with a quick fix to `smd: 2`. Omitting `smd:` is silent; versions above `2` still warn as newer.
+- **`smd migrate` and VS Code migration commands removed.** Running `smd migrate` exits `1` and points to `npx semantic-markdown@6 migrate --to 2 <files>`. The VS Code commands `smd.migrateToV2` and `smd.previewMigration` and the v1-only validation rules `heading/attrs-text` and `include/section-match` are removed.
+- **`spec` option removed from library APIs.** `renderSmd`, `semantic-markdown/markdown-it`, `semantic-markdown/remark`, and `semantic-markdown/rehype` no longer accept a `spec: 1 | 2` option.
+- **Experimental npm APIs moved to `semantic-markdown/experimental`.** Update imports of `buildSite`, `smdToConfluence`, `smdToNotion`, `notionRequests`, `NOTION_LIMITS`, review helpers (`reviewItems`, `withoutReviewBlocks`, `addComment`, `addSuggestion`, etc.), issue sync helpers (`planIssueSync`, `issueTasks`, etc.), status reports (`statusReport`, `statusChanges`, `statusReportMarkdown`), and third-party importers (`madrToSmd`, `specKitTasksToSmd`, `IMPORT_FORMATS`) from `semantic-markdown` to `semantic-markdown/experimental`. The stable root entry `semantic-markdown` keeps parse, render, validate, format, query, agent view, read, graph, trace, diff, unified plugins, and vocabulary exports.
+- **Writer skill CLI deduplicated in git checkouts.** Inside a clone of the repository, `skills/semantic-markdown-writer/scripts/smd.cjs` forwards to `../../semantic-markdown-reader/scripts/smd.cjs`. Both `node skills/semantic-markdown-reader/scripts/smd.cjs` and `node skills/semantic-markdown-writer/scripts/smd.cjs` work identically offline in a full checkout, and the downloadable `semantic-markdown-writer.zip` release asset still bundles the standalone CLI.
 
 ## Upgrading to 6.0
 

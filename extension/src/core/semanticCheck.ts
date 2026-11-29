@@ -1,7 +1,7 @@
 import { findAttrsEnd } from './attrs';
 import { CONTAINER_OPEN } from './containers';
 import { idOwners, parseSmd } from './parse';
-import { dueState } from './render';
+import { dueState } from './markdownItHtml';
 import {
   answeredQuestions, blocksById, enclosing, hasAnswer, listed, mayHoldTags, questionStatus, SETTLED_REQUIREMENT, tagBlocks, tagValue,
   verifiesOf, type TagBlock,
@@ -10,16 +10,14 @@ import { quoteCite } from './quote';
 import { idList } from './spec';
 import type { SpecVersion } from './specVersion';
 import { escapeRegExp } from './util';
+import type { Fix } from './validate';
+import type { Push } from './validationContext';
 
 /**
  * The validator's checks of the semantic tags and of the question and decision lifecycle (semantic tags RFC phase 1,
  * feedback loop RFC "Semantic tags phase 2"). Ids an id attribute names are checked by `ref/unknown` and
  * `ref/ambiguous` in validate.ts; these checks are about what the blocks say.
  */
-
-type Severity = 'error' | 'warning' | 'info' | 'hint';
-interface Fix { line: number; column: number; endColumn: number; replacement: string; title: string }
-type Push = (line: number, column: number, endColumn: number, severity: Severity, code: string, message: string, fix?: Fix) => void;
 
 export interface SemanticCheckOptions {
   today?: string;
@@ -58,7 +56,7 @@ function checkNonGoals(blocks: readonly TagBlock[], lines: readonly string[], at
 
 /** Columns on a container's opening line: the whole line, an attribute, an id in an attribute, where an id goes. */
 class Place {
-  constructor(private readonly lines: readonly string[], private readonly spec: SpecVersion) {}
+  constructor(private readonly lines: readonly string[], _spec: SpecVersion) {}
 
   line(b: TagBlock): [number, number] {
     const raw = this.lines[b.line] ?? '';
@@ -101,7 +99,7 @@ class Place {
     const m = CONTAINER_OPEN.exec(raw);
     const nameEnd = m ? raw.indexOf(m[3], m[1].length + m[2].length) + m[3].length : raw.length;
     if (raw[nameEnd] !== '{') return { line: b.line, column: nameEnd, endColumn: nameEnd, replacement: `{${item}}` };
-    const close = findAttrsEnd(raw, nameEnd, this.spec);
+    const close = findAttrsEnd(raw, nameEnd);
     const empty = close === nameEnd + 1;
     if (first || close < 0) return { line: b.line, column: nameEnd + 1, endColumn: nameEnd + 1, replacement: empty ? item : `${item} ` };
     return { line: b.line, column: close, endColumn: close, replacement: empty ? item : ` ${item}` };

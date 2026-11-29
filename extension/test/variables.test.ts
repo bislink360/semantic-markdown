@@ -28,7 +28,7 @@ test('variables: {{name}} shows the front matter value in text, headings, lists,
     ':::note Upgrade to {{version}}', 'Body', ':::',
   ), { today: '2026-10-01' }).html);
   // The id comes from the heading as written; the text shows the value.
-  assert.match(html, /<h2 id="whats-new-in-version" data-line="8">What’s new in 2.10<\/h2>/);
+  assert.match(html, /<h2 id="whats-new-in-version" data-line="8">What's new in 2.10<\/h2>/);
   // Values are text: HTML in a value is escaped, never rendered.
   assert.match(html, /Hi Maya &lt;b&gt;Chen&lt;\/b&gt;: api, q4\./);
   assert.match(html, /aria-label="Ship 2.10">Ship 2.10<\/li>/);
@@ -171,7 +171,7 @@ test('variables: indented code keeps {{name}} as written in the agent view and s
 test('variables: math keeps {{name}} as written in the agent view and smd to-md, as in rendering', () => {
   const text = doc(
     '$$', 'a = {{version}}', '$$', '', '$$ b = {{version}} $$', '', 'Inline $c^{{version}}$ and {{version}}.', '',
-    '- list', '', '  $$', '  d = {{version}}', '  $$', '', ':::note', '$$ e = {{version}}', 'f = {{version}} $$', ':::', '',
+    '- list', '', '  $$', '  d = {{version}}', '  $$', '', ':::note', '$$', 'e = {{version}}', 'f = {{version}}', '$$', ':::', '',
     'Text', '    $$ g = {{version}} $$',
   );
   const tex = [...renderSmd(text).html.matchAll(/<annotation encoding="application\/x-tex">([^<]*)<\/annotation>/g)].map((m) => m[1]);
@@ -185,7 +185,7 @@ test('variables: math keeps {{name}} as written in the agent view and smd to-md,
     assert.match(out, /^\$\$ b = \{\{version\}\} \$\$$/m);
     assert.match(out, /^Inline \$c\^\{\{version\}\}\$ and 2\.10\.$/m);
     assert.match(out, /^ {2}\$\$\n {2}d = \{\{version\}\}\n {2}\$\$$/m);
-    assert.match(out, /^(> )?\$\$ e = \{\{version\}\}\n(> )?f = \{\{version\}\} \$\$$/m);
+    assert.match(out, /^(> )?\$\$\n(> )?e = \{\{version\}\}\n(> )?f = \{\{version\}\}\n(> )?\$\$$/m);
     assert.match(out, /^Text\n {4}\$\$ g = 2\.10 \$\$$/m);
   }
   // In included text too, by where the included lines are math.

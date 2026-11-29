@@ -30,7 +30,7 @@ export function idProblemChar(written: string): string | undefined {
   if (isId(written)) return undefined;
   if (!written) return '';
   for (let i = 0; i < written.length; i++) {
-    const ch = written[i];
+    const ch = written[i]!;
     if (RUN_CHAR.test(ch)) continue;
     const dotFits = ch === '.' && i > 0 && i < written.length - 1 && written[i - 1] !== '.';
     if (!dotFits) return String.fromCodePoint(written.codePointAt(i) ?? 0);
@@ -46,8 +46,9 @@ export function rejectedIds(attrList: string): Array<{ written: string; char: st
   const found: Array<{ written: string; char: string }> = [];
   const unquoted = attrList.replaceAll(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, '""');
   for (const m of unquoted.matchAll(/(?:^|\s)#([^\s{}]*)/g)) {
-    const char = idProblemChar(m[1]);
-    if (char !== undefined) found.push({ written: m[1], char });
+    const written = m[1] ?? '';
+    const char = idProblemChar(written);
+    if (char !== undefined) found.push({ written, char });
   }
   return found;
 }

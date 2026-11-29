@@ -1,9 +1,10 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { requireOptional, searchPaths } from './optionalPackage';
 import { browserEngine, fileExists, findInstalledBrowsers, type FindBrowserOptions, type InstalledBrowser } from './pdfBrowser';
+import { embedRoots, isInside } from './workspace';
 
 /**
  * `smd pdf`: print a rendered page to PDF with a headless Chromium: the browser given with `--browser` (or
@@ -20,6 +21,10 @@ export interface PdfOptions {
   landscape: boolean;
   /** Milliseconds to wait for the page to load, and again for diagrams to render. */
   timeout: number;
+  /** Folders that `file:` subresources may be loaded from; defaults to the page's folder / workspace roots. */
+  allowedRoots?: string[];
+  /** Block outbound `http:` and `https:` requests during PDF rendering. */
+  offline?: boolean;
 }
 
 export class PdfError extends Error {
@@ -46,6 +51,16 @@ export interface PdfPage {
   waitForFunction(expression: string, ...rest: unknown[]): Promise<unknown>;
   evaluate(expression: string): Promise<unknown>;
   pdf(options: Record<string, unknown>): Promise<Uint8Array>;
+  setRequestFilter?: (allow: (url: string) => boolean) => Promise<void>;
+  route?: (
+    url: string,
+    handler: (route: { request(): { url(): string }; continue(): Promise<unknown>; abort(errorCode?: string): Promise<unknown> }) => Promise<unknown> | void,
+  ) => Promise<unknown>;
+  setRequestInterception?: (value: boolean) => Promise<unknown>;
+  on?: (
+    event: string,
+    listener: (request: { url(): string; continue(): Promise<unknown>; abort(errorCode?: string): Promise<unknown> }) => void,
+  ) => void;
 }
 
 export interface PdfBrowser {
@@ -156,11 +171,59 @@ export function pdfPath(file: string): string {
   return path.join(path.dirname(file), path.basename(file, path.extname(file)) + '.pdf');
 }
 
+/** Whether headless Chromium may load `requestUrl` while printing a document from `allowedRoots`. */
+export function isAllowedPdfRequest(requestUrl: string, allowedRoots: readonly string[], offline = false): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(requestUrl);
+  } catch {
+    return false;
+  }
+  const scheme = parsed.protocol.toLowerCase();
+  if (scheme === 'about:') return requestUrl.toLowerCase() === 'about:blank';
+  if (scheme === 'data:' || scheme === 'blob:') return true;
+  if (scheme === 'http:' || scheme === 'https:') return !offline;
+  if (scheme !== 'file:') return false;
+  if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') return false;
+  let filePath: string;
+  try {
+    filePath = fileURLToPath(parsed);
+  } catch {
+    return false;
+  }
+  if (/^[/\\]{2}/.test(filePath)) return false;
+  for (const root of allowedRoots) {
+    const resolvedRoot = path.resolve(root);
+    if (!isInside(resolvedRoot, filePath)) continue;
+    try {
+      const realRoot = fs.realpathSync.native(resolvedRoot);
+      if (!fs.existsSync(filePath)) return true;
+      const realFile = fs.realpathSync.native(filePath);
+      if (isInside(realRoot, realFile)) return true;
+    } catch {
+      // Unreadable or invalid root/symlink — reject.
+    }
+  }
+  return false;
+}
+
 /** Print the page at `url` to PDF: wait for the runtime to finish, expand collapsed blocks, print. */
 export async function printPdf(engine: PdfEngine, url: string, options: PdfOptions, warn: (message: string) => void): Promise<Uint8Array> {
   const browser = await launch(engine);
   try {
     const page = await browser.newPage();
+    const roots = options.allowedRoots ?? defaultPdfRoots(url);
+    const allow = (reqUrl: string) => isAllowedPdfRequest(reqUrl, roots, options.offline);
+    if (page.setRequestFilter) {
+      await page.setRequestFilter(allow);
+    } else if (page.route) {
+      await page.route('**/*', (route) => (allow(route.request().url()) ? route.continue() : route.abort('accessdenied')));
+    } else if (page.setRequestInterception && page.on) {
+      await page.setRequestInterception(true);
+      page.on('request', (request) => {
+        void (allow(request.url()) ? request.continue() : request.abort('accessdenied')).catch(() => undefined);
+      });
+    }
     await page.goto(url, { waitUntil: 'load', timeout: options.timeout });
     try {
       await engine.waitFor(page, PDF_READY_CHECK, options.timeout);
@@ -171,6 +234,15 @@ export async function printPdf(engine: PdfEngine, url: string, options: PdfOptio
     return await page.pdf({ format: options.format, landscape: options.landscape, printBackground: true, margin: MARGIN });
   } finally {
     await browser.close();
+  }
+}
+
+function defaultPdfRoots(url: string): string[] {
+  if (!url.toLowerCase().startsWith('file:')) return [];
+  try {
+    return [path.dirname(fileURLToPath(url))];
+  } catch {
+    return [];
   }
 }
 
@@ -206,7 +278,12 @@ export async function exportPdf(
     } finally {
       fs.closeSync(page.fd);
     }
-    const pdf = await printPdf(io.engine, pathToFileURL(page.file).href, options, io.warn);
+    const pdf = await printPdf(
+      io.engine,
+      pathToFileURL(page.file).href,
+      { ...options, allowedRoots: options.allowedRoots ?? embedRoots(source) },
+      io.warn,
+    );
     fs.writeFileSync(out, pdf);
   } finally {
     // Only the page this export created: a file that was there before, or another export's page, is never touched.

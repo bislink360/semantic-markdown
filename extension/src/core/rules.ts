@@ -3,7 +3,7 @@ import { suggest } from './util';
 import type { Diagnostic, Severity } from './validate';
 
 /** Every diagnostic code the validator reports, with what it checks. */
-export const RULE_CODES: Record<string, string> = {
+export const RULE_CODES = {
   'frontmatter/invalid': 'YAML front matter does not parse, is not a mapping, or is never closed',
   'frontmatter/version': '`smd` version missing, not a whole number, or newer than this tool knows',
   'frontmatter/unknown-key': 'Non-standard front matter key',
@@ -31,7 +31,6 @@ export const RULE_CODES: Record<string, string> = {
   'attrs/value': 'Invalid attribute value',
   'attrs/required': 'Required attribute missing',
   'attrs/duplicate': 'A key, `#id` or class is given twice in one attribute list; the last one is used',
-  'heading/attrs-text': 'A heading ends in `{}` or in a list with a bare word (`{ok}`), which spec v2 reads as heading text',
   'directive/unknown': 'Unknown inline directive',
   'directive/content': 'Inline directive needs `[content]`',
   'mermaid/type': 'Unknown Mermaid diagram type',
@@ -50,7 +49,6 @@ export const RULE_CODES: Record<string, string> = {
   'include/missing-section': 'The `:::include` `section` matches no heading in the file',
   'include/cycle': 'Includes lead back to a document already being included',
   'include/depth': 'Includes nest more than 8 deep',
-  'include/section-match': 'The `:::include` `section` finds a heading only by a part of its text; spec v2 matches an exact id or the whole text',
   'include/too-large': 'Includes read more than a document may (200 includes, 2,000,000 characters)',
   'id/grammar': 'An `{#id}` on a container, figure, heading, task or span has a character the id grammar rejects (spec §5.3), so it gives no id',
   'id/duplicate': 'Two blocks share an id (a heading, task, container, figure or HTML element); links and feedback naming it resolve to neither',
@@ -114,7 +112,10 @@ export const RULE_CODES: Record<string, string> = {
   'views/query': 'A task view\'s `query` is not a valid selector',
   'views/value': 'A task view, or its `sections`, `mandatory`, `optional`, `budget`, `evidence` or `description`, has the wrong type or value',
   'rules/unknown': 'Suppression comment or rule setting names an unknown rule code',
-};
+} as const satisfies Record<string, string>;
+
+/** Typed union of all registered validation rule codes (`t-33`). */
+export type RuleCode = keyof typeof RULE_CODES;
 
 /** What an agent sees when an id names nothing, or more than one block. */
 const SEES_NOTHING = 'An agent reading the view finds this reference with nothing to follow.';

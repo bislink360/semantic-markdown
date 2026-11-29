@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Orders API
 summary: Create, fetch and cancel orders. JSON over HTTPS, bearer-token auth, idempotent creation via the Idempotency-Key header.
 status: approved

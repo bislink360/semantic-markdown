@@ -1,13 +1,15 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { agentView, outline, parseSelector, queryView, SelectorError, withheldMatches, type Diagnostic, type Selector } from './core';
+import { agentView, outline, parseSelector, SelectorError, type Diagnostic, type Selector } from './core';
 import { loadRuleConfig, type LoadedConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
+import { runContractQuery, runWorkspaceQuery } from './services/query';
+import { withStderrConsole } from './jsonrpc';
 import { McpServer, serveLines, ToolError, type McpTool, type ToolInputSchema } from './mcpProtocol';
 import { revisionOf, suggestTool, writeTools } from './mcpWrite';
 import { contractSummary, contractText, withheldNote } from './queryCommand';
 import { readDocument, READ_BUDGET, READ_MODES, type ReadMode } from './readView';
-import { collect, diagnose, isInside, queryRows, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
+import { collect, diagnose, existsFrom, isInside, querySummary, queryText, read, readerFor, taskLine, taskRows, taskSummary } from './workspace';
 
 /**
  * `smd mcp`: the reading tools of the CLI as a Model Context Protocol server, so agents can query .smd
@@ -71,14 +73,36 @@ export class Sandbox {
     return path.relative(this.root, file).split(path.sep).join('/') || '.';
   }
 
-  /** Reader for code embeds and includes: only files inside the root, also after following links (see readerFor). */
+  /** Reader for code embeds and includes: files inside the root, never dotfiles/dotdirs, also after following links. */
   reader(file: string): (rel: string) => string | undefined {
-    return readerFor(file, [this.root, this.realRoot]);
+    const dir = path.dirname(path.resolve(file));
+    const base = readerFor(file, [this.root, this.realRoot]);
+    return (rel: string): string | undefined => {
+      if (hasDotSegment(rel)) return undefined;
+      const target = path.resolve(dir, rel);
+      if (hasDotSegment(path.relative(this.root, target))) return undefined;
+      try {
+        const real = fs.realpathSync.native(target);
+        if (hasDotSegment(path.relative(this.realRoot, real))) return undefined;
+      } catch {
+        return undefined;
+      }
+      return base(rel);
+    };
+  }
+
+  /** Confined link-target existence check for validation inside the root. */
+  fileExists(file: string): (rel: string) => boolean {
+    return existsFrom(file, [this.root, this.realRoot]);
   }
 
   private contains(file: string): boolean {
     return file.endsWith('.smd') && isInside(this.realRoot, fs.realpathSync(file));
   }
+}
+
+function hasDotSegment(p: string): boolean {
+  return p.split(/[/\\]+/).some((seg) => seg.length > 1 && seg.startsWith('.') && seg !== '..');
 }
 
 const FILE = { type: 'string', description: 'Path of a .smd file, relative to the root folder.' } as const;
@@ -238,9 +262,11 @@ function queryTool(box: Sandbox, args: Args): string {
   const selectors = selectorsOf(text(args, 'selector')!);
   const files = box.documents(list(args, 'paths'));
   if (flag(args, 'contract')) return contractQueryTool(box, text(args, 'selector')!, files, args);
+  const sources = files.map((f) => ({ path: box.name(f), text: read(f) }));
   // Content for people (an {agent=skip} section, a :::human block) is never a match; the result says how many were left out.
-  const rows = queryRows(files, selectors, { brief: flag(args, 'brief'), forAgents: true }, (f) => box.name(f));
-  const left = noPrefix(withheldNote(files.reduce((n, f) => n + withheldMatches(read(f), selectors), 0)));
+  const result = runWorkspaceQuery(sources, selectors, { brief: flag(args, 'brief') });
+  const rows = result.matches.map(({ ancestors: _, ...m }) => m);
+  const left = noPrefix(withheldNote(result.withheld));
   return `${queryText(rows, flag(args, 'titles'))}${rows.length ? '\n' : ''}${querySummary(rows, files.length)}\n${left}`;
 }
 
@@ -250,11 +276,8 @@ function queryTool(box: Sandbox, args: Args): string {
  */
 function contractQueryTool(box: Sandbox, selector: string, files: string[], args: Args): string {
   if (flag(args, 'titles')) throw new ToolError('"contract" shows each match with what it needs, so it does not go with "titles".');
-  const views = files.flatMap((f) => {
-    const result = queryView(read(f), selector, { brief: flag(args, 'brief'), readFile: box.reader(f), file: box.name(f), ...box.view });
-    return result ? [{ file: box.name(f), result }] : [];
-  });
-  const withheld = files.reduce((n, f) => n + withheldMatches(read(f), selector), 0);
+  const sources = files.map((f) => ({ path: box.name(f), text: read(f), readFile: box.reader(f) }));
+  const { views, withheld } = runContractQuery(sources, selector, { brief: flag(args, 'brief'), ...box.view });
   const summary = noPrefix(contractSummary(views, files.length) + withheldNote(withheld));
   return `${contractText(views)}${views.length ? '\n' : ''}${summary}`;
 }
@@ -278,9 +301,9 @@ async function validateTool(box: Sandbox, args: Args): Promise<string> {
   const report: Array<{ file: string; diagnostics: Diagnostic[] }> = [];
   const configProblems = new Map<string, string[]>();
   for (const file of files) {
-    const config = loadRuleConfig(file, configs);
+    const config = loadRuleConfig(file, configs, box.root);
     if (config.file && config.problems.length) configProblems.set(box.name(path.resolve(config.file)), config.problems);
-    const found = await diagnose(read(file), file, { rules: config.rules, parse, readFile: box.reader(file) });
+    const found = await diagnose(read(file), file, { rules: config.rules, parse, readFile: box.reader(file), fileExists: box.fileExists(file) });
     report.push({ file: box.name(file), diagnostics: found });
   }
   const all = report.flatMap((r) => r.diagnostics);
@@ -300,13 +323,13 @@ export function serverInstructions(options: SmdToolOptions = {}): string {
 }
 
 /** Serves the tools over stdio until the input ends. Only protocol messages go to stdout. */
-export async function runMcpServer(settings: McpServerSettings): Promise<void> {
-  // Anything else that logs (e.g. Mermaid) must not corrupt the protocol stream.
-  console.log = console.info = console.debug = console.warn = console.error;
-  const box = new Sandbox(settings.root, settings.includedInstructions ? { includedInstructions: settings.includedInstructions } : {});
-  const tools = smdTools(box, settings);
-  const server = new McpServer({ name: 'semantic-markdown', version: settings.version, tools, instructions: serverInstructions(settings) });
-  const write = (settings.allowWrite ? ', write tools on' : '') + (settings.allowSuggest ? ', suggest on' : '');
-  console.error(`[smd mcp] serving ${box.root} over stdio${write}`);
-  await serveLines(server, process.stdin, (line) => process.stdout.write(line));
+export async function runMcpServer(settings: McpServerSettings, log: (msg: string) => void = (m) => console.error(m)): Promise<void> {
+  await withStderrConsole(async () => {
+    const box = new Sandbox(settings.root, settings.includedInstructions ? { includedInstructions: settings.includedInstructions } : {});
+    const tools = smdTools(box, settings);
+    const server = new McpServer({ name: 'semantic-markdown', version: settings.version, tools, instructions: serverInstructions(settings) });
+    const write = (settings.allowWrite ? ', write tools on' : '') + (settings.allowSuggest ? ', suggest on' : '');
+    log(`[smd mcp] serving ${box.root} over stdio${write}`);
+    await serveLines(server, process.stdin, (line) => process.stdout.write(line));
+  });
 }

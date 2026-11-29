@@ -26,12 +26,13 @@ function policy(html: string): Map<string, string[]> {
 test('webview shell: a strict policy, scripts only by nonce, and no form submits', () => {
   const html = webviewShell(options);
   const csp = policy(html);
-  assert.deepEqual([...csp.keys()], ['default-src', 'img-src', 'style-src', 'font-src', 'script-src', 'form-action']);
+  assert.deepEqual([...csp.keys()], ['default-src', 'img-src', 'style-src', 'font-src', 'script-src', 'base-uri', 'form-action']);
   assert.deepEqual(csp.get('default-src'), ["'none'"]);
   assert.deepEqual(csp.get('img-src'), ['https://res.example', 'https:', 'data:']);
   assert.deepEqual(csp.get('style-src'), ['https://res.example', "'unsafe-inline'"]);
   assert.deepEqual(csp.get('font-src'), ['https://res.example', 'data:']);
   assert.deepEqual(csp.get('script-src'), ["'nonce-abc+/='"]);
+  assert.deepEqual(csp.get('base-uri'), ['https://res.example']);
   assert.deepEqual(csp.get('form-action'), ["'none'"]);
   assert.equal(webviewCsp('https://res.example', 'abc+/='), /content="([^"]+)"/.exec(html)![1]);
   assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'), 'the policy comes before any script');

@@ -1,3 +1,4 @@
+import { maskCodeSpans } from './codeSpans';
 import { parseFrontMatter } from './frontmatter';
 import { specVersion, type SpecVersion } from './specVersion';
 import { findIncludes } from './include';
@@ -72,7 +73,7 @@ export function findLinks(text: string): DocumentLinks {
     if (fenceMark) { fence = { char: fenceMark[1][0], len: fenceMark[1].length }; continue; }
 
     // Blank out inline code so its contents are never treated as links.
-    const line = raw.replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+    const line = maskCodeSpans(raw);
 
     const def = DEFINITION.exec(line);
     if (def) {
@@ -130,9 +131,9 @@ function closesLinkText(line: string, close: number): boolean {
 /** The `file="…"` of every `:::include` (outside code), at the column it starts. */
 function addIncludes(
   lines: string[], from: number,
-  add: (target: string, line: number, column: number, kind: LinkTarget['kind']) => unknown, spec: SpecVersion,
+  add: (target: string, line: number, column: number, kind: LinkTarget['kind']) => unknown, _spec: SpecVersion,
 ): void {
-  for (const { line, info } of findIncludes(lines, from, undefined, spec)) {
+  for (const { line, info } of findIncludes(lines, from, undefined)) {
     const file = info.attrs.values.file;
     const column = file ? lines[line].indexOf(file, lines[line].indexOf('file')) : -1;
     if (file && column >= 0) add(file, line, column, 'include');
@@ -157,11 +158,12 @@ function addRelated(
   }
 }
 
-/** A link target split into its path and #fragment. Returns undefined for external URLs. */
+/** A link target split into its path and #fragment. Returns undefined for external URLs and network/UNC paths. */
 export function splitTarget(target: string): { path: string; anchor?: string } | undefined {
-  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) return undefined;
+  if (/^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(target)) return undefined;
   const hash = target.indexOf('#');
   const path = decode((hash < 0 ? target : target.slice(0, hash)).split('?')[0]);
+  if (/^[/\\]{2}/.test(path)) return undefined;
   const anchor = hash < 0 ? undefined : decode(target.slice(hash + 1));
   return { path, ...(anchor ? { anchor } : {}) };
 }
@@ -322,4 +324,11 @@ export function anchorTargets(text: string): AnchorTarget[] {
     if (id && !seen.has(id)) { seen.add(id); targets.push({ id, line: anchorLine(text, id) }); }
   }
   return targets;
+}
+
+/** The replacement for an anchor as written: percent-encoded if the original was. */
+export function encodeAnchor(raw: string, slug: string): string {
+  let decoded = raw;
+  try { decoded = decodeURIComponent(raw); } catch { /* keep as written */ }
+  return decoded === raw ? slug : encodeURIComponent(slug);
 }

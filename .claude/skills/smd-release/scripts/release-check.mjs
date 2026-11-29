@@ -15,7 +15,6 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { cmpSemver, pickBaseTag, releaseTags } from './base-tag.mjs';
 
 const argv = process.argv.slice(2);
@@ -75,26 +74,12 @@ if (!PR_MODE) {
     failures.push(`extension/CHANGELOG.md has no "## ${version}" entry.`);
   }
 }
-const cliSrc = readFileSync(join(EXT, 'src', 'cli.ts'), 'utf8');
-if (!/pkg\.version/.test(cliSrc)) review.push('The CLI no longer reports its version from package.json.');
-
 log('building working tree…');
-// The Study 2 study build (session logging) is never released: refuse to build one here.
-const study = await import(pathToFileURL(join(EXT, 'scripts', 'study-build.mjs')).href).catch(() => null);
-if (study && process.env[study.STUDY_BUILD_ENV]) {
-  console.error(`${study.STUDY_BUILD_ENV} is set: that makes a study build, which is never released. Unset it and run again.`);
-  process.exit(2);
-}
 run('npm', ['run', 'build'], EXT);
 if (npmPkg) run('npm', ['run', 'build:npm'], EXT);
 const NEW_CLI = join(EXT, 'dist', 'cli.js');
-if (study) {
-  const bundle = readFileSync(join(EXT, 'dist', 'extension.js'), 'utf8');
-  const found = study.STUDY_MARKERS.filter((marker) => bundle.includes(marker));
-  const page = existsSync(join(EXT, ...study.STUDY_PAGE_SCRIPT.split('/')));
-  if (found.length || page) failures.push(`The extension bundle includes the study build's logging (${[...found, ...(page ? [study.STUDY_PAGE_SCRIPT] : [])].join(', ')}). Rebuild without --study or SMD_STUDY_BUILD.`);
-  else passed.push('No study logging in the extension bundle');
-}
+const cliVersionOut = run('node', [NEW_CLI, '--version'], ROOT, { allowFail: true }).out;
+if (!cliVersionOut.includes(version)) review.push(`The CLI --version output ("${cliVersionOut.trim()}") does not include package.json version ${version}.`);
 
 // --tests-in-ci: CI's own jobs run the typecheck and the (sharded) unit tests, so this check doesn't repeat them.
 if (flag('--tests-in-ci')) {
@@ -153,8 +138,14 @@ function loadSpec(source) {
   rmSync(dir, { recursive: true, force: true });
   return mod.exports;
 }
-const oldSpec = loadSpec(git('show', `${BASE}:extension/src/core/spec.ts`));
-const newSpec = loadSpec(readFileSync(join(EXT, 'src', 'core', 'spec.ts'), 'utf8'));
+const loadBuiltApi = (dir) => {
+  const entry = join(dir, 'dist', 'index.cjs');
+  return existsSync(entry) ? createRequire(import.meta.url)(entry) : null;
+};
+const oldBuiltApi = loadBuiltApi(baseNpm);
+const newBuiltApi = npmPkg ? loadBuiltApi(join(ROOT, 'npm')) : null;
+const oldSpec = oldBuiltApi?.CONTAINERS ? oldBuiltApi : loadSpec(git('show', `${BASE}:extension/src/core/spec.ts`));
+const newSpec = newBuiltApi?.CONTAINERS ? newBuiltApi : loadSpec(readFileSync(join(EXT, 'src', 'core', 'spec.ts'), 'utf8'));
 
 const diffSet = (label, a = [], b = [], { removedIs = 'breaking', addedIs = 'feature' } = {}) => {
   const A = new Set(a), B = new Set(b);
@@ -193,7 +184,9 @@ diffSet('Mermaid diagram types accepted', oldSpec.MERMAID_TYPES, newSpec.MERMAID
 
 // 6. Diagnostic rule codes: CI filters and agents key on them
 const codesIn = (src) => [...new Set([...src.matchAll(/'([a-z]+\/[a-z-]+)'/g)].map((m) => m[1]))].sort();
-diffSet('Diagnostic codes', codesIn(git('show', `${BASE}:extension/src/core/validate.ts`)), codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8')), { addedIs: 'review' });
+const oldCodes = oldBuiltApi?.RULE_CODES ? Object.keys(oldBuiltApi.RULE_CODES).sort() : codesIn(git('show', `${BASE}:extension/src/core/validate.ts`));
+const newCodes = newBuiltApi?.RULE_CODES ? Object.keys(newBuiltApi.RULE_CODES).sort() : codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8'));
+diffSet('Diagnostic codes', oldCodes, newCodes, { addedIs: 'review' });
 
 // 7. Behaviour on a document corpus: validation, agent view, Markdown export, HTML
 function collect(dir, out = []) {
@@ -261,8 +254,18 @@ if (npmPkg) {
     diffSet('npm package entry points', Object.keys(oldPkg.exports ?? {}), Object.keys(npmPkg.exports ?? {}));
     diffSet('npm bin commands', Object.keys(oldPkg.bin ?? {}), Object.keys(npmPkg.bin ?? {}));
     if (oldPkg.engines?.node !== npmPkg.engines?.node) review.push(`npm engines.node changed: ${oldPkg.engines?.node} → ${npmPkg.engines?.node}`);
-    const oldTypes = readdirSync(join(baseNpm, 'dist', 'types')).map((f) => readFileSync(join(baseNpm, 'dist', 'types', f), 'utf8')).join('\n');
-    const newTypes = readdirSync(join(ROOT, 'npm', 'dist', 'types')).map((f) => readFileSync(join(ROOT, 'npm', 'dist', 'types', f), 'utf8')).join('\n');
+    const readDtsTree = (dir, base = dir) => {
+      const entries = [];
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) entries.push(...readDtsTree(p, base));
+        else if (e.name.endsWith('.d.ts')) entries.push(relative(base, p).replace(/\\/g, '/'));
+      }
+      return entries.sort();
+    };
+    const readDtsBundle = (dir) => readDtsTree(dir).map((f) => `// ${f}\n${readFileSync(join(dir, f), 'utf8')}`).join('\n');
+    const oldTypes = readDtsBundle(join(baseNpm, 'dist', 'types'));
+    const newTypes = readDtsBundle(join(ROOT, 'npm', 'dist', 'types'));
     if (oldTypes !== newTypes) review.push('TypeScript declarations changed. Review for narrowed parameter types or removed/renamed fields in dist/types.');
   } else {
     features.push(`npm package present; ${BASE} has no npm build to compare with (first npm release). Exports: ${newApi.length}.`);
@@ -290,12 +293,18 @@ const skillNamesAt = (ref) => git('ls-tree', '-d', '--name-only', `${ref}:skills
 let newSkills = [];
 try { newSkills = readdirSync(join(ROOT, 'skills')).filter((d) => existsSync(join(ROOT, 'skills', d, 'SKILL.md'))); } catch { /* none */ }
 diffSet('Agent skills', skillNamesAt(BASE), newSkills);
+const WRITER_CLI_STUB = "#!/usr/bin/env node\nrequire('../../semantic-markdown-reader/scripts/smd.cjs');\n";
 for (const s of newSkills) {
   const md = readFileSync(join(ROOT, 'skills', s, 'SKILL.md'), 'utf8');
   const name = /^name:\s*(.+)$/m.exec(md)?.[1]?.trim();
   if (name !== s) failures.push(`skills/${s}/SKILL.md has name "${name}", which must match its folder name.`);
   const bundled = join(ROOT, 'skills', s, 'scripts', 'smd.cjs');
-  if (existsSync(bundled) && readFileSync(bundled, 'utf8') !== readFileSync(NEW_CLI, 'utf8')) failures.push(`skills/${s}/scripts/smd.cjs is stale. Run npm run build.`);
+  if (existsSync(bundled)) {
+    const content = readFileSync(bundled, 'utf8');
+    const isFullBundle = content === readFileSync(NEW_CLI, 'utf8');
+    const isWriterStub = s === 'semantic-markdown-writer' && content === WRITER_CLI_STUB;
+    if (!isFullBundle && !isWriterStub) failures.push(`skills/${s}/scripts/smd.cjs is stale. Run npm run build.`);
+  }
 }
 
 const [bM, bm, bp] = semver(BASE), [vM, vm, vp] = semver(version);

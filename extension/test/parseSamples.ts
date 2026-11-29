@@ -63,6 +63,13 @@ const SNIPPETS = [
 export const INCREMENTAL_STEPS = 250;
 /** Where each seed's run is split: early steps cost more, so 100 of 250 gives parts of about equal time. */
 export const INCREMENTAL_SPLIT = 100;
+/** Four balanced slices per seed across parseIncremental1–8.test.ts so CI shards finish evenly. */
+export const INCREMENTAL_SLICES: ReadonlyArray<readonly [number, number]> = [
+  [0, 50],
+  [50, 100],
+  [100, 175],
+  [175, INCREMENTAL_STEPS],
+];
 
 export function checkIncrementalEdits(start: number, from = 0, to = INCREMENTAL_STEPS): void {
   const samples = sampleDocuments();

@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { formatSmd, statusChanges, statusReport, statusReportMarkdown, validateSmd } from '../src/core';
+import { formatSmd, validateSmd } from '../src/core';
+import { statusChanges, statusReport, statusReportMarkdown } from '../src/core/experimental';
 
 const before = [
   '---', 'smd: 1', 'title: Checkout plan', '---', '',

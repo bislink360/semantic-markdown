@@ -100,11 +100,11 @@ test('R19: idUses gives the path of an id in another document and spans the id a
   assert.equal(PLAN.split('\n')[ref.line].slice(ref.start, ref.endColumn), 'spec.smd#R1');
 });
 
-test('R18: nothing in code is an id use, and a spec v1 document has no :depends', () => {
+test('R18: nothing in code is an id use, and :depends is read in every document', () => {
   const text = v2('```', ':::acceptance{#X verifies=R1}', ':ref[R1]', '```', '', 'Inline `:ref[R1]` too.');
   assert.deepEqual(idUses(text), []);
-  const v1 = '---\nsmd: 1\n---\n\n- [ ] Task :depends[R1] {#T1}\n';
-  assert.deepEqual(idUses(v1).map((u) => u.kind), ['definition']);
+  const legacy = '---\nsmd: 1\n---\n\n- [ ] Task :depends[R1] {#T1}\n';
+  assert.deepEqual(idUses(legacy).map((u) => u.kind), ['depends', 'definition']);
 });
 
 test('R18: idUseAt finds the use under the cursor anywhere in other.smd#R1, and none elsewhere', () => {

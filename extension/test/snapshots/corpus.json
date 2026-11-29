@@ -2,7 +2,7 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "ac604af39e7cd31363ba9ed44434ffc5ea21acbc",
+  "commit": "1d4429bf94c53aab6d1df4d642259783a30fac98",
   "dirty": true,
   "cli": "smd 6.0.0 (Semantic Markdown spec v2)"
  },
@@ -21,7 +21,7 @@
    "focused": 26,
    "conformance": 74
   },
-  "digest": "e1c7b702280335786d15ca74"
+  "digest": "3531b71adbaa387f46579c53"
  },
  "commands": {
   "agent": [
@@ -61,16 +61,16 @@
   "extension/test/compat/corpus/attribute-escapes.smd · agent": {
    "status": 0,
    "stdout": "abb6417c555e4e01a0e09968:915",
-   "stderr": "44d83ae76eab356b8aa27830:46"
+   "stderr": "c56af2efa31a3ad8edd668fa:46"
   },
   "extension/test/compat/corpus/attribute-escapes.smd · html": {
    "status": 0,
-   "stdout": "45794c4746c1fda5838fbb4e:78069",
+   "stdout": "8868ed80c02fb5727bbf776b:78963",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/attribute-escapes.smd · md": {
    "status": 0,
-   "stdout": "cbe3054bf78e07e07745412e:906",
+   "stdout": "c3efcd167f138fb9db68cee2:906",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/attribute-escapes.smd · validate": {
@@ -85,12 +85,12 @@
   },
   "extension/test/compat/corpus/changelog.smd · html": {
    "status": 0,
-   "stdout": "f40d95f1ff1737b769af7129:78164",
+   "stdout": "402d0f496f900fdb4732ca23:79048",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/changelog.smd · md": {
    "status": 0,
-   "stdout": "b63cc417ad90100c76a6acb0:879",
+   "stdout": "dbda5d6e00976e650a62ce47:879",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/changelog.smd · validate": {
@@ -105,12 +105,12 @@
   },
   "extension/test/compat/corpus/figures.smd · html": {
    "status": 0,
-   "stdout": "712337469dc17a8357fbdc0c:79321",
+   "stdout": "407465d9c2ea77beb7d5d598:80205",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/figures.smd · md": {
    "status": 0,
-   "stdout": "7d62eb6d280de2e8718fae44:1375",
+   "stdout": "0762f7b6077883a49ceab5d4:1375",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/figures.smd · validate": {
@@ -125,12 +125,12 @@
   },
   "extension/test/compat/corpus/footnotes.smd · html": {
    "status": 0,
-   "stdout": "80ab1e29e669208587edcd8d:80854",
+   "stdout": "49cc3bc59b0362b42dc9ac41:81736",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/footnotes.smd · md": {
    "status": 0,
-   "stdout": "73fdfa6e0910529ecf71e2eb:1459",
+   "stdout": "89d7ca5d867ee6ffa03ab560:1459",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/footnotes.smd · validate": {
@@ -145,12 +145,12 @@
   },
   "extension/test/compat/corpus/github-alerts.smd · html": {
    "status": 0,
-   "stdout": "5abbc2625b46e4fbe1f9c77b:80662",
+   "stdout": "c50f8d047c85b4b2596d3171:81546",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/github-alerts.smd · md": {
    "status": 0,
-   "stdout": "6ca71a6212eceb88445b7ba1:1439",
+   "stdout": "bcc6a2770e4e6cefb803d31b:1439",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/github-alerts.smd · validate": {
@@ -160,17 +160,17 @@
   },
   "extension/test/compat/corpus/glossary-typography.smd · agent": {
    "status": 0,
-   "stdout": "a272e9d1778b58bbb789b5c9:753",
-   "stderr": "6ad5cc1129c9e938ff16951b:47"
+   "stdout": "33471b22faf52d5837fe22cc:774",
+   "stderr": "5c0b9f78368b7fcb45f8b0f6:47"
   },
   "extension/test/compat/corpus/glossary-typography.smd · html": {
    "status": 0,
-   "stdout": "81860f4477bbb5a9e1ea8243:77144",
+   "stdout": "708de853973e808500a0fe07:78028",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/glossary-typography.smd · md": {
    "status": 0,
-   "stdout": "14ae9d88ac8c3faaa138babc:731",
+   "stdout": "74901496622e7c5fb7e68c2f:748",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/glossary-typography.smd · validate": {
@@ -185,12 +185,12 @@
   },
   "extension/test/compat/corpus/glossary.smd · html": {
    "status": 0,
-   "stdout": "892d9fe0018bd87c1ad00258:78696",
+   "stdout": "53bfc035233cbfb2e857f3e4:79552",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/glossary.smd · md": {
    "status": 0,
-   "stdout": "3bd8eb7332325345e29981f7:1387",
+   "stdout": "3f50f63f5b035019c7ad12fd:1387",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/glossary.smd · validate": {
@@ -205,12 +205,12 @@
   },
   "extension/test/compat/corpus/heading-ids.smd · html": {
    "status": 0,
-   "stdout": "f44819334385d09bfb661143:77380",
+   "stdout": "f7ad69ef7bb4fde613f580fb:78260",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/heading-ids.smd · md": {
    "status": 0,
-   "stdout": "bfb543957ef8bed2877eae45:1222",
+   "stdout": "f2efff39767f13c2777c2cee:1222",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/heading-ids.smd · validate": {
@@ -225,12 +225,12 @@
   },
   "extension/test/compat/corpus/include-terms.smd · html": {
    "status": 0,
-   "stdout": "9ce8c95e054a80d001f8e78d:76305",
+   "stdout": "49108a38ba4b920cd91c4780:77189",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/include-terms.smd · md": {
    "status": 0,
-   "stdout": "e19f3aa6e82961688b5810e3:335",
+   "stdout": "09fd673d70a415d9559bdd14:335",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/include-terms.smd · validate": {
@@ -245,12 +245,12 @@
   },
   "extension/test/compat/corpus/include.smd · html": {
    "status": 0,
-   "stdout": "92605f66880c4fed2dd6c848:77504",
+   "stdout": "fe86d488e645a4c692d5bc15:78388",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/include.smd · md": {
    "status": 0,
-   "stdout": "90eefde0f3295ec05c5b9cfd:857",
+   "stdout": "83215c0b3067828eb886a219:857",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/include.smd · validate": {
@@ -265,12 +265,12 @@
   },
   "extension/test/compat/corpus/inline-line-breaks.smd · html": {
    "status": 0,
-   "stdout": "c3bec90707c4caedf432ed88:79264",
+   "stdout": "b7b008c3a8b3b06bf71f1d7a:80148",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/inline-line-breaks.smd · md": {
    "status": 0,
-   "stdout": "60662d1173039abc908563b6:865",
+   "stdout": "0a4b4b9379c672cffc630c8d:865",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/inline-line-breaks.smd · validate": {
@@ -285,12 +285,12 @@
   },
   "extension/test/compat/corpus/localized.smd · html": {
    "status": 0,
-   "stdout": "524a1f686e059b5998dfb64c:87008",
+   "stdout": "5c94d6b5c0712a230d348929:87892",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/localized.smd · md": {
    "status": 0,
-   "stdout": "72ab6f39cbe1760e7b75bc77:2049",
+   "stdout": "aec89125efba8985f58aa238:2049",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/localized.smd · validate": {
@@ -305,12 +305,12 @@
   },
   "extension/test/compat/corpus/math-in-containers.smd · html": {
    "status": 0,
-   "stdout": "d4b2de670b2c8d1d4e01fdfb:82582",
+   "stdout": "856fd89d7854365dad92d6a3:83466",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/math-in-containers.smd · md": {
    "status": 0,
-   "stdout": "6503df4a517540d9e1485bdb:710",
+   "stdout": "72548e633ef4a6a3cfb6b1ba:710",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/math-in-containers.smd · validate": {
@@ -320,22 +320,22 @@
   },
   "extension/test/compat/corpus/migrate.smd · agent": {
    "status": 0,
-   "stdout": "75132fd0b9647645d9c89ccf:1839",
-   "stderr": "609d65014febff9376bfe4ee:47"
+   "stdout": "c6dc4c384b139ece0d15ea90:1961",
+   "stderr": "24fb1ce32fd29fe9f0f67c60:141"
   },
   "extension/test/compat/corpus/migrate.smd · html": {
    "status": 0,
-   "stdout": "c4855347357b74855a610900:82475",
+   "stdout": "477b6761abcefed7891bf9df:82298",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/migrate.smd · md": {
    "status": 0,
-   "stdout": "a80227ef19860740cc51e743:1935",
+   "stdout": "6283bef0af829211209e7a9a:1875",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/migrate.smd · validate": {
    "status": 0,
-   "stdout": "b9284133d1a20cad765319ba:2790",
+   "stdout": "f49006c29fd06780c5d07612:2821",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/quote.smd · agent": {
@@ -345,12 +345,12 @@
   },
   "extension/test/compat/corpus/quote.smd · html": {
    "status": 0,
-   "stdout": "f4099e82b8d7cd01ad0c36f3:77716",
+   "stdout": "8b076a82aad9f117742e6d2a:78598",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/quote.smd · md": {
    "status": 0,
-   "stdout": "6a1f74a4f8612dab5a71f786:874",
+   "stdout": "ada43e0a6709a0060b8fa7dd:874",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/quote.smd · validate": {
@@ -365,7 +365,7 @@
   },
   "extension/test/compat/corpus/review-blocks.smd · html": {
    "status": 0,
-   "stdout": "2a0938895ae7d92f553c4b0a:77708",
+   "stdout": "72e91c2e0aa405ba423bc6eb:78592",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/review-blocks.smd · md": {
@@ -385,12 +385,12 @@
   },
   "extension/test/compat/corpus/risk-register.smd · html": {
    "status": 0,
-   "stdout": "45d939eac531577a552a9e2e:85336",
+   "stdout": "a6f599fc7db53aabffcd25f2:86220",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/risk-register.smd · md": {
    "status": 0,
-   "stdout": "ecbeaa61228315d674a035f6:1843",
+   "stdout": "b67a68567b4d3fd6b9ce5eec:1843",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/risk-register.smd · validate": {
@@ -405,12 +405,12 @@
   },
   "extension/test/compat/corpus/rules-and-suppression.smd · html": {
    "status": 0,
-   "stdout": "f4238112f06830fd536efa63:77518",
+   "stdout": "ef53b98e7070ebbd61aef395:78402",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/rules-and-suppression.smd · md": {
    "status": 0,
-   "stdout": "b15d15a3b97617783045cb86:877",
+   "stdout": "7ac8acc263ae834bb7377d3e:877",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/rules-and-suppression.smd · validate": {
@@ -425,7 +425,7 @@
   },
   "extension/test/compat/corpus/semantic-tags-phase-3.smd · html": {
    "status": 0,
-   "stdout": "10efa4f10d0020f2f2772131:79892",
+   "stdout": "7f56152ee5c724e098ae7b44:80776",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/semantic-tags-phase-3.smd · md": {
@@ -445,7 +445,7 @@
   },
   "extension/test/compat/corpus/semantic-tags.smd · html": {
    "status": 0,
-   "stdout": "9c8f5c82d81c69bf5ce0269f:85226",
+   "stdout": "a41bdcc40427de81d08163f9:86110",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/semantic-tags.smd · md": {
@@ -465,7 +465,7 @@
   },
   "extension/test/compat/corpus/smd-version.smd · html": {
    "status": 0,
-   "stdout": "17dfc76dd7bbb73dfe006dfe:76051",
+   "stdout": "daee94ef96469614cf3dd544:76935",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/smd-version.smd · md": {
@@ -475,7 +475,7 @@
   },
   "extension/test/compat/corpus/smd-version.smd · validate": {
    "status": 0,
-   "stdout": "4964e4b508fb004e18ced8f8:737",
+   "stdout": "ddcc2b3358ad017d28c3d3a5:727",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/spec-v2.smd · agent": {
@@ -485,7 +485,7 @@
   },
   "extension/test/compat/corpus/spec-v2.smd · html": {
    "status": 0,
-   "stdout": "3e72949ee82f429cda6c6489:85377",
+   "stdout": "aca3f375969b89e7cfe58d17:86261",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/spec-v2.smd · md": {
@@ -505,12 +505,12 @@
   },
   "extension/test/compat/corpus/table-pipes.smd · html": {
    "status": 0,
-   "stdout": "ca0371022b4c709da64641bb:76821",
+   "stdout": "20f68c962a70598c8adbcaaf:77705",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/table-pipes.smd · md": {
    "status": 0,
-   "stdout": "e1fe8749cd6f94a0a4b12a8a:557",
+   "stdout": "631e1a43cb54e3e1193fe0ba:557",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/table-pipes.smd · validate": {
@@ -525,7 +525,7 @@
   },
   "extension/test/compat/corpus/task-ids.smd · html": {
    "status": 0,
-   "stdout": "008c74e8cd823f37c0a283c6:79683",
+   "stdout": "6fe7bde9d7e8195cba4276a2:80567",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-ids.smd · md": {
@@ -545,12 +545,12 @@
   },
   "extension/test/compat/corpus/task-lines.smd · html": {
    "status": 0,
-   "stdout": "3e3dc2c670be9e31fa5bfe40:80516",
+   "stdout": "4d307875260200d06eb16474:81398",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-lines.smd · md": {
    "status": 0,
-   "stdout": "0bcbb3839d541a71a69f0243:1317",
+   "stdout": "52e45bc27505d7c1b2d71a54:1317",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-lines.smd · validate": {
@@ -565,7 +565,7 @@
   },
   "extension/test/compat/corpus/task-views.smd · html": {
    "status": 0,
-   "stdout": "975d90e8c3bb8659be4b52c6:77194",
+   "stdout": "ae9f1e0ec49048bbf2d7cd48:78078",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/task-views.smd · md": {
@@ -585,12 +585,12 @@
   },
   "extension/test/compat/corpus/unknown-containers.smd · html": {
    "status": 0,
-   "stdout": "2c4c60c5350f84ae2d324eb8:78238",
+   "stdout": "b7fec9f5b8d02a25564add3d:79120",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/unknown-containers.smd · md": {
    "status": 0,
-   "stdout": "475df83128f16643464bf8ab:892",
+   "stdout": "e007d15cd3ad663f0a5cdcb5:892",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/unknown-containers.smd · validate": {
@@ -600,22 +600,22 @@
   },
   "extension/test/compat/corpus/unknown-directives.smd · agent": {
    "status": 0,
-   "stdout": "8bee063219bd97a719b3d07e:1067",
-   "stderr": "cb698857ae651c1c2d92c513:46"
+   "stdout": "7e47e7e695376a93be0e8b44:1079",
+   "stderr": "6cece6661718779872e70df7:46"
   },
   "extension/test/compat/corpus/unknown-directives.smd · html": {
    "status": 0,
-   "stdout": "d37ee1c4ff6650d23fd7061f:77786",
+   "stdout": "02bbb899e23ecfa6651dbe16:78668",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/unknown-directives.smd · md": {
    "status": 0,
-   "stdout": "31dff703e025d449c65a65a5:1060",
+   "stdout": "6d44eca068c0acbad651788b:1072",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/unknown-directives.smd · validate": {
    "status": 0,
-   "stdout": "5b404fbaaf8942c7505d651f:1042",
+   "stdout": "0471e05e844858d07b3f0e81:158",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-directives.smd · agent": {
@@ -625,7 +625,7 @@
   },
   "extension/test/compat/corpus/v2-directives.smd · html": {
    "status": 0,
-   "stdout": "510e5b08ad5e5bcfcae17659:78306",
+   "stdout": "93f59c178fb848b3c1205082:79190",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-directives.smd · md": {
@@ -645,7 +645,7 @@
   },
   "extension/test/compat/corpus/v2-escapes.smd · html": {
    "status": 0,
-   "stdout": "be3cfe51096b8d87e6340e01:78789",
+   "stdout": "892f3045ea111c7b91fcd1bf:79673",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-escapes.smd · md": {
@@ -665,7 +665,7 @@
   },
   "extension/test/compat/corpus/v2-fences.smd · html": {
    "status": 0,
-   "stdout": "00bf6b1827db7937fd3c7848:78251",
+   "stdout": "458cbc694e2a1c2fd9690394:79135",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-fences.smd · md": {
@@ -685,7 +685,7 @@
   },
   "extension/test/compat/corpus/v2-headings.smd · html": {
    "status": 0,
-   "stdout": "c8ea9cc04bfa02872b350016:77854",
+   "stdout": "4b3473dbcb88e3f0e09afcfa:78738",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-headings.smd · md": {
@@ -700,22 +700,22 @@
   },
   "extension/test/compat/corpus/v2-hints.smd · agent": {
    "status": 0,
-   "stdout": "ad304b184722200e2c5b413a:1601",
-   "stderr": "951cada4ff07341b6149d4eb:47"
+   "stdout": "8887aaf83a62b5bb5f81abbd:1750",
+   "stderr": "836ed392b29e8c201ccf4498:141"
   },
   "extension/test/compat/corpus/v2-hints.smd · html": {
    "status": 0,
-   "stdout": "fa8b71d5183de1a542f402e9:78964",
+   "stdout": "87b6ad3cca25e6b0d2288cd9:79992",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-hints.smd · md": {
    "status": 0,
-   "stdout": "0a225658c86a22bbfaf6c42e:1736",
+   "stdout": "a8ab3d145951f4b421a84c93:1704",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-hints.smd · validate": {
    "status": 0,
-   "stdout": "fe4382f4b1dd38be0eb1729c:3697",
+   "stdout": "ff4b4b96569e5f4d6de1c47b:2018",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-includes.smd · agent": {
@@ -725,7 +725,7 @@
   },
   "extension/test/compat/corpus/v2-includes.smd · html": {
    "status": 0,
-   "stdout": "150824eb4670e30626d68612:77443",
+   "stdout": "121302e1cff69da3da65eeb6:78327",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-includes.smd · md": {
@@ -745,7 +745,7 @@
   },
   "extension/test/compat/corpus/v2-math.smd · html": {
    "status": 0,
-   "stdout": "982c5c68a33d35290af10ff6:82269",
+   "stdout": "d127a43facad2b9a6deb5709:83153",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-math.smd · md": {
@@ -765,7 +765,7 @@
   },
   "extension/test/compat/corpus/v2-typography-on.smd · html": {
    "status": 0,
-   "stdout": "dfc12ad7079b24752732321d:77872",
+   "stdout": "a166da1f2989347cbb997052:78756",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-typography-on.smd · md": {
@@ -785,7 +785,7 @@
   },
   "extension/test/compat/corpus/v2-typography.smd · html": {
    "status": 0,
-   "stdout": "b0968d84afeedb558e3803dc:77935",
+   "stdout": "df09c0a0e83c220eaa1a07c4:78819",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-typography.smd · md": {
@@ -805,7 +805,7 @@
   },
   "extension/test/compat/corpus/v2-validation.smd · html": {
    "status": 0,
-   "stdout": "75cc082cb901065852cd91e2:78682",
+   "stdout": "a03ef853c1ee0bfdffe1d165:79566",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-validation.smd · md": {
@@ -825,7 +825,7 @@
   },
   "extension/test/compat/corpus/v2-variables.smd · html": {
    "status": 0,
-   "stdout": "d66aa2f0d36cf16497332cd3:77576",
+   "stdout": "9319f42efdd73d7acb4a9623:78460",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-variables.smd · md": {
@@ -845,12 +845,12 @@
   },
   "extension/test/compat/corpus/variables.smd · html": {
    "status": 0,
-   "stdout": "603d2a647874d25118cb1849:77873",
+   "stdout": "c0b4fef77269b0cd80456751:78759",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/variables.smd · md": {
    "status": 0,
-   "stdout": "ec97ffe0df4b2930bcda16a1:1047",
+   "stdout": "2e995246aedf383f3c52d052:1047",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/variables.smd · validate": {
@@ -860,17 +860,17 @@
   },
   "extension/test/compat/corpus/vocabulary-case.smd · agent": {
    "status": 0,
-   "stdout": "3e1aefd1e739323c19a7b49f:504",
+   "stdout": "af68469c6d2efd36860afd53:504",
    "stderr": "3ce376ecfa1eb48e1ce5d458:47"
   },
   "extension/test/compat/corpus/vocabulary-case.smd · html": {
    "status": 0,
-   "stdout": "a81586897d41aa49d7abfa2d:76956",
+   "stdout": "5d223c1921a21530188a49f2:77840",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/vocabulary-case.smd · md": {
    "status": 0,
-   "stdout": "8ceb1d71abcb340314689764:515",
+   "stdout": "3348e0924bb2f27a439584a5:515",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/vocabulary-case.smd · validate": {
@@ -1255,7 +1255,7 @@
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · html": {
    "status": 0,
-   "stdout": "21bf50981cf7ebe93e5c867c:77432",
+   "stdout": "75fff07dd25201c291d4596b:78316",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/duplicate-slugs.smd · md": {
@@ -1285,7 +1285,7 @@
   },
   "extension/test/snapshots/fixtures/include-ids.smd · html": {
    "status": 0,
-   "stdout": "a495419124b47c7f667b32c2:79954",
+   "stdout": "4c5934142b031ab637d33e50:80838",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/include-ids.smd · md": {
@@ -1315,7 +1315,7 @@
   },
   "extension/test/snapshots/fixtures/included-figures.smd · html": {
    "status": 0,
-   "stdout": "bd1b98788033244473d83a9e:79767",
+   "stdout": "35a6a163a4f23de4fe1803e8:80651",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/included-figures.smd · md": {
@@ -1340,7 +1340,7 @@
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · html": {
    "status": 0,
-   "stdout": "be41e00316cf7cac0c7dfec9:79132",
+   "stdout": "b25a89b66206f00b81048aba:80016",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/nested-includes.smd · md": {
@@ -1370,7 +1370,7 @@
   },
   "extension/test/snapshots/fixtures/review-includes.smd · html": {
    "status": 0,
-   "stdout": "bf1c4b3f9c271e4d9b6f9d30:76992",
+   "stdout": "1c359cf65cb18bbe519d0261:77876",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/review-includes.smd · md": {
@@ -1395,37 +1395,37 @@
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · agent": {
    "status": 0,
-   "stdout": "921128932cfa75ee26ef0990:925",
-   "stderr": "1cf28695619ab6bda5a0830d:48"
+   "stdout": "d412f5f59bef8047ef3ad722:1085",
+   "stderr": "528fb27d7114b9d2540c653a:143"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · html": {
    "status": 0,
-   "stdout": "88d17d490cb66216b40d3c52:78072",
+   "stdout": "f24c8adc51b4cbfd37adcda6:79017",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · md": {
    "status": 0,
-   "stdout": "58f7a57591c45f65f2c54b7a:989",
+   "stdout": "54ddc74ce984d335471283e3:939",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · validate": {
    "status": 0,
-   "stdout": "8849923927c2dcca79fa931c:829",
+   "stdout": "b435b908597f55d56df52e04:737",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · agent": {
    "status": 0,
-   "stdout": "d5fa06b3f1e663b760ac7ad7:1092",
-   "stderr": "248e1808288503a7ba1e5059:143"
+   "stdout": "45205c3dcd042e84501a7e53:1081",
+   "stderr": "769ffc2ff3e9cd9a5a4549e8:143"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · html": {
    "status": 0,
-   "stdout": "fa6c96bb3247d8b7c99c2cdd:78947",
+   "stdout": "865d9db4c9cd6dff23871392:79013",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · md": {
    "status": 0,
-   "stdout": "9ce9e1a3fb5a6c70c5b1e7fc:946",
+   "stdout": "0af0c5bb61c21a1997e86d6e:935",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · validate": {
@@ -1440,7 +1440,7 @@
   },
   "extension/test/snapshots/fixtures/token-budget.smd · html": {
    "status": 0,
-   "stdout": "c2491ec42c8bde548b2a1db6:79683",
+   "stdout": "9ec60ed7a4dc754b5b978b68:80567",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/token-budget.smd · md": {

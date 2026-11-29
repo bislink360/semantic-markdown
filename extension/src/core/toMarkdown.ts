@@ -20,7 +20,7 @@ import { withoutHeadingAttrs } from './sections';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
-import { own } from './util';
+import { closesFenceLine, own } from './util';
 import { documentVariables, substituteLine, type Variables } from './variables';
 
 export interface ToMarkdownOptions {
@@ -37,6 +37,13 @@ export interface ToMarkdownOptions {
 
 const TICK = '`';
 
+/** Internal conversion state passed explicitly across nested includes instead of module-level WeakMaps (`CE5`). */
+interface ConvertState {
+  readonly scope?: IncludeScope;
+  readonly variables?: Variables;
+  readonly numbering?: FigureNumbering;
+}
+
 /**
  * Convert .smd to plain GitHub-flavored Markdown. Styling is dropped but the
  * meaning is kept: callouts become GitHub alerts, tabs become labelled
@@ -44,144 +51,186 @@ const TICK = '`';
  * untouched because GitHub renders both natively.
  */
 export function smdToMarkdown(text: string, options: ToMarkdownOptions = {}): string {
-  const lines = text.split(/\r?\n/);
-  const out: string[] = [];
-  const numbering = figureNumbering(options, text);
-  const figures = { byId: numbering.figures.byId, blocks: numbering.figures.blocks, own: figuresOf(numbering.figures, numbering.key) };
-  const variables = variablesOf(options, lines);
-  // The document's spec version, from its front matter: an included document's is the including one's, as in rendering.
-  const spec = specVersion(variables);
-  // Indented code and display math reach the line handling below; they stay as written, as in rendering.
-  const literal = literalLines(text);
-  // `$inline math$` may run on from one line to the next; it stays as written too.
-  const inlineMath = inlineMathLines(text);
-  // So may an inline item's text (`:badge[foo` on one line, `bar]{color=green}` on the next): it converts as a whole.
-  const inlineItems = inlineItemLines(text);
-  const tasks = renderedTaskLines(text);
-  const stack: Frame[] = [];
-  // What the document's blocks say about each other (answers, supersedes), read on the first ask.
-  let tags: TagContext | undefined | null = null;
-  const tagsHere = () => (tags === null ? (tags = tagContext(text, options.file)) : tags);
-  const prefix = () => stack.map((f) => f.prefix).join('');
-  const emit = (line: string) => {
-    const p = prefix();
-    out.push(line.trim() === '' ? p.trimEnd() : p + line);
-  };
+  return new MarkdownConverter(options).convert(text).markdown;
+}
 
-  let fence: string | null = null;
-  let i = 0;
-  // The tasks of each line's section, for `:progress{basis=tasks}`, counted on the first ask.
-  let current = 0;
-  let sectionCounts: ((line: number) => TaskCount) | undefined;
-  const counts = () => (sectionCounts ??= sectionTaskCounts(text, undefined, spec))(current);
+/**
+ * Stateful converter encapsulating document/include conversion context without `WeakMap` side-channels (`CE5`).
+ */
+class MarkdownConverter {
+  constructor(private readonly options: ToMarkdownOptions, private readonly state: ConvertState = {}) {}
 
-  // Keep front matter verbatim.
-  if (lines[0]?.trimEnd() === '---') {
-    const end = lines.findIndex((l, idx) => idx > 0 && /^(---|\.\.\.)\s*$/.test(l));
-    if (end > 0) {
-      out.push(...lines.slice(0, end + 1));
-      i = end + 1;
+  convert(text: string): { markdown: string; headingIds?: HeadingIds[] } {
+    const options = this.options;
+    const lines = text.split(/\r?\n/);
+    const out: string[] = [];
+    const numbering = this.state.numbering ?? { figures: expandedFigures(text, options.readFile), key: '', offset: 0 };
+    const figures = { byId: numbering.figures.byId, blocks: numbering.figures.blocks, own: figuresOf(numbering.figures, numbering.key) };
+    const variables = this.state.variables ?? documentVariables(lines);
+    const spec = specVersion(variables);
+    const literal = literalLines(text);
+    const inlineMath = inlineMathLines(text);
+    const inlineItems = inlineItemLines(text);
+    const tasks = renderedTaskLines(text);
+    const stack: Frame[] = [];
+    let tags: TagContext | undefined | null = null;
+    const tagsHere = () => (tags === null ? (tags = tagContext(text, options.file)) : tags);
+    const prefix = () => stack.map((f) => f.prefix).join('');
+    const emit = (line: string) => {
+      const p = prefix();
+      out.push(line.trim() === '' ? p.trimEnd() : p + line);
+    };
+
+    let fence: string | null = null;
+    let i = 0;
+    let current = 0;
+    let sectionCounts: ((line: number) => TaskCount) | undefined;
+    const counts = () => (sectionCounts ??= sectionTaskCounts(text, undefined, spec))(current);
+
+    if (lines[0]?.trimEnd() === '---') {
+      const end = lines.findIndex((l, idx) => idx > 0 && /^(---|\.\.\.)\s*$/.test(l));
+      if (end > 0) {
+        out.push(...lines.slice(0, end + 1));
+        i = end + 1;
+      }
     }
-  }
-  const bodyStart = i;
+    const bodyStart = i;
 
-  for (; i < lines.length; i++) {
-    const line = lines[i];
-    if (fence) {
-      emit(line);
-      if (new RegExp(`^\\s{0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`).test(line)) fence = null;
-      continue;
-    }
-    const fenceOpen = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fenceOpen) {
-      const info = parseFenceInfo(fenceOpen[3]);
-      const marker = fenceOpen[2];
-      const isClose = (l: string) => l.trim().startsWith(marker) && l.trim().replace(new RegExp(`^\\${marker[0]}+`), '') === '';
-      if (info.file) {
-        // GitHub cannot embed files: link to the file and inline its current content when readable.
-        let j = i + 1;
-        while (j < lines.length && !isClose(lines[j])) j++;
-        const range = info.lines ? `#L${info.lines[0]}-L${info.lines[1]}` : '';
-        emit(`[${TICK}${info.title ?? info.file}${TICK}](${info.file}${range})`);
-        const content = options.readFile?.(info.file);
-        if (content !== undefined) {
-          emit('');
-          emit(marker + info.lang);
-          for (const l of sliceLines(content, info.lines).text.replace(/\n$/, '').split('\n')) emit(l);
-          emit(marker);
+    for (; i < lines.length; i++) {
+      const line = lines[i];
+      if (fence) {
+        emit(line);
+        if (closesFenceLine(line, fence[0], fence.length)) fence = null;
+        continue;
+      }
+      const fenceOpen = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceOpen) {
+        const info = parseFenceInfo(fenceOpen[3]);
+        const marker = fenceOpen[2];
+        const markerChar = marker[0];
+        const isClose = (l: string) => {
+          const t = l.trim();
+          if (!t.startsWith(marker)) return false;
+          for (let k = marker.length; k < t.length; k++) if (t[k] !== markerChar) return false;
+          return true;
+        };
+        if (info.file) {
+          let j = i + 1;
+          while (j < lines.length && !isClose(lines[j])) j++;
+          const range = info.lines ? `#L${info.lines[0]}-L${info.lines[1]}` : '';
+          emit(`[${TICK}${info.title ?? info.file}${TICK}](${info.file}${range})`);
+          const content = options.readFile?.(info.file);
+          if (content !== undefined) {
+            emit('');
+            emit(marker + info.lang);
+            for (const l of sliceLines(content, info.lines).text.replace(/\n$/, '').split('\n')) emit(l);
+            emit(marker);
+          }
+          i = j;
+          continue;
         }
-        i = j;
+        fence = marker;
+        if (info.title) { emit(`**${TICK}${info.title}${TICK}**`); emit(''); }
+        emit(fenceOpen[1] + marker + info.lang);
         continue;
       }
-      fence = marker;
-      if (info.title) { emit(`**${TICK}${info.title}${TICK}**`); emit(''); }
-      emit(fenceOpen[1] + marker + info.lang);
-      continue;
-    }
 
-    // A container line in display math is math, as in rendering: it neither closes nor opens a container.
-    const notLiteral = !literal.has(i);
-    const close = notLiteral && CONTAINER_CLOSE.exec(line);
-    if (close && stack.length) {
-      closeFrames(stack, closedBy(stack.map((f) => f.len), close[2].length, spec), emit);
-      continue;
-    }
-    const open = notLiteral && CONTAINER_OPEN.exec(line);
-    const info = open ? parseContainerInfo(open[3] + open[4], spec) : null;
-    if (open && info) {
-      if (REVIEW_CONTAINERS.includes(info.name) && !options.comments) {
-        i = containerEnd(lines, i, spec, bodyStart);
+      const notLiteral = !literal.has(i);
+      const close = notLiteral && CONTAINER_CLOSE.exec(line);
+      if (close && stack.length) {
+        closeFrames(stack, closedBy(stack.map((f) => f.len), close[2].length, spec), emit);
         continue;
       }
-      if (info.name === 'include') {
-        const len = open[2].length;
-        i = includeMarkdown(info, { lines, open: i, from: bodyStart, spec, options, numbering, emit, keepBody: () => stack.push({ len, prefix: '' }) });
+      const open = notLiteral && CONTAINER_OPEN.exec(line);
+      const info = open ? parseContainerInfo(open[3] + open[4]) : null;
+      if (open && info) {
+        if (REVIEW_CONTAINERS.includes(info.name) && !options.comments) {
+          i = containerEnd(lines, i, spec, bodyStart);
+          continue;
+        }
+        if (info.name === 'include') {
+          const len = open[2].length;
+          i = this.includeMarkdown(info, {
+            lines, open: i, from: bodyStart, spec, options, numbering, variables, emit, keepBody: () => stack.push({ len, prefix: '' }),
+          });
+          continue;
+        }
+        current = i;
+        const title = info.title ? convertInline(substituteLine(info.title, variables), figures.byId, spec, figures.blocks, counts) : '';
+        const requirement = info.name === 'acceptance' ? [...stack].reverse().find((f) => f.name === 'requirement')?.id : undefined;
+        const head = containerMarkdown({
+          name: info.name, title, values: info.attrs.values, id: info.attrs.id, figure: figures.own.get(i + numbering.offset), text, spec,
+          line: i, requirement, tags: tagsHere,
+        });
+        for (const l of head.before ?? []) emit(l);
+        stack.push({
+          len: open[2].length, prefix: head.prefix, ...(head.close === undefined ? {} : { close: head.close }), ...(head.end ? { end: head.end } : {}),
+          name: info.name, ...(info.attrs.id ? { id: info.attrs.id } : {}),
+        });
+        for (const l of head.inside ?? []) emit(l);
         continue;
       }
       current = i;
-      const title = info.title ? convertInline(substituteLine(info.title, variables, spec), figures.byId, spec, figures.blocks, counts) : '';
-      const requirement = info.name === 'acceptance' ? [...stack].reverse().find((f) => f.name === 'requirement')?.id : undefined;
-      const head = containerMarkdown({
-        name: info.name, title, values: info.attrs.values, id: info.attrs.id, figure: figures.own.get(i + numbering.offset), text, spec,
-        line: i, requirement, tags: tagsHere,
-      });
-      for (const l of head.before ?? []) emit(l);
-      stack.push({
-        len: open[2].length, prefix: head.prefix, ...(head.close === undefined ? {} : { close: head.close }), ...(head.end ? { end: head.end } : {}),
-        name: info.name, ...(info.attrs.id ? { id: info.attrs.id } : {}),
-      });
-      for (const l of head.inside ?? []) emit(l);
-      continue;
+      const converted = lineMarkdown(line, literal.has(i), { variables, figures: figures.byId, blocks: figures.blocks, spec, counts }, inlineMath.get(i), inlineItems.get(i));
+      emit(tasks.has(i) ? taskAnchor(converted) : converted);
     }
-    current = i;
-    const converted = lineMarkdown(line, literal.has(i), { variables, figures: figures.byId, blocks: figures.blocks, spec, counts }, inlineMath.get(i), inlineItems.get(i));
-    emit(tasks.has(i) ? taskAnchor(converted) : converted);
+    return headingAnchors(text, out.join('\n').replace(/\n{3,}/g, '\n\n'), options, !!this.state.scope);
   }
-  return headingAnchors(text, out.join('\n').replace(/\n{3,}/g, '\n\n'), options);
+
+  private includeMarkdown(info: ContainerInfo, at: IncludeAt & { variables: Variables }): number {
+    const { lines, open, options } = at;
+    const request = includeRequest(info.attrs.values);
+    const scope = this.state.scope ?? rootScope(lines.join('\n'));
+    const end = containerEnd(lines, open, at.spec, at.from);
+    const result = request && loadInclude(request, scope, includeSource(options.readFile));
+    if (result?.ok) {
+      const inc = result.include;
+      const { numbering } = at;
+      const childConverter = new MarkdownConverter(
+        { readFile: options.readFile, comments: options.comments },
+        {
+          scope: innerScope(scope, inc),
+          variables: at.variables,
+          numbering: { figures: numbering.figures, key: includeKey(numbering.key, open + numbering.offset), offset: inc.start - 1 },
+        },
+      );
+      const text = ['', ...includedLines(inc).slice(inc.start, inc.end + 1)].join('\n');
+      at.emit(`<!-- included from ${includeLabel(inc.path, request?.section)} -->`);
+      childConverter.convert(text).markdown.split('\n').slice(1).forEach(at.emit);
+      return end;
+    }
+    if (request && !lines.slice(open + 1, end).some((l) => l.trim())) {
+      const path = includePath(scope.dir, request.file);
+      at.emit(`[${includeLabel(path, request.section)}](${includeHref(path, request.section) ?? path})`);
+    }
+    at.keepBody();
+    return open;
+  }
 }
 
 /** A heading of the converted text with the id Semantic Markdown gives it and the one GitHub gives it. */
 interface HeadingIds extends MarkdownHeading { smd: string; github: string }
 
-/** The heading ids of the last conversion with these options, for githubHeadingIds. */
-const convertedIds = new WeakMap<ToMarkdownOptions, HeadingIds[] | undefined>();
-
 /**
  * `<a id="smd-id"></a>` before each heading whose GitHub id differs from its own, so that links written with
  * either id work on GitHub. Added once, to the whole document, after its includes are converted into it.
  */
-function headingAnchors(text: string, markdown: string, options: ToMarkdownOptions): string {
-  if (includeScopes.has(options)) return markdown;
+function headingAnchors(
+  text: string,
+  markdown: string,
+  options: ToMarkdownOptions,
+  isIncluded: boolean,
+): { markdown: string; headingIds?: HeadingIds[] } {
+  if (isIncluded) return { markdown };
   const pairs = headingIdPairs(text, markdown, options.readFile);
-  convertedIds.set(options, pairs);
   // markdown-it also ends lines at a lone `\r`, so its line numbers only match these lines when there is none.
-  if (/\r(?!\n)/.test(markdown)) return markdown;
+  if (/\r(?!\n)/.test(markdown)) return { markdown, headingIds: pairs };
   const lines = markdown.split('\n');
   const differ = (pairs ?? []).filter((p) => p.github !== p.smd && p.line < lines.length);
-  if (!differ.length) return markdown;
+  if (!differ.length) return { markdown, headingIds: pairs };
   // From the last heading up, so the lines of those above stay where they are.
   for (let k = differ.length - 1; k >= 0; k--) lines.splice(differ[k].line, 0, ...anchorLines(lines, differ[k]));
-  return lines.join('\n');
+  return { markdown: lines.join('\n'), headingIds: pairs };
 }
 
 /**
@@ -222,26 +271,15 @@ function anchorLines(lines: string[], heading: HeadingIds): string[] {
  * When that output's headings don't pair up with the document's, each heading's text stands in for its output.
  */
 export function githubHeadingIds(text: string): string[] {
-  const options: ToMarkdownOptions = {};
-  smdToMarkdown(text, options);
-  const pairs = convertedIds.get(options);
+  const pairs = new MarkdownConverter({}).convert(text).headingIds;
   return pairs ? pairs.map((p) => p.github) : githubIds(parseSmd(text).headings.map((h) => h.text));
 }
 
-/** The include scope of the converted text, for included documents (the root document has none). */
-const includeScopes = new WeakMap<ToMarkdownOptions, IncludeScope>();
-/** The front matter variables of the including document, for included documents. */
-const includeVariables = new WeakMap<ToMarkdownOptions, Variables>();
-const variablesOf = (options: ToMarkdownOptions, lines: string[]) => includeVariables.get(options) ?? documentVariables(lines);
 /**
  * How the converted text's figures are numbered: together with the whole document's, as rendered output numbers
  * them. `key` is the document's in `figures`, and `offset` turns a line of the text into a line of that document.
  */
 interface FigureNumbering { figures: ExpandedFigures; key: string; offset: number }
-/** The figure numbering of included documents (the root document numbers its own). */
-const includeNumbering = new WeakMap<ToMarkdownOptions, FigureNumbering>();
-const figureNumbering = (options: ToMarkdownOptions, text: string): FigureNumbering =>
-  includeNumbering.get(options) ?? { figures: expandedFigures(text, options.readFile), key: '', offset: 0 };
 /**
  * A line of text in plain Markdown: a heading without its attributes, `{{name}}` replaced and inline syntax
  * converted. A line of code or display math (`literal`) stays as written, since nothing on it is inline syntax.
@@ -256,9 +294,9 @@ function lineMarkdown(
 ): string {
   if (literal) return line;
   // In spec v2 a trailing `{}` or `{word}` is heading text, which GitHub shows too.
-  const content = /^\s{0,3}#{1,6}\s/.test(line) ? withoutHeadingAttrs(line, document.spec) : line;
+  const content = /^\s{0,3}#{1,6}\s/.test(line) ? withoutHeadingAttrs(line) : line;
   // Math is set aside before `{{name}}` is replaced, as rendering reads it.
-  const convert = (text: string) => convertInline(substituteLine(text, document.variables, document.spec), document.figures, document.spec, document.blocks, document.counts);
+  const convert = (text: string) => convertInline(substituteLine(text, document.variables), document.figures, document.spec, document.blocks, document.counts);
   const asWritten = content === line;
   return aroundInlineMath(content, convert, asWritten ? math : undefined, asWritten ? convertedParts(parts, (whole) => aroundInlineMath(whole, convert)) : []);
 }
@@ -301,35 +339,6 @@ interface IncludeAt {
  * When it can't be read, the fallback body is kept, after a link to the file when the body is empty. Returns the
  * line to go on after: the closing `:::` when the body is skipped.
  */
-function includeMarkdown(info: ContainerInfo, at: IncludeAt): number {
-  const { lines, open, options } = at;
-  const request = includeRequest(info.attrs.values);
-  const scope = includeScopes.get(options) ?? rootScope(lines.join('\n'));
-  const end = containerEnd(lines, open, at.spec, at.from);
-  const result = request && loadInclude(request, scope, includeSource(options.readFile));
-  if (result?.ok) {
-    const inc = result.include;
-    const child: ToMarkdownOptions = { readFile: options.readFile, comments: options.comments };
-    includeScopes.set(child, innerScope(scope, inc));
-    // Included text uses this document's front matter variables, as the rendered HTML does.
-    includeVariables.set(child, variablesOf(options, lines));
-    // Its figures are numbered with this document's, and `:ref` resolves across both.
-    const { numbering } = at;
-    includeNumbering.set(child, { figures: numbering.figures, key: includeKey(numbering.key, open + numbering.offset), offset: inc.start - 1 });
-    // A leading blank line, so a body that starts with `---` is not taken for front matter.
-    const text = ['', ...includedLines(inc).slice(inc.start, inc.end + 1)].join('\n');
-    at.emit(`<!-- included from ${includeLabel(inc.path, request?.section)} -->`);
-    smdToMarkdown(text, child).split('\n').slice(1).forEach(at.emit);
-    return end;
-  }
-  if (request && !lines.slice(open + 1, end).some((l) => l.trim())) {
-    const path = includePath(scope.dir, request.file);
-    at.emit(`[${includeLabel(path, request.section)}](${includeHref(path, request.section) ?? path})`);
-  }
-  at.keepBody();
-  return open;
-}
-
 /** A container's opening line in plain Markdown. */
 interface ContainerSource {
   name: string;
@@ -563,7 +572,7 @@ const STATUS_EMOJI: Record<string, string> = {
 
 /** Convert inline SMD syntax on one line, leaving code spans and `$inline math$` untouched. */
 export function convertInline(
-  line: string, figures?: ReadonlyMap<string, FigureNumber>, spec: SpecVersion = 1, blocks?: ReadonlySet<string>, counts?: () => TaskCount,
+  line: string, figures?: ReadonlyMap<string, FigureNumber>, spec: SpecVersion = 2, blocks?: ReadonlySet<string>, counts?: () => TaskCount,
 ): string {
   return aroundInlineMath(line, (text) => text
     .split(/(`+[^`]*`+)/)
@@ -603,7 +612,7 @@ function convertText(
       (content === undefined && rawAttrs === undefined ? m : directiveText(m, { pre, name, content: content ?? '', rawAttrs: rawAttrs ?? '' }, spec, counts)))
     .replace(/(!?)\[([^\]]*)\]\{([^{}\n]*)\}/g, (m, bang, content, rawAttrs) => {
       if (bang) return m;
-      const attrs = parseAttrs(rawAttrs, spec);
+      const attrs = parseAttrs(rawAttrs);
       return attrs ? spanMarkdown(content, attrs.values) : m;
     })
     .replace(/==(?=\S)([^=]+?)(?<=\S)==/g, '**$1**');
@@ -634,7 +643,7 @@ function spanMarkdown(content: string, values: Record<string, string>): string {
  */
 function directiveText(m: string, d: { pre: string; name: string; content: string; rawAttrs: string }, spec: SpecVersion, counts?: () => TaskCount): string {
   const name = spec >= 2 ? d.name.toLowerCase() : d.name;
-  const attrs = parseAttrs(d.rawAttrs, spec);
+  const attrs = parseAttrs(d.rawAttrs);
   if (spec >= 2) {
     // A list that can't be read leaves the whole item as text, as rendering does.
     if (!attrs) return m;

@@ -23,7 +23,7 @@ export interface QuoteBlock {
 }
 
 /** Every `:::quote` from line `from` on, outside code; closing fences pair as spec version `spec` reads them. */
-export function findQuotes(lines: string[], from = 0, spec: SpecVersion = 1): QuoteBlock[] {
+export function findQuotes(lines: string[], from = 0, spec: SpecVersion = 2): QuoteBlock[] {
   const found: QuoteBlock[] = [];
   for (const [i, fence] of outsideCode(lines, from, lines.length - 1)) {
     const open = fence ? null : CONTAINER_OPEN.exec(lines[i]);

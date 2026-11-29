@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import smd from '../src/core/markdownIt';
-import { agentView, buildSite, renderSmd, smdToMarkdown, SUPPORTED_LANGUAGES, validateSmd } from '../src/core';
+import { agentView, renderSmd, smdToMarkdown, SUPPORTED_LANGUAGES, validateSmd } from '../src/core';
+import { buildSite } from '../src/core/experimental';
 import { renderPage } from '../src/core/assets';
 import {
   completeMessages, documentLanguage, EN, format, languageTag, matchLanguage, messagesFor, term, type MessageKey,
@@ -177,7 +178,7 @@ test('agent views and to-md stay English and unchanged by lang', () => {
 });
 
 test('validation: lang is checked, at most as information', () => {
-  const codes = (lang: string) => validateSmd(`---\nsmd: 1\nlang: ${lang}\n---\n\nBody\n`)
+  const codes = (lang: string) => validateSmd(`---\nsmd: 2\nlang: ${lang}\n---\n\nBody\n`)
     .filter((d) => d.code.startsWith('frontmatter/'))
     .map((d) => `${d.line}:${d.code}:${d.severity}`);
   for (const ok of ['de', 'pt-BR', 'en-GB', 'zh-Hant', 'ja']) assert.deepEqual(codes(ok), [], ok);

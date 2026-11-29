@@ -140,11 +140,14 @@ export function unzipEntry(data: Uint8Array, name: string, inflate: Inflate): Ui
     const extraLength = view.getUint16(p + 30, true);
     const commentLength = view.getUint16(p + 32, true);
     const local = view.getUint32(p + 42, true);
+    const next = p + 46 + nameLength + extraLength + commentLength;
+    if (p + 46 + nameLength > data.length || next > data.length) throw new Error('Not a valid ZIP archive (truncated central directory).');
     const entryName = decoder.decode(data.subarray(p + 46, p + 46 + nameLength));
-    p += 46 + nameLength + extraLength + commentLength;
+    p = next;
     if (entryName !== name) continue;
     if (local + 30 > data.length || view.getUint32(local, true) !== LOCAL_HEADER) throw new Error('Not a valid ZIP archive (local header).');
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    if (start < local + 30 || start + compressed > data.length) throw new Error('Not a valid ZIP archive (truncated entry data).');
     const body = data.subarray(start, start + compressed);
     if (method === STORED) return body;
     if (method === DEFLATED) return inflate(body);

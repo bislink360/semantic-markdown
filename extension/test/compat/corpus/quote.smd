@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Quotes with attribution
 summary: Exercises the 1.6 quote block (author, source, cite, Markdown in the body, a quote inside a figure) so later releases are compared against them.
 status: draft

@@ -1,5 +1,7 @@
 import { closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo } from './containers';
+import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
 import { withoutHeadingAttrs } from './sections';
+import { stripTrailingHashes } from './util';
 import type { SpecVersion } from './specVersion';
 
 /**
@@ -124,22 +126,21 @@ export interface ChangelogBlock {
   entries: ChangelogEntry[];
 }
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*?)\s*#*\s*$/;
+const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*)$/;
 
 /**
  * Every `:::changelog` from line `from` on, with its entries; nested changelogs are blocks of their own. `spec` is the
  * version the document is read with (display math, closing fences).
  */
-export function findChangelogs(lines: string[], from = 0, spec: SpecVersion = 1): ChangelogBlock[] {
+export function findChangelogs(lines: string[], from = 0, spec: SpecVersion = 2): ChangelogBlock[] {
   if (!lines.some((l) => /^\s{0,3}:{3,}\s*changelog\b/i.test(l))) return [];
-  const scanner = new ChangelogScanner(displayMath(lines, spec), spec);
+  const scanner = new ChangelogScanner(displayMath(lines), spec);
   for (let i = from; i < lines.length; i++) scanner.line(lines[i], i);
   return scanner.finish();
 }
 
 /** The entry headings of a document by line, for the agent view. */
-export function changelogEntries(lines: string[], from = 0, spec: SpecVersion = 1): Map<number, ChangelogEntry> {
+export function changelogEntries(lines: string[], from = 0, spec: SpecVersion = 2): Map<number, ChangelogEntry> {
   return new Map(findChangelogs(lines, from, spec).flatMap((b) => b.entries.map((e) => [e.line, e] as const)));
 }
 
@@ -176,11 +177,11 @@ class ChangelogScanner {
   }
 
   private inFence(line: string): boolean {
-    const mark = FENCE.exec(line);
     if (this.fence) {
-      if (mark && mark[1][0] === this.fence[0] && mark[1].length >= this.fence.length && line.trim() === mark[1]) this.fence = null;
+      if (closesFence(line, this.fence)) this.fence = null;
       return true;
     }
+    const mark = CODE_FENCE_OPEN.exec(line);
     if (mark) this.fence = mark[1];
     return !!mark;
   }
@@ -194,7 +195,7 @@ class ChangelogScanner {
   }
 }
 
-function entryOf(heading: RegExpExecArray, line: number, spec: SpecVersion): ChangelogEntry {
-  const text = withoutHeadingAttrs(heading[3], spec);
+function entryOf(heading: RegExpExecArray, line: number, _spec: SpecVersion): ChangelogEntry {
+  const text = withoutHeadingAttrs(stripTrailingHashes(heading[3]));
   return { ...splitEntry(text), line, level: heading[2].length, column: heading[1].length };
 }

@@ -276,20 +276,12 @@ function siteLabels(m: Messages): string {
 
 /**
  * A page of the site: header with search, sidebar, breadcrumbs, the content, backlinks and previous/next. Under the
- * content policy its nonce comes from the page itself, so a build is reproducible.
+ * content policy its nonce comes from the page itself, so a build is reproducible. Nonce-independent markup is
+ * computed once before `withPageNonce` runs its two passes.
  */
-function pageShell(site: Site, page: SitePage, body: string, backlinks: string, shell: ShellOptions = {}): string {
-  return site.contentPolicy
-    ? withPageNonce((nonce) => shellText(site, page, body, backlinks, shell, nonce))
-    : shellText(site, page, body, backlinks, shell, undefined);
-}
-
-/** The page, under the policy with this nonce, or without a policy when there is none. */
-function shellText(site: Site, page: SitePage, content: string, backlinks: string, shell: ShellOptions, policyNonce: string | undefined): string {
+function pageShell(site: Site, page: SitePage, content: string, backlinks: string, shell: ShellOptions = {}): string {
   const { m } = site;
-  const nonce = policyNonce === undefined ? '' : ` nonce="${policyNonce}"`;
-  const policy = policyNonce === undefined ? '' : contentPolicyMeta(policyNonce);
-  const body = policyNonce === undefined ? content : blockActiveContent(content);
+  const body = site.contentPolicy ? blockActiveContent(content) : content;
   const theme = shell.theme ?? 'auto';
   const href = (to: string) => escapeHtml(site.linker.href(page.output, to));
   const root = escapeHtml(site.linker.href(page.output, 'index.html').replace(/index\.html$/, ''));
@@ -303,12 +295,8 @@ function shellText(site: Site, page: SitePage, content: string, backlinks: strin
   });
   const needs = cdnNeeds(content);
   const katex = needs.math ? katexStylesheetTag() : '';
-  const mermaid = needs.diagrams ? mermaidScriptTag(policyNonce) : '';
-  return `<!DOCTYPE html>
-<html lang="${escapeHtml(shell.lang ?? site.lang)}" data-smd-theme-pref="${theme}">
-<head>
-<meta charset="utf-8">
-${policy}<meta name="viewport" content="width=device-width, initial-scale=1">
+  const headOpen = `<!DOCTYPE html>\n<html lang="${escapeHtml(shell.lang ?? site.lang)}" data-smd-theme-pref="${theme}">\n<head>\n<meta charset="utf-8">\n`;
+  const middle = `<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Semantic Markdown">
 <title>${escapeHtml(title)}</title>
 ${meta}${katex}<link rel="stylesheet" href="${href(`${ASSET_DIR}/smd.css`)}">
@@ -330,11 +318,16 @@ ${breadcrumbsHtml(site.tree, page, site.home, site.linker, m)}
 ${backlinks}${pagerHtml(site.order, page, site.linker, m)}
 </div>
 </div>
-${mermaid}<script${nonce} src="${href(`${ASSET_DIR}/runtime.js`)}"></script>
-<script${nonce} src="${href(`${ASSET_DIR}/site.js`)}"></script>
-</body>
-</html>
 `;
+  const runtimeHref = href(`${ASSET_DIR}/runtime.js`);
+  const siteJsHref = href(`${ASSET_DIR}/site.js`);
+  const assemble = (policyNonce: string | undefined): string => {
+    const nonce = policyNonce === undefined ? '' : ` nonce="${policyNonce}"`;
+    const policy = policyNonce === undefined ? '' : contentPolicyMeta(policyNonce);
+    const mermaid = needs.diagrams ? mermaidScriptTag(policyNonce) : '';
+    return `${headOpen}${policy}${middle}${mermaid}<script${nonce} src="${runtimeHref}"></script>\n<script${nonce} src="${siteJsHref}"></script>\n</body>\n</html>\n`;
+  };
+  return site.contentPolicy ? withPageNonce(assemble) : assemble(undefined);
 }
 
 /**

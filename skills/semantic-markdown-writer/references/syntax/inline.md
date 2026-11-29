@@ -39,7 +39,7 @@ Version {{version}} ships on {{release.date}}. :badge[v{{version}}]{color=indigo
 - `{{name}}` shows the value of a front matter key; dots reach nested keys and list items (`{{owners.0}}`), and a list shows as `a, b`. Spaces inside the braces are fine.
 - Works in text, headings, lists, tables, link text, image alt text, block titles and directive content. Never in code, math, URLs, raw HTML, attribute lists or the front matter itself.
 - Only defined keys are replaced: anything else stays as written (`variable/undefined`, info, fixes near misses such as `{{verison}}`). A key holding a mapping is `variable/not-text`. `\{{name}}` or a code span keeps literal braces.
-- With `smd: 2`, values show as written: `version: 2.10` shows `2.10`. In `smd: 1` documents YAML reads it as the number 2.1, so quote it there (`version: "2.10"`).
+- Values show as written: `version: 2.10` shows `2.10`.
 - Heading ids use the heading as written (`#whats-new-in-version`), so they don't change with the value.
 - Agents and `smd export --to md` see the values; tools before 1.6 and GitHub show `{{version}}` as written.
 

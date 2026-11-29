@@ -1,4 +1,4 @@
-import { documentBlocks, type DocumentBlock } from './query';
+import { documentBlocks, type DocumentBlock } from './documentBlocks';
 import { blockRevision, revisionList } from './revision';
 import { idList } from './spec';
 

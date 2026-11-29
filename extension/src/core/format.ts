@@ -106,7 +106,7 @@ const readMath: BlockReader = (b, i) => {
   if (b.spec === 2 && rest) return null;
   push(b, raw, 'mathOpen');
   let j = i + 1;
-  for (; j < b.lines.length && !closesDisplayMath(b.lines[j], b.spec); j++) push(b, b.lines[j], 'math');
+  for (; j < b.lines.length && !closesDisplayMath(b.lines[j]); j++) push(b, b.lines[j], 'math');
   if (j < b.lines.length) push(b, b.lines[j], 'mathClose');
   return j;
 };
@@ -117,8 +117,10 @@ const readHtml: BlockReader = (b, i) => {
   if (!html || prevKind(b) === 'text') return null;
   const [, tag, comment] = html;
   let ends = (s: string) => s.trim() === '';
-  if (tag) ends = (s) => new RegExp(`</${tag}>`, 'i').test(s);
-  else if (comment) ends = (s) => s.includes('-->');
+  if (tag) {
+    const closeTag = new RegExp(`</${tag}>`, 'i');
+    ends = (s) => closeTag.test(s);
+  } else if (comment) ends = (s) => s.includes('-->');
   let j = i;
   for (; j < b.lines.length && !ends(b.lines[j]); j++) push(b, b.lines[j], 'raw');
   // `<pre>` and comments include their closing line; other blocks end before the blank line.
@@ -205,7 +207,7 @@ function applyFenceColons(b: Body): void {
 function formatContainerRest(name: string, rest: string, spec: SpecVersion): string {
   let attrs = '';
   if (rest.startsWith('{')) {
-    const end = findAttrsEnd(rest, 0, spec);
+    const end = findAttrsEnd(rest, 0);
     if (end === -1) return rest.trimEnd();
     const formatted = formatAttrs(rest.slice(1, end), own(CONTAINERS, name.toLowerCase())?.attrs ?? [], spec);
     if (formatted === null) return rest.trimEnd();
@@ -218,7 +220,7 @@ function formatContainerRest(name: string, rest: string, spec: SpecVersion): str
 
 /** A heading with its inline attribute lists and its own trailing list formatted (in spec v2 only one that is a list). */
 function formatHeading(raw: string, spec: SpecVersion): string {
-  const m = spec >= 2 ? headingAttrList(raw, spec)?.match : HEADING_ATTRS.exec(raw);
+  const m = spec >= 2 ? headingAttrList(raw)?.match : HEADING_ATTRS.exec(raw);
   const head = formatInline(m ? raw.slice(0, m.index) : raw, spec);
   if (!m) return head;
   const attrs = formatAttrs(m[1], [], spec);
@@ -233,8 +235,8 @@ const STYLE_ORDER = Object.keys(STYLE_KEYS);
  * malformed, or when a value can't be written back so that it reads the same, so the caller
  * keeps it as written.
  */
-export function formatAttrs(src: string, order: readonly string[], spec: SpecVersion = 1): string | null {
-  const items = lexAttrItems(src, spec);
+export function formatAttrs(src: string, order: readonly string[], spec: SpecVersion = 2): string | null {
+  const items = lexAttrItems(src);
   if (!items) return null;
   let id: string | undefined;
   const classes: string[] = [];
@@ -242,7 +244,7 @@ export function formatAttrs(src: string, order: readonly string[], spec: SpecVer
   for (const { match: m } of items) {
     if (m[1] === '#') id = m[2];
     else if (m[1] === '.') { if (!classes.includes(m[2])) classes.push(m[2]); }
-    else entries.set(m[3], itemValue(m, spec).value);
+    else entries.set(m[3], itemValue(m).value);
   }
   const keys = [...entries.keys()];
   const rank = (k: string) => attrRank(k, order, keys);
@@ -255,7 +257,7 @@ export function formatAttrs(src: string, order: readonly string[], spec: SpecVer
       return v === undefined ? k : `${k}=${quote(k, v, order, spec)}`;
     }),
   ].join(' ');
-  return sameValues(parseAttrs(src, spec), parseAttrs(formatted, spec)) ? formatted : null;
+  return sameValues(parseAttrs(src), parseAttrs(formatted)) ? formatted : null;
 }
 
 /** Whether two attribute lists hold the same values: formatting never changes what a list says. */
@@ -289,7 +291,7 @@ const QUOTE_ORDER = CONTAINERS.quote.attrs ?? [];
  * where `\\` is an escape, a backslash that would go with the character after it is written `\\` (escapeQuoted): one
  * before the closing quote or at the end (`"C:\docs\\"`), or one of several in a row.
  */
-export function quote(key: string, value: string, order: readonly string[], spec: SpecVersion = 1): string {
+export function quote(key: string, value: string, order: readonly string[], spec: SpecVersion = 2): string {
   const text = TEXT_KEYS.includes(key) || (OWN_TEXT_KEYS.includes(key) && order === QUOTE_ORDER);
   if (!text && /^[\w@][\w.%@-]*$/.test(value)) return value;
   if (spec >= 2) {
@@ -305,7 +307,7 @@ const DIRECTIVE_BEFORE_V1 = /(?:^|[\s([{>*_~"'-]):([a-z][a-z0-9-]*)(?:\[[^\]\n]*
 const DIRECTIVE_BEFORE_V2 = /(?:^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(?:\[[^\]\n]*\])?$/;
 
 /** Normalize `[text]{…}` and `:name[…]{…}` attribute lists on one line, outside code and math. */
-function formatInline(line: string, spec: SpecVersion = 1): string {
+function formatInline(line: string, spec: SpecVersion = 2): string {
   if (!line.includes('{')) return line;
   const masked = line
     .replace(/(`+)[\s\S]*?\1/g, (m) => '\0'.repeat(m.length))
@@ -315,7 +317,7 @@ function formatInline(line: string, spec: SpecVersion = 1): string {
     const before = masked.slice(0, p);
     const directive = (spec >= 2 ? DIRECTIVE_BEFORE_V2 : DIRECTIVE_BEFORE_V1).exec(before);
     if (!directive && !before.endsWith(']')) continue;
-    const end = findAttrsEnd(masked, p, spec);
+    const end = findAttrsEnd(masked, p);
     if (end === -1) continue;
     const order = directive ? own(INLINE_DIRECTIVES, directive[1].toLowerCase())?.attrs ?? [] : [];
     const formatted = formatAttrs(line.slice(p + 1, end), order, spec);
@@ -365,7 +367,7 @@ function splitRow(row: string): string[] {
  * A pipe table's lines (header, delimiter row, body rows) aligned as `smd fmt` writes them. Exported for the Block
  * Editor's "Align table" (tableEdit.ts); not part of the npm API.
  */
-export function formatTable(rows: string[], spec: SpecVersion = 1): string[] {
+export function formatTable(rows: string[], spec: SpecVersion = 2): string[] {
   // Pipes inside inline code are ambiguous between renderers: leave such tables alone.
   if (rows.some((r) => [...r.matchAll(/(`+)([\s\S]*?)\1/g)].some((m) => m[2].includes('|')))) return rows.map((r) => r.trimEnd());
   const indent = /^\s*/.exec(rows[0])![0];

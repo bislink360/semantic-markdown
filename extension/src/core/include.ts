@@ -1,10 +1,11 @@
 import {
   closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, openerColons, parseContainerInfo, type ContainerInfo,
 } from './containers';
-import { specVersion, type SpecVersion } from './specVersion';
+import type { SpecVersion } from './specVersion';
 import { parseFenceInfo } from './fence';
 import { parseFrontMatter } from './frontmatter';
 import { EN, label, type Messages } from './i18n';
+import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
 import { findSection, sectionsOf, slugify } from './sections';
 import type { Heading } from './render';
 
@@ -20,6 +21,20 @@ import type { Heading } from './render';
 
 /** Includes nest at most `depth` deep; one document reads at most `count` includes and `chars` characters through them. */
 export const INCLUDE_LIMITS = { depth: 8, count: 200, chars: 2_000_000 };
+
+/** Memoize a file reader for the duration of a single render/validation pass (dies when the call returns). */
+export function readOnce<Args extends unknown[]>(
+  readFile: ((relativePath: string, ...rest: Args) => string | undefined) | undefined,
+): ((relativePath: string, ...rest: Args) => string | undefined) | undefined {
+  if (!readFile) return undefined;
+  const cache = new Map<string, string | undefined>();
+  return (relativePath: string, ...rest: Args) => {
+    if (cache.has(relativePath)) return cache.get(relativePath);
+    const value = readFile(relativePath, ...rest);
+    cache.set(relativePath, value);
+    return value;
+  };
+}
 
 export interface IncludeRequest {
   file: string;
@@ -107,8 +122,8 @@ const lf = (text: string) => text.replaceAll(/\r\n?/g, '\n');
  * The scope of a root document. `spec` is its spec version: a renderer passes the one on its env; line-based readers
  * leave it out, and the root text's front matter decides.
  */
-export function rootScope(root?: string, spec: SpecVersion = root === undefined ? 1 : specVersion(root)): IncludeScope {
-  return { dir: '', chain: [], shift: 0, ...(root === undefined ? {} : { root: lf(root) }), read: { count: 0, chars: 0 }, spec };
+export function rootScope(root?: string): IncludeScope {
+  return { dir: '', chain: [], shift: 0, ...(root === undefined ? {} : { root: lf(root) }), read: { count: 0, chars: 0 }, spec: 2 };
 }
 
 /** The scope of the document a loaded include reads. */
@@ -171,12 +186,12 @@ export function loadInclude(request: IncludeRequest, scope: IncludeScope, source
 interface LineRange { start: number; end: number; top?: number }
 
 /** The included lines, and the level of their top heading when `level` needs it. `spec` is the including document's. */
-function includedRange(text: string, lineCount: number, request: IncludeRequest, source: IncludeSource, spec?: SpecVersion): LineRange | undefined {
+function includedRange(text: string, lineCount: number, request: IncludeRequest, source: IncludeSource, _spec?: SpecVersion): LineRange | undefined {
   const body = { start: parseFrontMatter(text).bodyStartLine, end: lineCount - 1 };
   if (!request.section && !request.level) return body;
   const headings = source.headings(text);
   if (!request.section) return { ...body, top: headings.length ? Math.min(...headings.map((h) => h.level)) : undefined };
-  const hit = findSection(sectionsOf(headings, lineCount), request.section, spec);
+  const hit = findSection(sectionsOf(headings, lineCount), request.section);
   return hit && { start: hit.start, end: hit.end, top: hit.heading.level };
 }
 
@@ -210,13 +225,6 @@ export function includeProblemText(failure: IncludeFailure, m: Messages = EN): s
   }
 }
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-
-function closesFence(line: string, fence: string): boolean {
-  const m = FENCE.exec(line);
-  return !!m && m[1][0] === fence[0] && m[1].length >= fence.length && !line.slice(m[0].length).trim();
-}
-
 /** The lines in [from, to] outside fenced code: their index, and whether the line opens a code fence. */
 export function* outsideCode(lines: string[], from: number, to: number): Generator<[line: number, fence: boolean]> {
   let fence: string | null = null;
@@ -225,7 +233,7 @@ export function* outsideCode(lines: string[], from: number, to: number): Generat
       if (closesFence(lines[i], fence)) fence = null;
       continue;
     }
-    const mark = FENCE.exec(lines[i]);
+    const mark = CODE_FENCE_OPEN.exec(lines[i]);
     if (mark) fence = mark[1];
     yield [i, !!mark];
   }
@@ -235,8 +243,8 @@ export function* outsideCode(lines: string[], from: number, to: number): Generat
  * Indexes of the lines in [from, to] outside fenced code and `$$` display math (fence lines themselves are left out too),
  * display math as spec version `spec` reads it.
  */
-function* outsideFences(lines: string[], from: number, to: number, spec: SpecVersion): Generator<number> {
-  const inMath = displayMath(lines, spec);
+function* outsideFences(lines: string[], from: number, to: number): Generator<number> {
+  const inMath = displayMath(lines);
   for (const [i, fence] of outsideCode(lines, from, to)) if (!fence && !inMath(i)) yield i;
 }
 
@@ -250,9 +258,9 @@ export function rebaseFenceFile(info: string, dir: string): string {
 export interface IncludeBlock { line: number; info: ContainerInfo }
 
 /** Every `:::include` opening line in lines [from, to], outside code and math (as spec version `spec` reads it). */
-export function findIncludes(lines: string[], from = 0, to = lines.length - 1, spec: SpecVersion = 1): IncludeBlock[] {
+export function findIncludes(lines: string[], from = 0, to = lines.length - 1): IncludeBlock[] {
   const found: IncludeBlock[] = [];
-  for (const i of outsideFences(lines, from, to, spec)) {
+  for (const i of outsideFences(lines, from, to)) {
     const open = CONTAINER_OPEN.exec(lines[i]);
     const info = open ? parseContainerInfo(open[3] + open[4]) : null;
     if (info?.name === 'include') found.push({ line: i, info });
@@ -260,35 +268,27 @@ export function findIncludes(lines: string[], from = 0, to = lines.length - 1, s
   return found;
 }
 
-/** Whether a document has an `:::include` outside code and math, as its spec version reads it. */
+/** Whether a document has an `:::include` outside code and math. */
 export function hasIncludes(text: string): boolean {
   if (!/include/i.test(text)) return false;
-  return findIncludes(text.split(/\r?\n/), 0, undefined, specVersion(text)).length > 0;
+  return findIncludes(text.split(/\r?\n/)).length > 0;
 }
 
 /**
  * The last line of the container opened on line `open`: the line of the `:::` closing it, or the last line when it is
- * never closed. Spec v2 pairs closing fences by colon count (closedBy in containers.ts), which needs the containers
- * around it: the lines are read from `from` (the first body line) on. A container closed with one around it ends on
- * the line before that one's fence.
+ * never closed. Closing fences pair by colon count from `from` (the first body line) on.
  */
-export function containerEnd(lines: string[], open: number, spec: SpecVersion = 1, from = 0): number {
-  if (spec === 2) return pairedClose(lines, open, from).end;
-  let depth = 0;
-  for (const i of outsideFences(lines, open + 1, lines.length - 1, spec)) {
-    if (CONTAINER_OPEN.test(lines[i])) depth++;
-    else if (CONTAINER_CLOSE.test(lines[i]) && depth-- === 0) return i;
-  }
-  return lines.length - 1;
+export function containerEnd(lines: string[], open: number, _spec: SpecVersion = 2, from = 0): number {
+  return pairedClose(lines, open, from).end;
 }
 
 /**
- * For spec v2, where the container opened on line `open` ends, the containers from line `from` (the first body line)
+ * Where the container opened on line `open` ends, the containers from line `from` (the first body line)
  * on paired by colon count: its last line (see containerEnd), and whether that is a closing fence of its own.
  */
 export function pairedClose(lines: string[], open: number, from = 0): { end: number; own: boolean } {
   const stack: Array<{ line: number; colons: number }> = [];
-  for (const i of outsideFences(lines, Math.min(from, open), lines.length - 1, 2)) {
+  for (const i of outsideFences(lines, Math.min(from, open), lines.length - 1)) {
     const colons = openerColons(lines[i]);
     if (colons) {
       stack.push({ line: i, colons });

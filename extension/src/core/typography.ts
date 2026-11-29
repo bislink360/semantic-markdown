@@ -1,29 +1,15 @@
 import type MarkdownIt from 'markdown-it';
 import type { StateCore } from 'markdown-it';
-import { isV2, type SpecEnv } from './specVersion';
+import type { SpecEnv } from './specVersion';
 import { own } from './util';
 
 /**
- * Spec v2's text rules (RFC proposal 8, docs/reference/spec.md §4.8), for every markdown-it instance the .smd rules are on:
- * renderSmd's, the plugin's hosts', the exporters' and the Block Editor's.
- *
- * - **Typography:** no typographic replacements (curly quotes, `–` and `—` from `--` and `---`, `…`, `©`, `™`, `®`,
- *   `±`) unless the front matter says `typography: true`.
- * - **Links:** only GFM autolink literals become links: `http://`, `https://` and `ftp://` URLs, `mailto:`, `www.`
- *   (linked as `http://www.…`) and e-mail addresses. A bare domain (`example.com`, `README.md`), a protocol-relative
- *   `//host` and `WWW.` in capitals are text. `typography: true` doesn't change links.
- *
- * Spec v1 documents keep the instance's own settings: renderSmd's typographer and fuzzy links, a host's options.
- *
- * markdown-it options belong to an instance, while the version and front matter belong to one render, so two core
- * rules switch them for each render of a v2 document: `smd_text_rules`, before the core `linkify` rule, turns the
- * typographer off (unless the document says `typography: true`) and puts a GFM linkifier in place; `smd_text_rules_end`,
- * after `smartquotes`, puts the instance's own back. Only those rules run between them, so no other render sees the
- * switch. The rules only take away: a host whose typographer or linkify is off keeps it off (Obsidian's typographer).
- * Scheme URLs are linked during inline parsing by the instance's own linkifier, the same way in either version.
+ * Text rules (docs/reference/spec.md §4.8), for every markdown-it instance the .smd rules are on:
+ * - **Typography:** no typographic replacements unless the front matter says `typography: true`.
+ * - **Links:** only GFM autolink literals (`http://`, `https://`, `ftp://`, `mailto:`, `www.`, e-mail).
  */
 
-/** The front matter key that turns typography on in spec v2. */
+/** The front matter key that turns typography on. */
 export const TYPOGRAPHY_KEY = 'typography';
 
 /** Whether front matter turns typography on: `typography: true` (a boolean; other values don't). */
@@ -31,25 +17,19 @@ export function typographyOf(data: Readonly<Record<string, unknown>> | undefined
   return data !== undefined && own(data, TYPOGRAPHY_KEY) === true;
 }
 
-/**
- * Whether the render `env` belongs to may make typographic replacements: always in spec v1 (as the instance is set),
- * and in spec v2 only with `typography: true`.
- */
+/** Whether the render `env` belongs to may make typographic replacements (only with `typography: true`). */
 export function typographyOn(env: unknown): boolean {
-  return !isV2(env) || (env as SpecEnv | null | undefined)?.smdTypography === true;
+  return (env as SpecEnv | null | undefined)?.smdTypography === true;
 }
 
 type Linkify = MarkdownIt['linkify'];
-/** The instance fields the rules switch (markdown-it types `linkify` read-only). */
 type Switchable = { options: MarkdownIt['options']; linkify: Linkify };
 
-/** The instance's own settings while a v2 render runs the core linkify and typographer rules. */
 const saved = new WeakMap<StateCore, { typographer: boolean | undefined; linkify: Linkify }>();
 
-/** Add the rules that read v2 documents' text with spec v2's typography and links. */
+/** Add the rules that read documents' text with spec v2 typography and GFM autolink literals. */
 export function addTextRules(md: MarkdownIt): void {
   md.core.ruler.before('linkify', 'smd_text_rules', (state) => {
-    if (!isV2(state.env)) return;
     const m = state.md as unknown as Switchable;
     saved.set(state, { typographer: m.options.typographer, linkify: m.linkify });
     if (!typographyOn(state.env)) m.options.typographer = false;

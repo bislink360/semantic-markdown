@@ -1,5 +1,6 @@
 import { displayMathOpener } from './containers';
 import { parseFrontMatter } from './frontmatter';
+import { SmdLineScanner } from './scanBlocks';
 import { specVersion, type SpecVersion } from './specVersion';
 import { maskCodeSpans } from './codeSpans';
 
@@ -40,7 +41,6 @@ export interface DocumentFootnotes {
 // Also inside block quotes: `> [^1]: …`.
 const DEFINITION = /^((?:\s{0,3}>)*\s{0,3})\[\^([^\]\s]+)\]:/;
 const REFERENCE = /\[\^([^\]\s]+)\]/g;
-const FENCE = /^\s*(`{3,}|~{3,})/;
 
 /** Labels match case-insensitively, folded as markdown-it folds link labels. */
 export const normalizeFootnoteLabel = (label: string): string => label.toLowerCase().toUpperCase();
@@ -49,22 +49,23 @@ export function findFootnotes(text: string): DocumentFootnotes {
   const lines = text.split(/\r?\n/);
   const definitions: FootnoteDefinition[] = [];
   const references: FootnoteReference[] = [];
-  let fence: string | null = null;
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
+  const scanner = new SmdLineScanner();
+  let defEnd = -1;
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
-    const mark = FENCE.exec(lines[i]);
-    if (fence) {
-      if (mark && closesFence(lines[i], mark[1], fence)) fence = null;
-      continue;
-    }
-    if (mark) { fence = mark[1]; continue; }
-    const line = maskCodeSpans(lines[i]);
+    const raw = lines[i];
+    // Inside a footnote definition, 4-space continuation indent is the block's own indent, so fences indented 4 spaces open normally.
+    const scanLine = i <= defEnd && raw.startsWith('    ') ? raw.slice(4) : raw;
+    if (scanner.step(scanLine, i).inCode) continue;
+    const line = maskCodeSpans(raw);
     const def = DEFINITION.exec(line);
     if (def) {
       const column = def[1].length + 2;
+      const endLine = definitionEnd(lines, i, spec);
+      if (endLine > defEnd) defEnd = endLine;
       definitions.push({
-        label: normalizeFootnoteLabel(def[2]), raw: def[2], line: i, endLine: definitionEnd(lines, i, spec), column, endColumn: column + def[2].length,
+        label: normalizeFootnoteLabel(def[2]), raw: def[2], line: i, endLine, column, endColumn: column + def[2].length,
       });
     }
     references.push(...referencesIn(line, i, def ? def[0].length : 0));
@@ -85,10 +86,6 @@ function referencesIn(line: string, at: number, from: number): FootnoteReference
   return found;
 }
 
-function closesFence(line: string, mark: string, fence: string): boolean {
-  return mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim();
-}
-
 /** A line that starts another block, so it ends a definition instead of continuing its text. */
 const BLOCK_START = [
   /^\s{0,3}#{1,6}(\s|$)/, /^\s{0,3}>/, /^\s{0,3}(`{3,}|~{3,})/, /^\s{0,3}:{3,}/, /^\s{0,3}\$\$/, /^\s{0,3}([-*+]|1[.)])\s/, DEFINITION,
@@ -98,7 +95,7 @@ const MATH_START = /^\s{0,3}\$\$/;
 
 /** Whether a line starts another block (BLOCK_START); in spec v2 a `$$` line does only when display math opens on it. */
 function startsBlock(line: string, spec: SpecVersion): boolean {
-  if (spec === 2 && MATH_START.test(line)) return displayMathOpener(line.trim(), spec) !== null;
+  if (spec === 2 && MATH_START.test(line)) return displayMathOpener(line.trim()) !== null;
   return BLOCK_START.some((re) => re.test(line));
 }
 

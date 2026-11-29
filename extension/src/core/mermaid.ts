@@ -1,4 +1,5 @@
 import { parseFrontMatter } from './frontmatter';
+import { scanBlocks } from './scanBlocks';
 import { MERMAID_TYPES } from './spec';
 import { applyRuleSettings, applySuppressions, type RuleSettings } from './rules';
 import type { Diagnostic } from './validate';
@@ -15,6 +16,11 @@ export interface MermaidBlock {
   source: string;
 }
 
+/** Fast check for whether a document contains any fenced `mermaid` diagram block. */
+export function hasMermaidFence(text: string): boolean {
+  return /^\s{0,3}(?:`{3,}|~{3,})\s*mermaid\b/im.test(text);
+}
+
 /**
  * ```mermaid blocks whose diagram type is known. Empty blocks and unknown types are left out,
  * since `validateSmd` already reports them as `mermaid/empty` and `mermaid/type`.
@@ -22,18 +28,13 @@ export interface MermaidBlock {
 export function mermaidBlocks(text: string): MermaidBlock[] {
   const lines = text.split(/\r?\n/);
   const blocks: MermaidBlock[] = [];
-  let fence: { char: string; len: number; mermaid: boolean; line: number; content: string[] } | null = null;
-  for (let i = parseFrontMatter(text).bodyStartLine; i < lines.length; i++) {
-    const raw = lines[i];
-    if (fence) {
-      const close = new RegExp(`^\\s{0,3}${fence.char === '`' ? '`' : '~'}{${fence.len},}\\s*$`);
-      if (!close.test(raw)) { fence.content.push(raw); continue; }
-      if (fence.mermaid && hasKnownType(fence.content)) blocks.push({ line: fence.line + 1, source: fence.content.join('\n') });
-      fence = null;
-      continue;
-    }
-    const open = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(raw);
-    if (open) fence = { char: open[1][0], len: open[1].length, mermaid: open[2].toLowerCase() === 'mermaid', line: i, content: [] };
+  const { codeFences } = scanBlocks(lines, parseFrontMatter(text).bodyStartLine);
+  for (const f of codeFences) {
+    if (!f.closed) continue;
+    const lang = f.info.split(/\s/)[0]?.toLowerCase();
+    if (lang !== 'mermaid') continue;
+    const content = lines.slice(f.start + 1, f.end - 1);
+    if (hasKnownType(content)) blocks.push({ line: f.start + 1, source: content.join('\n') });
   }
   return blocks;
 }

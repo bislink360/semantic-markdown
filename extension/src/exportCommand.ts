@@ -1,13 +1,13 @@
 import * as path from 'node:path';
-import {
-  notionRequests, renderPage, smdToConfluence, smdToMarkdown, smdToNotion, suggest, type ExportOptions,
-} from './core';
-import { smdToPandocHtml } from './core/pandoc';
+import { suggest } from './core';
 import { SUPPORTED_LANGUAGES } from './core/i18n';
+import { exportDocumentText, type TextExportFormat } from './services/export';
+import { parseLang } from './cli/options';
+import type { Args } from './cliOptions';
 import { exportPdf, loadPdfEngine, PdfError, pdfOptions, pdfPath } from './pdf';
 import { chooseDocxEngine, DocxError, docxPath, exportBuiltinDocx, exportDocx } from './docx';
 import { read, readerFor } from './workspace';
-import { fail, langOption, LANG_USAGE, requireFile, write } from './cliIo';
+import { fail, requireFile, write } from './cliIo';
 
 /**
  * `smd export <file> --to <format>`: every single-document export of the CLI behind one command. The older
@@ -17,7 +17,7 @@ import { fail, langOption, LANG_USAGE, requireFile, write } from './cliIo';
  */
 
 /** The parsed command line, as cli.ts's parseArgs makes it. */
-export interface ExportArgs { positional: string[]; flags: Set<string>; values: Map<string, string[]> }
+export type ExportArgs = Pick<Args, 'positional' | 'flags' | 'values'>;
 
 type Run = (args: ExportArgs) => number | Promise<number>;
 
@@ -42,27 +42,31 @@ const today = (args: ExportArgs) => option(args, '--today');
 /** `--to html`, `smd render`: the standalone page. */
 function html(args: ExportArgs): number {
   const file = requireFile(args.positional[0]);
-  const lang = langOption(option(args, '--lang'));
-  if (lang === null) return fail(LANG_USAGE);
-  return write(option(args, '-o'), renderPage(read(file), { readFile: readerFor(file), file, lang, comments: comments(args), contentPolicy: contentPolicy(args), today: today(args) }));
+  const lang = parseLang(option(args, '--lang'));
+  if (lang.kind === 'invalid') return fail(lang.message);
+  return write(option(args, '-o'), exportDocumentText('html', read(file), {
+    readFile: readerFor(file), file, lang: lang.kind === 'ok' ? lang.value : undefined, comments: comments(args), contentPolicy: contentPolicy(args), today: today(args),
+  }));
 }
 
 /** `--to md`, `smd to-md`: plain GitHub-flavored Markdown. */
 function markdown(args: ExportArgs): number {
-  return write(option(args, '-o'), smdToMarkdown(read(requireFile(args.positional[0])), { readFile: readerFor(args.positional[0]), file: args.positional[0], comments: comments(args) }));
+  const file = requireFile(args.positional[0]);
+  return write(option(args, '-o'), exportDocumentText('md', read(file), { readFile: readerFor(file), file, comments: comments(args) }));
 }
 
 /** `--to pdf`, `smd pdf`: render the page and print it with a headless browser (pdf.ts); exit 2 when there is none. */
 async function pdf(args: ExportArgs): Promise<number> {
   const file = requireFile(args.positional[0]);
   try {
-    const options = pdfOptions(option(args, '--format'), args.flags.has('--landscape'));
+    const options = { ...pdfOptions(option(args, '--format'), args.flags.has('--landscape')), offline: args.flags.has('--offline') };
     const engine = loadPdfEngine({ browser: option(args, '--browser') });
     const out = option(args, '-o') ?? pdfPath(file);
-    const lang = langOption(option(args, '--lang'));
-    if (lang === null) return fail(LANG_USAGE);
+    const lang = parseLang(option(args, '--lang'));
+    if (lang.kind === 'invalid') return fail(lang.message);
+    const langVal = lang.kind === 'ok' ? lang.value : undefined;
     const text = read(file);
-    const page = (nonce: string) => renderPage(text, { readFile: readerFor(file), file, lang, comments: comments(args), today: today(args), nonce });
+    const page = (nonce: string) => exportDocumentText('html', text, { readFile: readerFor(file), file, lang: langVal, comments: comments(args), today: today(args), nonce });
     await exportPdf(file, page, out, options, { engine, warn: (message) => console.error(message) });
     console.error(`Wrote ${out} (printed with ${engine.name})`);
     return 0;
@@ -79,22 +83,23 @@ async function pdf(args: ExportArgs): Promise<number> {
  */
 async function docx(args: ExportArgs): Promise<number> {
   const file = requireFile(args.positional[0]);
-  const lang = langOption(option(args, '--lang'));
-  if (lang === null) return fail(LANG_USAGE);
+  const lang = parseLang(option(args, '--lang'));
+  if (lang.kind === 'invalid') return fail(lang.message);
+  const langVal = lang.kind === 'ok' ? lang.value : undefined;
   const text = read(file);
-  if (args.flags.has('--html-only')) return write(option(args, '-o'), smdToPandocHtml(text, { readFile: readerFor(file), file, lang, comments: comments(args) }));
+  if (args.flags.has('--html-only')) return write(option(args, '-o'), exportDocumentText('pandoc-html', text, { readFile: readerFor(file), file, lang: langVal, comments: comments(args) }));
   const out = option(args, '-o') ?? docxPath(file);
   const resourcePath = path.dirname(path.resolve(file));
   const referenceDoc = option(args, '--reference-doc');
   try {
     const engine = chooseDocxEngine({ explicit: option(args, '--pandoc'), engine: option(args, '--engine') });
     if (engine.name === 'builtin') {
-      const warnings = exportBuiltinDocx(text, { out, resourcePath, referenceDoc, readFile: readerFor(file), file, lang, comments: comments(args) });
+      const warnings = exportBuiltinDocx(text, { out, resourcePath, referenceDoc, readFile: readerFor(file), file, lang: langVal, comments: comments(args) });
       for (const warning of warnings) console.error(warning);
       console.error(`Wrote ${out} (written by the built-in writer)`);
       return 0;
     }
-    const page = smdToPandocHtml(text, { readFile: readerFor(file), file, lang, comments: comments(args) });
+    const page = exportDocumentText('pandoc-html', text, { readFile: readerFor(file), file, lang: langVal, comments: comments(args) });
     const warnings = await exportDocx(engine.pandoc, page, { out, resourcePath, referenceDoc });
     if (warnings) console.error(warnings);
     console.error(`Wrote ${out} (converted with ${engine.pandoc})`);
@@ -107,12 +112,14 @@ async function docx(args: ExportArgs): Promise<number> {
 }
 
 /** `--to confluence|notion`: a page in a wiki's own format, to -o or stdout. */
-function wiki(exporter: (text: string, options: ExportOptions) => string): Run {
+function wiki(format: TextExportFormat): Run {
   return (args) => {
-    const lang = langOption(option(args, '--lang'));
-    if (lang === null) return fail(LANG_USAGE);
+    const lang = parseLang(option(args, '--lang'));
+    if (lang.kind === 'invalid') return fail(lang.message);
     const source = requireFile(args.positional[0]);
-    return write(option(args, '-o'), exporter(read(source), { readFile: readerFor(source), file: source, lang, comments: comments(args) }));
+    return write(option(args, '-o'), exportDocumentText(format, read(source), {
+      readFile: readerFor(source), file: source, lang: lang.kind === 'ok' ? lang.value : undefined, comments: comments(args),
+    }));
   };
 }
 
@@ -121,8 +128,8 @@ const FORMATS: readonly ExportFormat[] = [
   { name: 'md', extension: '.md', run: markdown },
   { name: 'pdf', extension: '.pdf', run: pdf },
   { name: 'docx', extension: '.docx', run: docx },
-  { name: 'confluence', run: wiki(smdToConfluence) },
-  { name: 'notion', run: wiki((text, options) => `${JSON.stringify(notionRequests(smdToNotion(text, options)), null, 2)}\n`) },
+  { name: 'confluence', run: wiki('confluence') },
+  { name: 'notion', run: wiki('notion') },
 ];
 
 /** The formats of `smd export --to`, in the order the help lists them. */
@@ -160,6 +167,7 @@ export const EXPORT_HELP = `  smd export <file.smd> --to <format> [-o <file>] [-
                   Chrome, Microsoft Edge, Chromium or Brave. Without any, use
                   smd export <file.smd> --to html -o page.html and the browser's Print → Save as PDF.
                   --browser  a Chromium-based browser's executable (Chrome, Edge, Chromium, Brave)
+                  --offline  block outbound http/https requests while printing (local files remain confined to the document's folder)
       docx        [--engine builtin|pandoc] [--pandoc <path>] [--reference-doc <file.docx>] [--html-only]
                   Word document (opens in Word, LibreOffice, Pages and Google Docs). Converted by Pandoc 3 when
                   it is at --pandoc, the SMD_PANDOC environment variable or on the PATH; else written by smd's

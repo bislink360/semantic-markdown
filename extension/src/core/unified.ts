@@ -98,8 +98,8 @@ function fileText(value: unknown): string {
 }
 
 function renderOptions(file: SmdVFile, options: SmdPluginOptions): RenderOptions {
-  const { allowHtml, agentBlocks, today, readFile, spec } = options;
-  return { allowHtml, agentBlocks, today, spec, readFile: readFile && ((path: string) => readFile(path, file)) };
+  const { allowHtml, agentBlocks, today, readFile } = options;
+  return { allowHtml, agentBlocks, today, readFile: readFile && ((path: string) => readFile(path, file)) };
 }
 
 function hostFrontMatter(file: SmdVFile, options: SmdPluginOptions): Record<string, unknown> {

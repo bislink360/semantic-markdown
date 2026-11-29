@@ -4,6 +4,7 @@ import type { FollowManifest } from './read';
 import type { ConstraintView } from './constraints';
 import type { Section } from './sections';
 import { accountBlocks, type BlockAccount } from './accounting';
+import { todayOf } from './clock';
 import { htmlCommentLines } from './parse';
 import { sha256Hex } from './sha256';
 import type { TaskViewReport } from './taskViews';
@@ -240,7 +241,7 @@ export function provenanceManifest(input: ManifestInput): Provenance {
         content === undefined ? { path, sha256: null, status: 'unavailable' } : { path, sha256: sha256Hex(content), status: 'read' })),
     },
     settings,
-    effectiveDate: input.settings.today ?? new Date().toISOString().slice(0, 10),
+    effectiveDate: todayOf(input.settings),
     digests: { settings: sha256Hex(canonicalJson(settings)), output: sha256Hex(result.text) },
     selection: input.resolved && {
       queries: input.resolved.map((r) => r.query),

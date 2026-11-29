@@ -57,6 +57,11 @@
       "import": "./dist/index.mjs",
       "require": "./dist/index.cjs"
     },
+    "./experimental": {
+      "types": "./dist/types/experimental.d.ts",
+      "import": "./dist/experimental.mjs",
+      "require": "./dist/experimental.cjs"
+    },
     "./markdown-it": {
       "types": "./dist/types/markdownIt.d.ts",
       "import": "./dist/markdown-it.mjs",

@@ -1,4 +1,6 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isInside } from './workspace';
 
 /**
  * Editing helpers without VS Code dependencies, so they can be unit tested: list continuation on
@@ -100,10 +102,29 @@ export function uniqueFileName(base: string, ext: string, taken: (name: string) 
 
 /**
  * The folder images are saved to: `folder` (e.g. `docs/images`) inside the workspace folder, or next
- * to the document when it isn't in a workspace.
+ * to the document when it isn't in a workspace. Paths that escape the root (including via symlinks)
+ * fall back to `docs/images` inside the root so workspace settings cannot write outside it.
  */
 export function imageFolder(documentPath: string, workspaceRoot: string | undefined, folder: string): string {
-  return path.resolve(workspaceRoot ?? path.dirname(documentPath), folder);
+  const root = path.resolve(workspaceRoot ?? path.dirname(documentPath));
+  const fallback = path.join(root, 'docs', 'images');
+  const resolved = path.resolve(root, folder);
+  if (!isInside(root, resolved)) return fallback;
+  if (!fs.existsSync(root)) return resolved;
+  let realRoot: string;
+  try { realRoot = fs.realpathSync.native(root); } catch { return fallback; }
+  // Check existing ancestors inside `root` so a symlink inside the workspace cannot escape it.
+  for (let probe = resolved; probe !== root && isInside(root, probe); probe = path.dirname(probe)) {
+    if (fs.existsSync(probe)) {
+      try {
+        if (!isInside(realRoot, fs.realpathSync.native(probe))) return fallback;
+      } catch {
+        return fallback;
+      }
+      break;
+    }
+  }
+  return resolved;
 }
 
 /** A Markdown image for `imagePath`, linked relative to the document, with alt text from the file name. */

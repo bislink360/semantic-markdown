@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Einführung des neuen Bezahlvorgangs
 summary: Exercises the 1.6 localized labels (lang in the front matter) so later releases are compared against them.
 status: review

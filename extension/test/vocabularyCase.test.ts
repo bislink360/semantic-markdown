@@ -14,7 +14,7 @@ const codes = (text: string) => validateSmd(text, { today: '2026-10-15' }).map((
 
 test('case: directive and front matter values are matched in any case', () => {
   assert.deepEqual(codes(':metric[4%]{label=x trend=Up good=DOWN}'), []);
-  assert.deepEqual(codes('---\nsmd: 1\nstatus: Draft\naudience: Both\ntheme: Dark\n---\n'), []);
+  assert.deepEqual(codes('---\nsmd: 2\nstatus: Draft\naudience: Both\ntheme: Dark\n---\n'), []);
   assert.ok(codes(':metric[4%]{label=x trend=sideways}').includes('attrs/value'), 'other values are still errors');
   assert.ok(codes('---\nsmd: 1\naudience: everyone\n---\n').includes('frontmatter/audience'));
   const doc = corpus('vocabulary-case.smd');

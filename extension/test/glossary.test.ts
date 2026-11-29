@@ -28,7 +28,7 @@ test('glossary: the block renders as a definition list with an optional title', 
   assert.equal(html, '<div class="smd-glossary" data-line="0"><div class="smd-glossary-title">Terms</div>\n'
     + '<dl class="smd-glossary-list" data-line="1">\n'
     + '<dt id="term-api" data-line="1"><dfn>API</dfn></dt>\n<dd data-line="1">Application <em>Programming</em> Interface</dd>\n'
-    + '<dt id="term-slo" data-line="2"><dfn>SLO</dfn></dt>\n<dd data-line="2">Service level “objective”</dd>\n'
+    + '<dt id="term-slo" data-line="2"><dfn>SLO</dfn></dt>\n<dd data-line="2">Service level &quot;objective&quot;</dd>\n'
     + '<dt id="term-error-budget" data-line="3"><dfn>Error budget</dfn></dt>\n<dd data-line="3">How much unreliability is allowed.\nIt is spent by failures.</dd>\n'
     + '</dl>\n</div>\n');
   assert.match(body(renderSmd(':::glossary\n- **A**: b\n:::\n').html), /^<div class="smd-glossary" data-line="0">\n<dl/);
@@ -37,7 +37,7 @@ test('glossary: the block renders as a definition list with an optional title', 
 test('glossary: the first use of each term per section links to its definition, with the definition as a tooltip', () => {
   const html = renderSmd(`The API and the API.\n\nThe SLO, an error budget.\n\n## Next\n\nError budget, API.\n\n${GLOSSARY}\n`).html;
   assert.match(html, new RegExp(`<p data-line="0">The ${API} and the API\\.</p>`));
-  assert.match(html, /<p data-line="2">The <a class="smd-term" href="#term-slo"><abbr title="Service level “objective”">SLO<\/abbr><\/a>, an <a class="smd-term" href="#term-error-budget" title="How much unreliability is allowed\. It is spent by failures\.">error budget<\/a>\.<\/p>/);
+  assert.match(html, /<p data-line="2">The <a class="smd-term" href="#term-slo"><abbr title="Service level &quot;objective&quot;">SLO<\/abbr><\/a>, an <a class="smd-term" href="#term-error-budget" title="How much unreliability is allowed\. It is spent by failures\.">error budget<\/a>\.<\/p>/);
   assert.match(html, new RegExp(`<p data-line="6"><a class="smd-term" href="#term-error-budget" title="[^"]*">Error budget</a>, ${API}\\.</p>`));
   assert.match(html, /<h2 id="next" data-line="4">Next<\/h2>/);
 });

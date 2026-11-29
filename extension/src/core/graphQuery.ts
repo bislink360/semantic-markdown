@@ -1,4 +1,5 @@
-import { estimateTokens } from './agentView';
+import { todayOf } from './clock';
+import { estimateTokens } from './inlineText';
 import {
   DocumentGraph, edgeTypes, followEdges, mandatoryClosure, MANDATORY_EDGES, nodeKey, normalizePath, CLOSURE_LIMITS,
   type ClosureBlock, type DocumentRead, type EdgeDirection, type GraphDocument, type GraphEdge, type GraphNode, type Neighbor, type Unsatisfied,
@@ -79,7 +80,7 @@ export function queryDocuments(documents: readonly GraphDocument[], selector: st
   const follow = options.follow === undefined ? null : edgeTypes(options.follow);
   const direction = options.direction ?? 'out';
   const depth = Math.min(3, Math.max(1, Math.trunc(options.depth ?? 1)));
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = todayOf(options);
   const docs = documents.map((d) => ({ path: d.path, text: d.text }));
   const viewOptions = { brief: options.brief, lineRefs: options.lineRefs, today };
   const forAgents = !!options.forAgents;

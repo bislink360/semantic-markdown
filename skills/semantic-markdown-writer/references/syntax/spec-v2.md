@@ -4,7 +4,7 @@ Part of the syntax reference (`../syntax.md` lists the topics).
 
 ## Spec versions
 
-`smd` selects the rules a document is read with. Write `smd: 2` in a new document. It shows text as written: no curly quotes or dashes unless `typography: true`, and only `https://…`, `www.…` and e-mail addresses become links (a bare `example.com` is text). A heading's trailing `{word}` is heading text, any `:name[…]` is a directive (write `\:name[…]` to keep the text as written), and `\\` in a quoted attribute value is one backslash. A document with `smd: 1` or no `smd` key keeps the v1 rules, so keep an existing document's value when you edit it; `smd migrate <file> --to 2` moves it to spec v2 and keeps what it shows (`--dry-run` reports the plan first).
+Every document is read with the spec v2 rules; write `smd: 2` in front matter. Text shows as written: no curly quotes or dashes unless `typography: true`, and only `https://…`, `www.…` and e-mail addresses become links (a bare `example.com` is text). A heading's trailing `{word}` is heading text, any `:name[…]` is a directive (write `\:name[…]` to keep literal text), and `\\` in a quoted attribute value is one backslash.
 
 ## Errors in every document
 

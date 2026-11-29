@@ -13,16 +13,12 @@
  * `additionalProperties: false`). Tools marked `hidden` can be called but are left out of tools/list.
  */
 
+import { JSONRPC_ERRORS } from './jsonrpc';
+
+export { JSONRPC_ERRORS };
+
 /** Protocol versions this server speaks, newest first. */
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-
-export const JSONRPC_ERRORS = {
-  parseError: -32700,
-  invalidRequest: -32600,
-  methodNotFound: -32601,
-  invalidParams: -32602,
-  internalError: -32603,
-} as const;
 
 export interface JsonSchemaProperty {
   type: 'string' | 'boolean' | 'array' | 'integer';
@@ -184,7 +180,7 @@ export function checkArguments(schema: ToolInputSchema, args: Record<string, unk
   const missing = (schema.required ?? []).find((key) => args[key] === undefined);
   if (missing) return `"${missing}" is required.`;
   for (const [key, value] of Object.entries(args)) {
-    const property = schema.properties[key];
+    const property = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
     if (!property) {
       if (schema.additionalProperties === false) return `unknown argument "${key}". Expected: ${Object.keys(schema.properties).join(', ')}.`;
       continue;

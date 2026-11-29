@@ -1,21 +1,26 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkMermaid, formatSmd, parseSmd, renderPage, validateSmd, type Diagnostic, type ValidateOptions } from './core';
-import { encodeAnchor, headingAt, linksToAnchor, renameHeading } from './core/anchors';
-import { anchorNames, anchorOrAliasLine } from './core/headingAliases';
-import {
-  idDefinitionLines, idReferences, idUseAt, idUses as idUsesOf, namingUses, renameIdEdits, useTarget, type IdDocument, type IdTargetRef, type IdUse,
-} from './core/idRefs';
+import { parseSmd, renderPage, type Diagnostic, type ValidateOptions } from './core';
+import { anchorOrAliasLine } from './core/headingAliases';
+import { idDefinitionLines, idUseAt, idUses as idUsesOf, type IdDocument } from './core/idRefs';
 import { isDocumentPath, linkAt, splitTarget } from './core/links';
 import type { MermaidParse } from './core/mermaid';
 import { documentSymbols, fuzzyMatch, type SmdSymbol } from './core/symbols';
 import { loadRuleConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
-import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './lspAssist';
+import { validateDocumentProgressive } from './services/validation';
+import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './editor/assist';
+import { formatDocumentEdit } from './editor/formatting';
+import {
+  computeRenameEdits, findReferences, hasNavigationTarget, prepareRenameTarget, RENAME_USAGE,
+  type EditorWorkspace,
+} from './editor/navigation';
 import { chooseEncoding, TextDocument, TextDocuments, type Position, type PositionEncoding, type Range } from './lspDocuments';
+import { withStderrConsole } from './jsonrpc';
 import { frame, isObject, LspEndpoint, LspError, LSP_ERRORS, serveStream, type LspMessage } from './lspProtocol';
-import { collect, readerFor } from './workspace';
+import { collect, existsFrom, isInside, readerFor } from './workspace';
 
 /**
  * `smd lsp` (also `smd-language-server`): the editor features of the VS Code extension as a Language
@@ -53,10 +58,6 @@ interface TextDocumentParams { textDocument: { uri: string }; position: Position
 
 /** A document of the workspace for find references and rename: its URI and text, by its key (see pathKey). */
 interface WorkspaceText { uri: string; text: string }
-/** What the cursor names for find references and rename: a block id (semantic tags R18) or a heading. */
-type RenameTarget =
-  | { kind: 'id'; target: IdTargetRef; use: IdUse; self: string }
-  | { kind: 'heading'; target: IdTargetRef; line: number; start: number; end: number; text: string };
 interface Validation { version: number; diagnostics: Diagnostic[] }
 
 export class SmdLanguageServer {
@@ -68,6 +69,8 @@ export class SmdLanguageServer {
   private readonly validations = new Map<string, Validation>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly symbolCache = new Map<string, { mtime: number; symbols: SmdSymbol[] }>();
+  private readonly configCache = new Map<string, { config: ReturnType<typeof loadRuleConfig>; mtime: number }>();
+  private lastWorkspaceScan: { key: string; at: number; docs: Map<string, WorkspaceText> } | undefined;
   private readonly reportedConfigs = new Set<string>();
   private readonly log: (message: string) => void;
   private readonly mermaid: MermaidParse | undefined;
@@ -170,24 +173,56 @@ export class SmdLanguageServer {
     this.timers.delete(document.uri);
     const file = filePath(document.uri);
     const options = this.validateOptions(file);
-    const found = validateSmd(document.text, options);
-    this.publish(document, found);
-    if (!this.mermaid || !/^\s{0,3}(```|~~~)\s*mermaid/im.test(document.text)) return;
-    checkMermaid(document.text, this.mermaid, options.rules).then((diagrams) => {
-      if (diagrams.length && this.documents.get(document.uri) === document) this.publish(document, [...found, ...diagrams]);
-    }).catch((e: Error) => this.log(`[smd lsp] Mermaid check failed: ${e.stack ?? e}`));
+    void validateDocumentProgressive(
+      document.text,
+      { ...options, parse: this.mermaid },
+      (found) => this.publish(document, found),
+      (e) => this.log(`[smd lsp] Mermaid check failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`),
+    ).then((result) => {
+      if (result.mermaid.length && this.documents.get(document.uri) === document) this.publish(document, result.all);
+    });
+  }
+
+  private cachedRuleConfig(file: string): ReturnType<typeof loadRuleConfig> {
+    const dir = path.dirname(path.resolve(file));
+    const cached = this.configCache.get(dir);
+    if (cached) {
+      const cfgFile = cached.config.file;
+      if (cfgFile) {
+        try {
+          if (fs.statSync(cfgFile).mtimeMs === cached.mtime) return cached.config;
+        } catch {
+          // Config file removed; reload below.
+        }
+      } else {
+        // No config existed in this dir tree on last check; verify neither config name appeared in `dir`.
+        if (!fs.existsSync(path.join(dir, 'smd.config.json')) && !fs.existsSync(path.join(dir, '.smdrc'))) {
+          return cached.config;
+        }
+      }
+    }
+    const config = loadRuleConfig(file);
+    let mtime = -1;
+    if (config.file) {
+      try { mtime = fs.statSync(config.file).mtimeMs; } catch { mtime = -1; }
+    }
+    if (this.configCache.size >= 64) {
+      const oldest = this.configCache.keys().next().value;
+      if (oldest !== undefined) this.configCache.delete(oldest);
+    }
+    this.configCache.set(dir, { config, mtime });
+    return config;
   }
 
   private validateOptions(file: string | undefined): ValidateOptions {
     if (!file) return { today: this.options.today };
-    const dir = path.dirname(file);
-    const config = loadRuleConfig(file);
+    const config = this.cachedRuleConfig(file);
     const problems = config.file && config.problems.length ? `${config.file}: ${config.problems.join('; ')}` : '';
     if (problems && !this.reportedConfigs.has(problems)) {
       this.reportedConfigs.add(problems);
       this.log(`[smd lsp] config problems in ${problems}`);
     }
-    return { fileExists: (rel) => fs.existsSync(path.resolve(dir, rel)), readFile: this.reader(file), rules: config.rules, today: this.options.today };
+    return { fileExists: existsFrom(file, this.allowedRoots(file)), readFile: this.reader(file), rules: config.rules, today: this.options.today };
   }
 
   private publish(document: TextDocument, diagnostics: Diagnostic[]): void {
@@ -311,10 +346,10 @@ export class SmdLanguageServer {
     const file = filePath(document.uri);
     if (!file) return null;
     const target = path.resolve(path.dirname(file), linkPath);
-    if (!fs.existsSync(target)) return null;
+    if (!this.isAllowedPath(target, file) || !fs.existsSync(target)) return null;
     const uri = this.uriOf(target);
     if (!anchor || !isDocumentPath(linkPath)) return location(uri, 0);
-    const text = this.readText(target);
+    const text = this.readText(target, file);
     return location(uri, (text === undefined ? undefined : anchorOrAliasLine(text, anchor)) ?? 0);
   }
 
@@ -328,7 +363,7 @@ export class SmdLanguageServer {
       const file = filePath(document.uri);
       if (!file) return null;
       const target = path.resolve(path.dirname(file), use.path);
-      text = this.readText(target);
+      text = this.readText(target, file);
       uri = this.uriOf(target);
     }
     const lines = text === undefined ? [] : idDefinitionLines(text, use.id);
@@ -338,102 +373,64 @@ export class SmdLanguageServer {
 
   // Find references and rename: block ids and headings, across the workspace
 
+  private workspaceTextsFor(document: TextDocument, reuse: boolean): Map<string, WorkspaceText> {
+    const key = `${document.uri}@${document.version}`;
+    if (reuse && this.lastWorkspaceScan && this.lastWorkspaceScan.key === key && Date.now() - this.lastWorkspaceScan.at < 5_000) {
+      return this.lastWorkspaceScan.docs;
+    }
+    const docs = this.workspaceTexts(document);
+    this.lastWorkspaceScan = { key, at: Date.now(), docs };
+    return docs;
+  }
+
+  private editorWorkspace(docs: Map<string, WorkspaceText>): EditorWorkspace {
+    return { docs: this.idDocuments(docs), resolve: this.resolver(docs) };
+  }
+
   private references(params: TextDocumentParams & { context?: { includeDeclaration?: boolean } }) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
+    if (!hasNavigationTarget(document.text, line, column)) return null;
     const docs = this.workspaceTexts(document);
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) return null;
     const declaration = params.context?.includeDeclaration !== false;
-    const target = docs.get(found.target.key);
-    const locations: Array<{ uri: string; range: Range }> = [];
-    if (found.kind === 'heading' && declaration) {
-      locations.push({ uri: document.uri, range: document.range(line, found.start, found.end) });
-    }
-    // Links to a heading by its GitHub id (`#foo_bar` for `#foobar`) are references too.
-    const names = target ? anchorNames(target.text, found.target.id) : [found.target.id];
-    for (const id of names) {
-      for (const { key, use } of idReferences(this.idDocuments(docs), { key: found.target.key, id }, this.resolver(docs), declaration && found.kind === 'id')) {
-        const doc = docs.get(key);
-        if (doc) locations.push({ uri: doc.uri, range: this.textDocument(doc).range(use.line, use.column, use.endColumn) });
-      }
-    }
-    return locations;
+    const found = findReferences(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column, declaration);
+    return found.flatMap((loc) => {
+      const doc = docs.get(loc.key);
+      return doc ? [{ uri: doc.uri, range: this.textDocument(doc).range(loc.line, loc.start, loc.end) }] : [];
+    });
   }
 
   private prepareRename(params: TextDocumentParams) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document) return null;
     const { line, column } = document.locate(params.position);
-    const docs = this.workspaceTexts(document);
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) return null;
-    if (found.kind === 'heading') return { range: document.range(line, found.start, found.end), placeholder: found.text };
-    // Refused up front (a heading's id from its text, an id two blocks give, an unknown id), with the reason.
-    const check = renameIdEdits(this.idDocuments(docs), found.target, found.use.id, this.resolver(docs), { key: found.self, line, column });
-    if ('error' in check) throw new LspError(LSP_ERRORS.requestFailed, check.error);
-    return { range: document.range(found.use.line, found.use.column, found.use.endColumn), placeholder: found.use.id };
+    if (!hasNavigationTarget(document.text, line, column)) return null;
+    const docs = this.workspaceTextsFor(document, false);
+    const prepared = prepareRenameTarget(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column);
+    if (prepared.kind === 'none') return null;
+    if (prepared.kind === 'error') throw new LspError(LSP_ERRORS.requestFailed, prepared.error);
+    return { range: document.range(prepared.range.line, prepared.range.start, prepared.range.end), placeholder: prepared.placeholder };
   }
 
   private rename(params: TextDocumentParams & { newName: string }) {
     const document = this.documents.get(params.textDocument.uri);
     if (!document || typeof params.newName !== 'string') return null;
     const { line, column } = document.locate(params.position);
-    const docs = this.workspaceTexts(document);
-    const found = this.renameTarget(document, line, column, docs);
-    if (!found) throw new LspError(LSP_ERRORS.requestFailed, 'Rename a heading, or a block id ({#R1}, verifies=R1, :ref[R1]), to update every reference to it.');
+    if (!hasNavigationTarget(document.text, line, column)) {
+      throw new LspError(LSP_ERRORS.requestFailed, RENAME_USAGE);
+    }
+    const docs = this.workspaceTextsFor(document, true);
+    this.lastWorkspaceScan = undefined;
+    const computed = computeRenameEdits(this.editorWorkspace(docs), this.keyOf(document), document.text, line, column, params.newName);
+    if (computed.kind === 'error') throw new LspError(LSP_ERRORS.requestFailed, computed.error);
     const changes = new Map<string, Array<{ range: Range; newText: string }>>();
-    const add = (key: string, l: number, start: number, end: number, newText: string) => {
-      const doc = docs.get(key);
-      if (!doc) return;
-      changes.set(doc.uri, [...(changes.get(doc.uri) ?? []), { range: this.textDocument(doc).range(l, start, end), newText }]);
-    };
-    if (found.kind === 'heading') {
-      this.renameHeadingEdits(document, found, params.newName, docs, add);
-    } else {
-      const result = renameIdEdits(this.idDocuments(docs), found.target, params.newName.trim(), this.resolver(docs), { key: found.self, line, column });
-      if ('error' in result) throw new LspError(LSP_ERRORS.requestFailed, result.error);
-      for (const e of result.edits) add(e.key, e.line, e.column, e.endColumn, e.newText);
+    for (const e of computed.edits) {
+      const doc = docs.get(e.key);
+      if (!doc) continue;
+      changes.set(doc.uri, [...(changes.get(doc.uri) ?? []), { range: this.textDocument(doc).range(e.line, e.start, e.end), newText: e.newText }]);
     }
     return { changes: Object.fromEntries(changes) };
-  }
-
-  /** Renaming a heading: its text, then every link, id attribute, `:ref` and `:depends` that names an anchor it changes. */
-  private renameHeadingEdits(
-    document: TextDocument, heading: Extract<RenameTarget, { kind: 'heading' }>, newText: string, docs: Map<string, WorkspaceText>,
-    add: (key: string, line: number, start: number, end: number, newText: string) => void,
-  ): void {
-    const { line } = heading;
-    const renamed = renameHeading(document.text, line, newText);
-    if (!renamed) return;
-    const self = heading.target.key;
-    add(self, line, heading.start, heading.end, renamed.lineText.slice(heading.start, renamed.lineText.length - (document.lines[line].length - heading.end)));
-    const resolve = this.resolver(docs);
-    for (const [key, doc] of docs) {
-      const pointsAt = (p: string) => resolve(key, p) === self;
-      // A link or `:ref` inside the renamed heading text is replaced along with it.
-      const inHeading = (l: number, column: number) => key === self && l === line && column >= heading.start && column < heading.end;
-      for (const { from, to } of renamed.changes) {
-        for (const l of linksToAnchor(doc.text, from, pointsAt)) {
-          if (!inHeading(l.line, l.column)) add(key, l.line, l.column, l.endColumn, encodeAnchor(l.raw, to));
-        }
-        for (const u of namingUses(doc.text, from, pointsAt)) if (!inHeading(u.line, u.column)) add(key, u.line, u.column, u.endColumn, to);
-      }
-    }
-  }
-
-  /** The block id under the cursor (in an id attribute, `:ref`, `:depends`, a link or its `{#id}`), else the heading on the line. */
-  private renameTarget(document: TextDocument, line: number, column: number, docs: Map<string, WorkspaceText>): RenameTarget | undefined {
-    const self = this.keyOf(document);
-    const use = idUseAt(document.text, line, column);
-    if (use) {
-      const target = useTarget(self, use, this.resolver(docs));
-      return target ? { kind: 'id', target, use, self } : undefined;
-    }
-    const heading = headingAt(document.text, line);
-    if (!heading) return undefined;
-    return { kind: 'heading', target: { key: self, id: heading.slug }, line, start: heading.start, end: heading.end, text: heading.text };
   }
 
   /** The .smd files under the workspace folders and the open documents (with their unsaved text), by key. */
@@ -484,7 +481,14 @@ export class SmdLanguageServer {
 
   private formatting(params: { textDocument: { uri: string } }) {
     const document = this.documents.get(params.textDocument.uri);
-    return document ? formattingEdits(document, formatSmd(document.text)) : null;
+    if (!document) return null;
+    const edit = formatDocumentEdit(document.text);
+    if (!edit) return [];
+    const range = {
+      start: document.position(edit.startLine, 0),
+      end: document.position(edit.endLine, edit.endChar),
+    };
+    return [{ range, newText: edit.newText }];
   }
 
   /**
@@ -501,7 +505,11 @@ export class SmdLanguageServer {
     if (text === undefined) throw new LspError(LSP_ERRORS.invalidParams, `smd/renderHtml: ${uri} is not open and no text was sent`);
     const file = filePath(uri);
     const theme = params.theme === 'light' || params.theme === 'dark' ? params.theme : 'auto';
-    return { html: renderPage(text, { readFile: file ? this.reader(file) : undefined, ...(file ? { file } : {}), today: this.options.today, reviewBlocks: 'shown', contentPolicy: false }, theme) };
+    const nonce = randomBytes(18).toString('base64');
+    return {
+      html: renderPage(text, { readFile: file ? this.reader(file) : undefined, ...(file ? { file } : {}), today: this.options.today, reviewBlocks: 'shown', nonce }, theme),
+      nonce,
+    };
   }
 
   private assistEnv(document: TextDocument): AssistEnv {
@@ -509,21 +517,43 @@ export class SmdLanguageServer {
     if (!file) return {};
     const dir = path.dirname(file);
     return {
-      readDocument: (rel) => this.readText(path.resolve(dir, rel)),
-      listFolder: (rel) => listFolder(path.resolve(dir, rel), file),
+      readDocument: (rel) => this.readText(path.resolve(dir, rel), file),
+      listFolder: (rel) => {
+        const folder = path.resolve(dir, rel);
+        return this.isAllowedPath(folder, file) ? listFolder(folder, file) : [];
+      },
       readFile: this.reader(file),
     };
   }
 
-  /** Reader for code embeds: files in the document's folder or a workspace folder only. */
-  private reader(file: string): (rel: string) => string | undefined {
-    return readerFor(file, [path.dirname(file), ...this.roots]);
+  private allowedRoots(fromFile?: string): string[] {
+    return fromFile ? [path.dirname(path.resolve(fromFile)), ...this.roots] : [...this.roots];
   }
 
-  /** An open document's (possibly unsaved) text, or the file on disk. */
-  private readText(file: string): string | undefined {
+  private isAllowedPath(target: string, fromFile?: string): boolean {
+    const roots = this.allowedRoots(fromFile);
+    if (!roots.length) return false;
+    const resolved = path.resolve(target);
+    if (!roots.some((r) => isInside(r, resolved))) return false;
+    try {
+      const realTarget = fs.realpathSync.native(resolved);
+      const realRoots = roots.map((r) => { try { return fs.realpathSync.native(r); } catch { return r; } });
+      return realRoots.some((r) => isInside(r, realTarget));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Reader for code embeds: files in the document's folder or a workspace folder only. */
+  private reader(file: string): (rel: string) => string | undefined {
+    return readerFor(file, this.allowedRoots(file));
+  }
+
+  /** An open document's (possibly unsaved) text, or a file inside the allowed roots on disk. */
+  private readText(file: string, fromFile?: string): string | undefined {
     const open = this.openDocument(file);
     if (open) return open.text;
+    if (!this.isAllowedPath(file, fromFile)) return undefined;
     try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; }
   }
 
@@ -640,10 +670,8 @@ export function formattingEdits(document: TextDocument, formatted: string): Arra
 
 /** Serves the language server over stdio. Resolves with the exit code once the client asks it to exit or closes stdin. */
 export function runLanguageServer(settings: { version: string }): Promise<number> {
-  // Anything else that logs (e.g. Mermaid) must not corrupt the protocol stream.
-  console.log = console.info = console.debug = console.warn = console.error;
-  const log = (message: string) => console.error(message);
-  return new Promise((resolve) => {
+  return withStderrConsole(() => new Promise((resolve) => {
+    const log = (message: string) => console.error(message);
     const finish = (code: number) => {
       server.dispose();
       process.stdin.destroy();
@@ -652,5 +680,5 @@ export function runLanguageServer(settings: { version: string }): Promise<number
     const server = new SmdLanguageServer({ version: settings.version, send: (m) => process.stdout.write(frame(m)), onExit: finish, log });
     log(`[smd lsp] smd-language-server ${settings.version} over stdio`);
     void serveStream(server.endpoint, process.stdin, log).then(() => finish(server.endpoint.shutDown ? 0 : 1));
-  });
+  }));
 }

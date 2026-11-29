@@ -52,8 +52,20 @@ export const CALLOUT_TYPES = ['note', 'info', 'tip', 'success', 'warning', 'dang
 /** `:::figure{kind=…}` values. Each kind has its own label and counter: Figure 1, Table 1, Listing 1. */
 export const FIGURE_KINDS: readonly string[] = ['figure', 'table', 'listing'];
 
+/** High-level domain category for a container block (`r-10`, `CE4`). */
+export type ContainerCategory = 'callout' | 'layout' | 'audience' | 'project' | 'semantic' | 'review' | 'developer';
+
+/** How a container behaves under agent-view token budgeting (`r-10`). */
+export type ContainerBudgetTier = 'mandatory' | 'key' | 'normal' | 'condense' | 'skip';
+
 export interface ContainerSpec {
   readonly description: string;
+  /** Declarative domain category for registry-driven consumers (`r-10`). */
+  readonly category?: ContainerCategory;
+  /** Declarative token-budget tier for agent views (`r-10`). */
+  readonly budgetTier?: ContainerBudgetTier;
+  /** Whether this container can be carried into section reads from outside the section. */
+  readonly carriedIntoSections?: boolean;
   /** Attribute keys accepted on the opening line, beyond the shared style keys. */
   readonly attrs?: readonly string[];
   /** Must be nested directly inside this container. */
@@ -76,8 +88,11 @@ export interface ContainerSpec {
   readonly showsId?: boolean;
 }
 
-const callout = (label: string): ContainerSpec => ({
+const callout = (label: string, budgetTier: ContainerBudgetTier = 'normal', carriedIntoSections = false): ContainerSpec => ({
   description: `${label} callout. Optional title after the name.`,
+  category: 'callout',
+  budgetTier,
+  ...(carriedIntoSections ? { carriedIntoSections: true } : {}),
   title: true,
   attrs: ['title', 'collapsible'],
 });
@@ -87,38 +102,46 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   info: callout('Informational'),
   tip: callout('Helpful tip'),
   success: callout('Success / done'),
-  warning: callout('Warning'),
-  danger: callout('Danger / breaking'),
+  warning: callout('Warning', 'key'),
+  danger: callout('Danger / breaking', 'mandatory', true),
   question: {
-    ...callout('Open question'),
+    ...callout('Open question', 'key'),
     attrs: ['title', 'collapsible', 'status', 'owner', 'due', 'between', 'reason', 'by', 'on'],
     values: { status: QUESTION_STATUS },
     showsId: true,
   },
-  details: { description: 'Collapsible section. Title after the name is the summary.', title: true, attrs: ['title', 'open'] },
-  card: { description: 'Bordered card with optional title and accent color.', title: true, attrs: ['title', 'accent'] },
-  box: { description: 'Generic styled block — use style attributes (bg, color, border, align...).', title: false },
-  tabs: { description: 'Tab group. Contains :::tab children (writing the outer fence as ::::tabs helps readability).' },
-  tab: { description: 'One tab inside ::::tabs. Title after the name is the tab label.', parent: 'tabs', title: true, attrs: ['title'] },
-  columns: { description: 'Side-by-side layout. Contains :::column children.' },
-  column: { description: 'One column inside ::::columns.', parent: 'columns', attrs: ['width'] },
-  steps: { description: 'Renders the ordered list inside as numbered, connected steps.' },
+  details: { description: 'Collapsible section. Title after the name is the summary.', category: 'layout', budgetTier: 'condense', title: true, attrs: ['title', 'open'] },
+  card: { description: 'Bordered card with optional title and accent color.', category: 'layout', budgetTier: 'normal', title: true, attrs: ['title', 'accent'] },
+  box: { description: 'Generic styled block — use style attributes (bg, color, border, align...).', category: 'layout', budgetTier: 'normal', title: false },
+  tabs: { description: 'Tab group. Contains :::tab children (writing the outer fence as ::::tabs helps readability).', category: 'layout', budgetTier: 'normal' },
+  tab: { description: 'One tab inside ::::tabs. Title after the name is the tab label.', category: 'layout', budgetTier: 'normal', parent: 'tabs', title: true, attrs: ['title'] },
+  columns: { description: 'Side-by-side layout. Contains :::column children.', category: 'layout', budgetTier: 'normal' },
+  column: { description: 'One column inside ::::columns.', category: 'layout', budgetTier: 'normal', parent: 'columns', attrs: ['width'] },
+  steps: { description: 'Renders the ordered list inside as numbered, connected steps.', category: 'layout', budgetTier: 'normal' },
   agent: {
     description: 'Content addressed to AI agents (instructions, constraints, context). Collapsed for humans in the preview.',
+    category: 'audience',
+    budgetTier: 'mandatory',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title'],
   },
-  human: { description: 'Content addressed only to human readers. Agents may skip it.', title: true, attrs: ['title'] },
+  human: { description: 'Content addressed only to human readers. Agents may skip it.', category: 'audience', budgetTier: 'skip', title: true, attrs: ['title'] },
   include: {
     description: 'Transclusion: the body of another .smd file, or one section of it, in place of this block. ' +
       'file="…" is relative to this document; section="…" is a heading\'s text or id; level=N makes its top heading level N. ' +
       'The block\'s own body is fallback text (e.g. a link to the file) for renderers that cannot include.',
+    category: 'layout',
+    budgetTier: 'normal',
     attrs: ['file', 'section', 'level'],
   },
 
   // Product / project management
   decision: {
     description: 'Decision record (ADR-style): what was decided, by whom, when. Title = the decision.',
+    category: 'project',
+    budgetTier: 'key',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title', 'status', 'date', 'owner', 'supersedes', 'depends-on', 'applies-to'],
     values: { status: DECISION_STATUS },
@@ -126,6 +149,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   risk: {
     description: 'Risk with impact and likelihood. Body = description and mitigation.',
+    category: 'project',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'impact', 'likelihood', 'owner', 'status', 'depends-on'],
     values: { impact: RISK_LEVELS, likelihood: RISK_LEVELS, status: RISK_STATUS },
@@ -133,18 +158,24 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   'risk-matrix': {
     description: 'Impact × likelihood matrix of the :::risk blocks in this document (closed risks left out). Title after the name; usually no body.',
+    category: 'project',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title'],
   },
-  timeline: { description: 'Renders the list inside as a vertical timeline (start items with a date).' },
+  timeline: { description: 'Renders the list inside as a vertical timeline (start items with a date).', category: 'project', budgetTier: 'normal' },
   changelog: {
     description: 'Release history: each heading inside is a release, "## 1.2.0 — 2026-03-01" (newest first), followed by its notes. ' +
       'Rendered as a timeline of versions with dates. Title after the name.',
+    category: 'project',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title'],
   },
   figure: {
     description: 'Numbered figure around an image, diagram, table or code block. Title = the caption; give it an {#id} to refer to it with :ref[id].',
+    category: 'project',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title', 'kind'],
     values: { kind: FIGURE_KINDS },
@@ -154,10 +185,14 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   quote: {
     description: 'Quotation with attribution: the body is the quoted text. author="…" and source="…" make the "— Author, Source" line; ' +
       'cite="…" is the http(s) or relative URL it comes from. Not numbered as a figure.',
+    category: 'project',
+    budgetTier: 'normal',
     attrs: ['author', 'source', 'cite'],
   },
   glossary: {
     description: 'Glossary: a list of **Term**: definition items, rendered as a definition list. The first use of each term in a section shows its definition on hover and links to it.',
+    category: 'project',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title'],
   },
@@ -165,6 +200,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   // Semantic tags (RFC phase 1: requirement, constraint, acceptance. Phase 2: assumption, evidence)
   requirement: {
     description: 'A required behavior. Title = the requirement in one sentence, body = detail and rationale. Give it an {#id}.',
+    category: 'semantic',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'priority', 'status', 'owner', 'depends-on'],
     values: { priority: PRIORITY_VALUES, status: REQUIREMENT_STATUS },
@@ -173,6 +210,9 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   constraint: {
     description: 'A restriction work must respect. scope=document keeps it in every agent view, applies-to=… names the blocks it binds.',
+    category: 'semantic',
+    budgetTier: 'mandatory',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title', 'scope', 'applies-to', 'level', 'owner', 'depends-on'],
     values: { scope: CONSTRAINT_SCOPES, level: CONSTRAINT_LEVELS },
@@ -181,12 +221,16 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   acceptance: {
     description: 'Observable conditions (Given/When/Then) that say how to check a requirement: verifies=… or nested in it. Not evidence that it passed.',
+    category: 'semantic',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'verifies', 'test'],
     showsId: true,
   },
   assumption: {
     description: 'An unverified premise, with an owner and a review-by date.',
+    category: 'semantic',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'status', 'owner', 'review-by', 'depends-on'],
     values: { status: ASSUMPTION_STATUS },
@@ -195,6 +239,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   evidence: {
     description: 'The basis for or against a block (supports=… or contradicts=…), with the method, result, commit and date that produced it. method=acceptance records a person accepting the result.',
+    category: 'semantic',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title', 'supports', 'contradicts', 'method', 'result', 'source', 'commit', 'date', 'by', 'rev'],
     values: { result: EVIDENCE_RESULTS },
@@ -203,12 +249,17 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   // Semantic tags phase 3 (RFC D10, D11)
   'non-goals': {
     description: 'A list of what the work leaves out on purpose. Kept in every agent view and never dropped by a token budget, like :::agent.',
+    category: 'semantic',
+    budgetTier: 'mandatory',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title'],
     showsId: true,
   },
   example: {
     description: 'A good (kind=do) or bad (kind=dont) example. Agents see kind="dont" on the tag, so a bad example is never copied as guidance.',
+    category: 'semantic',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title', 'kind'],
     values: { kind: EXAMPLE_KINDS },
@@ -216,6 +267,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   limitation: {
     description: 'Something that does not work, does not hold or has not been checked: a known issue or a threat to validity. affects=… names the blocks it limits.',
+    category: 'semantic',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'status', 'affects', 'owner'],
     values: { status: LIMITATION_STATUS },
@@ -224,6 +277,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   deprecated: {
     description: 'Content that still works but should not be used for new work: since=… is the version that deprecated it, use="…" what to use instead.',
+    category: 'semantic',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'since', 'use'],
     showsId: true,
@@ -232,6 +287,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   // Review (collaboration RFC phase 3)
   comment: {
     description: 'A review comment on the block with id for=…, written by author=… against its revision rev=…. kind=answer answers a question.',
+    category: 'review',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title', 'for', 'author', 'date', 'rev', 'kind', 'status', 'by', 'on'],
     values: { kind: COMMENT_KINDS, status: COMMENT_STATUS },
@@ -239,6 +296,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   },
   suggestion: {
     description: 'A proposed replacement for the body of the block with id for=…, against its revision rev=…. Accepting or rejecting it records by=… and on=….',
+    category: 'review',
+    budgetTier: 'normal',
     title: true,
     attrs: ['title', 'for', 'author', 'date', 'rev', 'status', 'by', 'on', 'reason'],
     values: { status: SUGGESTION_STATUS },
@@ -248,6 +307,8 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
   // Developer
   api: {
     description: 'API endpoint: method + path header, body documents parameters and responses.',
+    category: 'developer',
+    budgetTier: 'key',
     title: true,
     attrs: ['title', 'method', 'path', 'auth'],
     values: { method: HTTP_METHODS },
@@ -402,7 +463,7 @@ export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
 
 /** The severity of an invalid enumerated value: a warning on the attributes added in 4.1, an error elsewhere. */
 export function valueSeverity(block: string, key: string): 'error' | 'warning' {
-  return (Object.hasOwn(NEW_VALUE_KEYS, block) && NEW_VALUE_KEYS[block].includes(key)) ? 'warning' : 'error';
+  return (Object.hasOwn(NEW_VALUE_KEYS, block) && (NEW_VALUE_KEYS[block]?.includes(key) ?? false)) ? 'warning' : 'error';
 }
 
 /** The ids an id attribute's value lists: `R1,R2` and `"R1, R2"` are both `R1` and `R2`. */
@@ -426,7 +487,7 @@ export const VARIABLE_SYNTAX = {
 
 /** Known front-matter keys. Unknown keys are allowed but reported as hints. */
 export const FRONTMATTER_KEYS: Readonly<Record<string, string>> = {
-  smd: 'Semantic Markdown spec version: 1, or 2 for the spec v2 rules (a document without it is version 1)',
+  smd: 'Semantic Markdown spec version: 2 (documents without it are read as spec v2)',
   title: 'Document title',
   summary: 'One or two sentence summary — agents read this first',
   status: 'draft | review | approved | deprecated | archived',
@@ -441,7 +502,7 @@ export const FRONTMATTER_KEYS: Readonly<Record<string, string>> = {
   toc: 'true to render a table of contents after the header',
   related: 'List of related documents (paths or URLs)',
   lang: 'Language of the rendered labels (callout titles, "Figure 2", "overdue"…), a BCP 47 tag such as de or pt-BR. Default English',
-  typography: 'Spec v2: true turns on typographic quotes, dashes and ellipses (v1 always has them)',
+  typography: 'true turns on typographic quotes, dashes and ellipses (off by default)',
   views: 'Named task views for agents: each selects sections or a query and lists mandatory and optional block ids (smd agent --view name)',
 };
 

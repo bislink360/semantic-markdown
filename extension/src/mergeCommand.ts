@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { blockMerge, isMergeDoubt } from './core/blockMerge';
 import { fail } from './cliIo';
+import type { Args } from './cliOptions';
 
 /**
  * `smd merge`, a block-aware Git merge driver (docs/rfcs/collaboration.smd, D1). Git runs it as
@@ -12,7 +13,7 @@ import { fail } from './cliIo';
  * repository's local Git config and its .gitattributes.
  */
 
-export interface MergeArgs { flags: ReadonlySet<string>; values: ReadonlyMap<string, string[]> }
+export type MergeArgs = { flags: ReadonlySet<string>; values: ReadonlyMap<string, string[]> } & Partial<Pick<Args, 'command' | 'positional'>>;
 
 export const MERGE_USAGE = 'Usage: smd merge <ancestor> <current> <other> [<marker-size>] [<path>], or smd merge --install [--dir <repo>]';
 

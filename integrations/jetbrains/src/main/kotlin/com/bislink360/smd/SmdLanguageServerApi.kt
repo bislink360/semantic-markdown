@@ -19,4 +19,5 @@ data class RenderHtmlParams(val textDocument: TextDocumentIdentifier, val text: 
 
 class RenderHtmlResult {
     var html: String? = null
+    var nonce: String? = null
 }

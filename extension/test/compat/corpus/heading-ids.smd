@@ -1,5 +1,5 @@
 ---
-smd: 1
+smd: 2
 title: Heading ids
 summary: Pins how 1.9 gives headings their ids (punctuation, underscores, dashes, other scripts, emoji, repeats and {#id}), where many differ from GitHub's, so later releases are compared against them.
 status: draft

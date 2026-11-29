@@ -9,7 +9,8 @@ export function normalizePath(p: string): string {
   const out: string[] = [];
   for (const seg of slashed.split('/')) {
     if (seg === '' || seg === '.') continue;
-    if (seg === '..' && out.length && out[out.length - 1] !== '..' && !/^[a-z]:$/i.test(out[out.length - 1])) out.pop();
+    const prev = out[out.length - 1];
+    if (seg === '..' && prev !== undefined && prev !== '..' && !/^[a-z]:$/i.test(prev)) out.pop();
     else out.push(seg);
   }
   return (slashed.startsWith('/') ? '/' : '') + out.join('/');

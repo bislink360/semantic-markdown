@@ -1,14 +1,16 @@
 // Builds the `semantic-markdown` npm package into ../npm/dist:
-//   index.cjs / index.mjs             the library (engine only, browser-safe, zero runtime dependencies)
-//   markdown-it.cjs / markdown-it.mjs the markdown-it plugin (`semantic-markdown/markdown-it`; markdown-it is the host's)
-//   remark.* / rehype.*               the remark and rehype plugins (import the library bundle)
-//   cli.js                            the `smd` command (same bundle as the extension's CLI)
-//   language-server.js                the `smd-language-server` command: `smd lsp` under its own name, for editors
-//   types/                            TypeScript declarations (emitted by tsc -p tsconfig.npm.json)
+//   index.cjs / index.mjs               stable library entry (browser-safe, zero runtime dependencies)
+//   experimental.cjs / experimental.mjs experimental APIs (`semantic-markdown/experimental`)
+//   markdown-it.cjs / markdown-it.mjs   the markdown-it plugin (`semantic-markdown/markdown-it`; markdown-it is the host's)
+//   remark.* / rehype.*                 the remark and rehype plugins (import the library bundle)
+//   cli.js                              the `smd` command (same bundle as the extension's CLI)
+//   language-server.js                  the `smd-language-server` command: `smd lsp` under its own name, for editors
+//   types/                              TypeScript declarations (emitted by tsc -p tsconfig.npm.json)
 import * as esbuild from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assetDefines } from './esbuild-common.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '..', 'npm', 'dist');
@@ -16,23 +18,23 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 const common = {
-  entryPoints: [join(root, 'src', 'core', 'index.ts')],
   bundle: true,
   minify: true,
   sourcemap: false,
   target: 'es2020',
   legalComments: 'none',
-  define: {
-    __SMD_CSS__: JSON.stringify(readFileSync(join(root, 'media', 'smd.css'), 'utf8')),
-    __SMD_RUNTIME__: JSON.stringify(readFileSync(join(root, 'media', 'runtime.js'), 'utf8')),
-    __SMD_SITE_CSS__: JSON.stringify(readFileSync(join(root, 'media', 'site.css'), 'utf8')),
-    __SMD_SITE_JS__: JSON.stringify(readFileSync(join(root, 'media', 'site.js'), 'utf8')),
-  },
+  define: assetDefines(root),
   logLevel: 'info',
 };
 
-await esbuild.build({ ...common, platform: 'node', format: 'cjs', outfile: join(out, 'index.cjs') });
-await esbuild.build({ ...common, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', outfile: join(out, 'index.mjs') });
+async function buildDual(entryFile, outBase, extra = {}) {
+  const opts = { ...common, entryPoints: [join(root, 'src', 'core', entryFile)], ...extra };
+  await esbuild.build({ ...opts, platform: 'node', format: 'cjs', outfile: join(out, `${outBase}.cjs`) });
+  await esbuild.build({ ...opts, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', outfile: join(out, `${outBase}.mjs`) });
+}
+
+await buildDual('index.ts', 'index');
+await buildDual('experimental.ts', 'experimental');
 
 // The markdown-it plugin (`semantic-markdown/markdown-it`). The host provides markdown-it; the plugin
 // only imports its types, and `external` keeps it out of the bundle should that ever change.
