@@ -183,9 +183,10 @@ diffSet('Style keys', Object.keys(oldSpec.STYLE_KEYS ?? {}), Object.keys(newSpec
 diffSet('Mermaid diagram types accepted', oldSpec.MERMAID_TYPES, newSpec.MERMAID_TYPES);
 
 // 6. Diagnostic rule codes: CI filters and agents key on them
-const codesIn = (src) => [...new Set([...src.matchAll(/'([a-z]+\/[a-z-]+)'/g)].map((m) => m[1]))].sort();
-const oldCodes = oldBuiltApi?.RULE_CODES ? Object.keys(oldBuiltApi.RULE_CODES).sort() : codesIn(git('show', `${BASE}:extension/src/core/validate.ts`));
-const newCodes = newBuiltApi?.RULE_CODES ? Object.keys(newBuiltApi.RULE_CODES).sort() : codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8'));
+const cmpStr = (a, b) => a.localeCompare(b);
+const codesIn = (src) => [...new Set([...src.matchAll(/'([a-z]+\/[a-z-]+)'/g)].map((m) => m[1]))].sort(cmpStr);
+const oldCodes = oldBuiltApi?.RULE_CODES ? Object.keys(oldBuiltApi.RULE_CODES).sort(cmpStr) : codesIn(git('show', `${BASE}:extension/src/core/validate.ts`));
+const newCodes = newBuiltApi?.RULE_CODES ? Object.keys(newBuiltApi.RULE_CODES).sort(cmpStr) : codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8'));
 diffSet('Diagnostic codes', oldCodes, newCodes, { addedIs: 'review' });
 
 // 7. Behaviour on a document corpus: validation, agent view, Markdown export, HTML
@@ -261,7 +262,7 @@ if (npmPkg) {
         if (e.isDirectory()) entries.push(...readDtsTree(p, base));
         else if (e.name.endsWith('.d.ts')) entries.push(relative(base, p).replace(/\\/g, '/'));
       }
-      return entries.sort();
+      return entries.sort(cmpStr);
     };
     const readDtsBundle = (dir) => readDtsTree(dir).map((f) => `// ${f}\n${readFileSync(join(dir, f), 'utf8')}`).join('\n');
     const oldTypes = readDtsBundle(join(baseNpm, 'dist', 'types'));

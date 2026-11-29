@@ -157,7 +157,7 @@ function findSCCs(graph) {
         onStack.delete(w);
         comp.push(w);
       } while (w !== v);
-      if (comp.length > 1) sccs.push(comp.sort());
+      if (comp.length > 1) sccs.push(comp.sort((a, b) => a.localeCompare(b)));
     }
   }
 
