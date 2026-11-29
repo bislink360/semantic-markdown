@@ -1,4 +1,5 @@
 import { alertCallout } from './alerts';
+import { todayOf } from './clock';
 import { markdownForV2 } from './migrate';
 import { parseSmd } from './parse';
 import { SMD_VERSION } from './spec';
@@ -20,7 +21,7 @@ export function markdownToSmd(md: string, fallbackTitle: string): string {
   const h1 = /^#\s+(.+)$/m.exec(body);
   const title = h1 ? h1[1].trim() : fallbackTitle;
   if (h1) body = body.replace(h1[0] + '\n', '').replace(/^\s*\n/, '');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayOf();
   return withoutHeadingAnchors(`---\nsmd: ${SMD_VERSION}\ntitle: ${JSON.stringify(title)}\nstatus: draft\nupdated: ${today}\n---\n\n${body}`);
 }
 
@@ -72,6 +73,6 @@ export function withoutHeadingAnchors(smd: string): string {
 }
 
 /** Fill a template's {{title}} and {{today}} placeholders. */
-export function fillTemplate(text: string, title: string, today = new Date().toISOString().slice(0, 10)): string {
+export function fillTemplate(text: string, title: string, today = todayOf()): string {
   return text.replace(/\{\{title\}\}/g, title.replace(/"/g, "'")).replace(/\{\{today\}\}/g, today);
 }

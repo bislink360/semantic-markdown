@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { agentView, outline, parseSelector, queryView, SelectorError, withheldMatches, type Diagnostic, type Selector } from './core';
 import { loadRuleConfig, type LoadedConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
+import { withStderrConsole } from './jsonrpc';
 import { McpServer, serveLines, ToolError, type McpTool, type ToolInputSchema } from './mcpProtocol';
 import { revisionOf, suggestTool, writeTools } from './mcpWrite';
 import { contractSummary, contractText, withheldNote } from './queryCommand';
@@ -326,13 +327,13 @@ export function serverInstructions(options: SmdToolOptions = {}): string {
 }
 
 /** Serves the tools over stdio until the input ends. Only protocol messages go to stdout. */
-export async function runMcpServer(settings: McpServerSettings): Promise<void> {
-  // Anything else that logs (e.g. Mermaid) must not corrupt the protocol stream.
-  console.log = console.info = console.debug = console.warn = console.error;
-  const box = new Sandbox(settings.root, settings.includedInstructions ? { includedInstructions: settings.includedInstructions } : {});
-  const tools = smdTools(box, settings);
-  const server = new McpServer({ name: 'semantic-markdown', version: settings.version, tools, instructions: serverInstructions(settings) });
-  const write = (settings.allowWrite ? ', write tools on' : '') + (settings.allowSuggest ? ', suggest on' : '');
-  console.error(`[smd mcp] serving ${box.root} over stdio${write}`);
-  await serveLines(server, process.stdin, (line) => process.stdout.write(line));
+export async function runMcpServer(settings: McpServerSettings, log: (msg: string) => void = (m) => console.error(m)): Promise<void> {
+  await withStderrConsole(async () => {
+    const box = new Sandbox(settings.root, settings.includedInstructions ? { includedInstructions: settings.includedInstructions } : {});
+    const tools = smdTools(box, settings);
+    const server = new McpServer({ name: 'semantic-markdown', version: settings.version, tools, instructions: serverInstructions(settings) });
+    const write = (settings.allowWrite ? ', write tools on' : '') + (settings.allowSuggest ? ', suggest on' : '');
+    log(`[smd mcp] serving ${box.root} over stdio${write}`);
+    await serveLines(server, process.stdin, (line) => process.stdout.write(line));
+  });
 }

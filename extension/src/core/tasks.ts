@@ -1,3 +1,4 @@
+import { maskCodeSpans } from './codeSpans';
 import { parseFrontMatter } from './frontmatter';
 import { plainInlineText } from './inlineText';
 import { dueState } from './markdownItHtml';
@@ -59,7 +60,7 @@ function taskInfo(
   const priority = fields.priority.exec(body)?.[1]?.trim();
   const assignees = [
     ...[...body.matchAll(fields.mention)].map((x) => x[1].trim()),
-    ...[...body.replace(/`[^`]*`/g, '').matchAll(/(?:^|\s)(@[\w.-]+)/g)].map((x) => x[1]),
+    ...[...maskCodeSpans(body).matchAll(/(?:^|\s)(@[\w.-]+)/g)].map((x) => x[1]),
   ];
   const done = item.mark !== ' ';
   const depends = dependsIds(body, spec);

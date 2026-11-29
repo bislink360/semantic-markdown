@@ -11,7 +11,7 @@
  * Handlers run in the order messages arrive and return their result directly, so a request always
  * sees the effect of the notifications sent before it.
  */
-import { JSONRPC_ERRORS } from './mcpProtocol';
+import { JSONRPC_ERRORS, type JsonRpcId } from './jsonrpc';
 
 export const LSP_ERRORS = {
   ...JSONRPC_ERRORS,
@@ -19,7 +19,7 @@ export const LSP_ERRORS = {
   requestFailed: -32803,
 } as const;
 
-type Id = string | number | null;
+type Id = JsonRpcId;
 
 export interface LspResponse {
   jsonrpc: '2.0';

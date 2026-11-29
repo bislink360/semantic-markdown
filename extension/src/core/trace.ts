@@ -1,3 +1,4 @@
+import { todayOf } from './clock';
 import { accepts, evidenceRecords, isAcceptance, supportFor, type EvidenceFreshness, type EvidenceRecord } from './evidence';
 import { DocumentGraph, nodeKey, type GraphDocument, type GraphEdge } from './graph';
 import { documentBlocks, type DocumentBlock } from './query';
@@ -110,7 +111,7 @@ interface Supporting { record: EvidenceRecord; as: string; file: string }
 
 /** The requirements of `documents`, each with its five columns, and the counts over all of them. */
 export function traceRequirements(documents: readonly GraphDocument[], options: TraceOptions = {}): TraceResult {
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = todayOf(options);
   const graph = new DocumentGraph(documents, { today });
   const traced = new Map<string, TracedDocument>();
   for (const path of graph.paths) {

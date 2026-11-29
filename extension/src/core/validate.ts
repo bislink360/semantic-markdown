@@ -28,7 +28,8 @@ import {
   alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, withParses, type IdBlock, type InlineMathLines,
 } from './parse';
 import { openTaskLines, scanTasks } from './taskLines';
-import { dependsOnLine } from './codeSpans';
+import { todayOf } from './clock';
+import { dependsOnLine, maskCodeSpans } from './codeSpans';
 import { isUnknownValue, progressBasis } from './progress';
 import { evidenceRecords, isAcceptance, recordName, supportFor, verifies, type EvidenceRecord } from './evidence';
 import { documentBlocks } from './documentBlocks';
@@ -412,7 +413,7 @@ function checkFrontMatter(
   const staleAfter = options.staleAfterDays ?? 180;
   const updated = typeof data.updated === 'string' ? data.updated.slice(0, 10) : '';
   if (staleAfter > 0 && /^\d{4}-\d{2}-\d{2}$/.test(updated) && !RETIRED_STATUS.includes(String(data.status ?? '').toLowerCase())) {
-    const today = options.today ?? new Date().toISOString().slice(0, 10);
+    const today = todayOf(options);
     const days = Math.floor((Date.parse(today) - Date.parse(updated)) / 86_400_000);
     if (days > staleAfter) {
       markKey('updated', 'info', 'frontmatter/stale',
@@ -644,7 +645,7 @@ function checkContainer(
 }
 
 /** A line with inline code blanked out, so its contents are never treated as syntax. */
-const withoutCode = (raw: string): string => raw.replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+const withoutCode = maskCodeSpans;
 
 /**
  * The inline checks of one line. `ending` is the part of a directive that runs on from the lines above and ends here

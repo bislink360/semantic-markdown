@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { DECISION_STATUS, extractTasks, parseSmd, specVersion, STATUS_VALUES, type Diagnostic } from './core';
+import { todayUtc } from './core/clock';
 import { findSection, sectionsOf } from './core/sections';
 import { applyLineEdits, type LineEdit } from './core/sourceEdit';
 import { isFrontMatterRefusal, setFrontMatterValue } from './core/frontMatterEdit';
@@ -262,8 +262,4 @@ function frontMatterText(lines: readonly string[]): string {
   return close > 0 ? lines.slice(1, close).join('\n') : '';
 }
 
-function isoToday(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+const isoToday = todayUtc;

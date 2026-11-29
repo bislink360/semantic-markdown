@@ -13,16 +13,12 @@
  * `additionalProperties: false`). Tools marked `hidden` can be called but are left out of tools/list.
  */
 
+import { JSONRPC_ERRORS } from './jsonrpc';
+
+export { JSONRPC_ERRORS };
+
 /** Protocol versions this server speaks, newest first. */
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-
-export const JSONRPC_ERRORS = {
-  parseError: -32700,
-  invalidRequest: -32600,
-  methodNotFound: -32601,
-  invalidParams: -32602,
-  internalError: -32603,
-} as const;
 
 export interface JsonSchemaProperty {
   type: 'string' | 'boolean' | 'array' | 'integer';

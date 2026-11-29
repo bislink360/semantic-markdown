@@ -15,6 +15,7 @@ import { loadRuleConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
 import { completionsAt, hoverAt, type AssistEnv, type FolderEntry } from './lspAssist';
 import { chooseEncoding, TextDocument, TextDocuments, type Position, type PositionEncoding, type Range } from './lspDocuments';
+import { withStderrConsole } from './jsonrpc';
 import { frame, isObject, LspEndpoint, LspError, LSP_ERRORS, serveStream, type LspMessage } from './lspProtocol';
 import { collect, existsFrom, isInside, readerFor } from './workspace';
 
@@ -719,10 +720,8 @@ export function formattingEdits(document: TextDocument, formatted: string): Arra
 
 /** Serves the language server over stdio. Resolves with the exit code once the client asks it to exit or closes stdin. */
 export function runLanguageServer(settings: { version: string }): Promise<number> {
-  // Anything else that logs (e.g. Mermaid) must not corrupt the protocol stream.
-  console.log = console.info = console.debug = console.warn = console.error;
-  const log = (message: string) => console.error(message);
-  return new Promise((resolve) => {
+  return withStderrConsole(() => new Promise((resolve) => {
+    const log = (message: string) => console.error(message);
     const finish = (code: number) => {
       server.dispose();
       process.stdin.destroy();
@@ -731,5 +730,5 @@ export function runLanguageServer(settings: { version: string }): Promise<number
     const server = new SmdLanguageServer({ version: settings.version, send: (m) => process.stdout.write(frame(m)), onExit: finish, log });
     log(`[smd lsp] smd-language-server ${settings.version} over stdio`);
     void serveStream(server.endpoint, process.stdin, log).then(() => finish(server.endpoint.shutDown ? 0 : 1));
-  });
+  }));
 }

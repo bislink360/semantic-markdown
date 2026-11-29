@@ -2,6 +2,7 @@ import type MarkdownIt from 'markdown-it';
 import type { Options, Renderer, Token } from 'markdown-it';
 import katex from 'katex';
 import { attrsToStyle, escapeHtml, htmlAttrs, resolveColor, type Attrs } from './attrs';
+import { todayOf } from './clock';
 import { FigureCounter, type FigureNumber } from './figures';
 import { idHref, ownSupersededId, splitIdRef } from './idTarget';
 import { unknownContainerTitle } from './containers';
@@ -871,7 +872,7 @@ function depends({ content, m }: Directive): string {
 }
 
 /** overdue | soon (≤ 7 days) | later | invalid */
-export function dueState(date: string, today = new Date().toISOString().slice(0, 10)): 'overdue' | 'soon' | 'later' | 'invalid' {
+export function dueState(date: string, today = todayOf()): 'overdue' | 'soon' | 'later' | 'invalid' {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return 'invalid';
   const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
   if (days < 0) return 'overdue';

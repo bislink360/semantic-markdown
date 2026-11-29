@@ -1,3 +1,4 @@
+import { todayOf } from './clock';
 import { formatSmd } from './format';
 
 /**
@@ -121,7 +122,7 @@ function relocate(raw: string, formatted: string, at: number, value: string): nu
 }
 
 /** A snippet as a block template, or null for an inline snippet or one that isn't a block on its own. */
-export function blockTemplate(name: string, snippet: Snippet, today: string = new Date().toISOString().slice(0, 10)): BlockTemplate | null {
+export function blockTemplate(name: string, snippet: Snippet, today: string = todayOf()): BlockTemplate | null {
   const body = Array.isArray(snippet.body) ? snippet.body.join(LF) : snippet.body;
   const { text: expanded, stops } = expand(body, today);
   const lines = expanded.split(LF);

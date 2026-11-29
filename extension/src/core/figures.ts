@@ -1,3 +1,4 @@
+import { maskCodeSpans } from './codeSpans';
 import { FIGURE_KINDS } from './spec';
 import type { SpecVersion } from './specVersion';
 
@@ -91,7 +92,7 @@ function closesFence(line: string, mark: string, fence: string): boolean {
 
 function refsOnLine(raw: string, line: number, spec: SpecVersion): FigureRef[] {
   // Blank out inline code so its contents are never treated as syntax.
-  const text = raw.replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+  const text = maskCodeSpans(raw);
   return [...text.matchAll(refDirective(spec))].map((m) => {
     const column = m.index + m[1].length;
     return { id: m[2].trim(), line, column, endColumn: m.index + m[0].length };

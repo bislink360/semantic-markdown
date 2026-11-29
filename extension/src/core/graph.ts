@@ -13,7 +13,8 @@ import { findSection, sectionsOf } from './sections';
 import { EDGE_KINDS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { suggest } from './util';
-import { dependsLists } from './codeSpans';
+import { todayOf } from './clock';
+import { dependsLists, maskCodeSpans } from './codeSpans';
 
 /**
  * The reference graph of .smd documents (filtering G1 to G5, research contract "Edge semantics"). Edges are derived
@@ -189,7 +190,7 @@ export class DocumentGraph {
   private edgeIndex?: EdgeIndex;
 
   constructor(documents: readonly GraphDocument[], private readonly options: GraphOptions = {}) {
-    this.today = options.today ?? new Date().toISOString().slice(0, 10);
+    this.today = todayOf(options);
     this.given = [];
     for (const d of documents) {
       const path = normalizePath(d.path);
@@ -451,7 +452,7 @@ function refsIn(lines: string[], from: number, spec: SpecVersion): Array<{ id: s
       continue;
     }
     if (mark) { fence = mark[1]; continue; }
-    const text = lines[i].replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+    const text = maskCodeSpans(lines[i]);
     for (const m of text.matchAll(refDirective(spec))) if (m[2].trim()) refs.push({ id: m[2].trim(), line: i });
   }
   return refs;

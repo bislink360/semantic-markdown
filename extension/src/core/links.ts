@@ -1,3 +1,4 @@
+import { maskCodeSpans } from './codeSpans';
 import { parseFrontMatter } from './frontmatter';
 import { specVersion, type SpecVersion } from './specVersion';
 import { findIncludes } from './include';
@@ -72,7 +73,7 @@ export function findLinks(text: string): DocumentLinks {
     if (fenceMark) { fence = { char: fenceMark[1][0], len: fenceMark[1].length }; continue; }
 
     // Blank out inline code so its contents are never treated as links.
-    const line = raw.replace(/(`+)([\s\S]*?)\1/g, (m) => ' '.repeat(m.length));
+    const line = maskCodeSpans(raw);
 
     const def = DEFINITION.exec(line);
     if (def) {

@@ -1,3 +1,4 @@
+import { todayOf } from './clock';
 import {
   closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, openerColons, parseContainerInfo, type ContainerInfo,
 } from './containers';
@@ -48,7 +49,7 @@ export const questionState = new WeakMap<DocumentBlock, string>();
  * Every block `query` can select (headings, tasks, containers), in document order, with lines, attributes as
  * written plus defaults, and the nearest section. Cheaper than `querySmd(text, '*')`: no agent view is built.
  */
-export function documentBlocks(text: string, today = new Date().toISOString().slice(0, 10)): DocumentBlock[] {
+export function documentBlocks(text: string, today = todayOf()): DocumentBlock[] {
   return blocksOf(text, text.split(/\r?\n/), today);
 }
 

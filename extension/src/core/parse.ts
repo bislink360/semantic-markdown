@@ -2,7 +2,7 @@ import MarkdownIt from 'markdown-it';
 import type { StateInline, Token } from 'markdown-it';
 import { alertOf } from './alerts';
 import { closesDisplayMath, displayMathOpener, isKnownContainer } from './containers';
-import { FigureCounter, figureTargets, type Figure } from './figures';
+import { FigureCounter, type Figure } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
 import { acceptAnyFootnote, mathInline, type ContainerMeta, type TaskBoxMeta } from './markdownItRules';
@@ -426,17 +426,6 @@ export function parseSmd(text: string): ParseResult {
   results.length = Math.min(results.length, 3);
   kept?.set(text, result);
   return result;
-}
-
-/** A document's figures by the line of their opening fence and by id (the first figure with an id wins). */
-export interface FigureIndex {
-  byLine: ReadonlyMap<number, Figure>;
-  byId: ReadonlyMap<string, Figure>;
-}
-
-export function figureIndex(text: string): FigureIndex {
-  const figures = parseSmd(text).figures;
-  return { byLine: new Map(figures.map((f) => [f.line, f])), byId: figureTargets(figures) };
 }
 
 /** The zero-based lines of a document that are code (see ParseResult.code), plus `offset`. */

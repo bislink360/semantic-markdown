@@ -2,6 +2,7 @@ import type MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
 import { blockActiveContent, contentPolicyMeta, withPageNonce } from './activeContent';
 import { cdnNeeds, katexStylesheetTag, mermaidScriptTag } from './cdnAssets';
+import { todayOf } from './clock';
 import { escapeHtml, resolveColor } from './attrs';
 import { type FrontMatter, parseFrontMatter, unreadFrontMatter } from './frontmatter';
 import { readOnce } from './include';
@@ -121,7 +122,7 @@ function parseTokens(text: string, fm: ParsedDocument, options: RenderOptions): 
     agentBlocks: options.agentBlocks ?? 'collapsed',
     reviewBlocks: options.reviewBlocks ?? 'shown',
     readFile: options.readFile,
-    today: options.today ?? new Date().toISOString().slice(0, 10),
+    today: todayOf(options),
     ...(options.file === undefined ? {} : { file: options.file }),
   };
   const md = sharedMarkdownIt(opts.allowHtml);

@@ -1,4 +1,5 @@
 import { agentViewOfRange } from './agentViewTransform';
+import { todayOf } from './clock';
 import { ancestorBlocks, blocksOf, documentBlocks, questionState, type DocumentBlock, type QueryAncestor } from './documentBlocks';
 import { CALLOUT_TYPES, CONTAINERS, ID_ATTRIBUTES, idList, RISK_LEVELS, STYLE_KEYS } from './spec';
 import { own, suggest } from './util';
@@ -281,7 +282,7 @@ type Block = DocumentBlock;
 /** The blocks of a document that match any of the selectors, in document order. */
 export function querySmd(text: string, selector: string | Selector[], options: QueryOptions = {}): QueryMatch[] {
   const selectors = typeof selector === 'string' ? parseSelector(selector) : selector;
-  const today = options.today ?? new Date().toISOString().slice(0, 10);
+  const today = todayOf(options);
   const lines = text.split(/\r?\n/);
   const blocks = withStale(text, blocksOf(text, lines, today));
   const parents = ancestorBlocks(blocks);
@@ -299,7 +300,7 @@ export function querySmd(text: string, selector: string | Selector[], options: Q
  * How many blocks `selector` matches that an agent-facing query leaves out (see QueryOptions.forAgents): the ones in a
  * section marked {agent=skip} or a `:::human` block. For the line that says a result is shorter than the document's matches.
  */
-export function withheldMatches(text: string, selector: string | Selector[], today = new Date().toISOString().slice(0, 10)): number {
+export function withheldMatches(text: string, selector: string | Selector[], today = todayOf()): number {
   const selectors = typeof selector === 'string' ? parseSelector(selector) : selector;
   const blocks = blocksOf(text, text.split(/\r?\n/), today);
   const people = peopleRanges(blocks);

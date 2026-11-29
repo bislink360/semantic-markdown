@@ -15,9 +15,9 @@ export type TaskRow = TaskInfo & { file: string };
 export type QueryRow = Omit<QueryMatch, 'ancestors'> & { file: string };
 
 /** The .smd files under `target` (itself when it is a file), skipping node_modules and dot folders. */
-export function collect(target: string): string[] {
+export function collect(target: string, log: (message: string) => void = (m) => console.error(m)): string[] {
   if (!fs.existsSync(target)) {
-    console.error(`Not found: ${target}`);
+    log(`Not found: ${target}`);
     return [];
   }
   if (fs.statSync(target).isFile()) return [target];
@@ -25,7 +25,7 @@ export function collect(target: string): string[] {
   for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const full = path.join(target, entry.name);
-    if (entry.isDirectory()) out.push(...collect(full));
+    if (entry.isDirectory()) out.push(...collect(full, log));
     else if (entry.name.endsWith('.smd')) out.push(full);
   }
   return out;

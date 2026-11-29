@@ -110,18 +110,6 @@ function done(content: string, line: number, endLine: number, kind: 'container' 
 }
 
 /**
- * Whether a response written against `recorded` is stale for the block `id` now: true when the block's revision
- * differs, null when the block can't be resolved (missing or ambiguous, which is reported on its own) or no revision
- * was recorded.
- */
-export function isStale(text: string, id: string, recorded: string | undefined): boolean | null {
-  if (!recorded) return null;
-  const now = blockRevision(text, id);
-  if (now.status !== 'resolved') return null;
-  return now.revision !== recorded.trim().toLowerCase();
-}
-
-/**
  * Parse an evidence record's `rev=` value: `R1@3f2a9c1b0d4e,R2@99ab…` gives each supported id its recorded revision.
  * A bare hash applies to every id the record names, which is only unambiguous when it names one.
  */

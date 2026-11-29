@@ -1,5 +1,6 @@
+import { todayOf } from './clock';
 import { removeContainerAttr, setContainerAttr } from './attrEdit';
-import { CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
+import { CONTAINER_CLOSE } from './containers';
 import { quote } from './format';
 import { parseFrontMatter } from './frontmatter';
 import { documentBlocks, type DocumentBlock } from './documentBlocks';
@@ -137,7 +138,7 @@ export interface ReviewWrite extends ReviewActor {
 }
 
 const refuse = (error: string): ReviewResult => ({ ok: false, error });
-const dateOf = (actor: ReviewActor) => actor.today ?? new Date().toISOString().slice(0, 10);
+const dateOf = (actor: ReviewActor) => todayOf(actor);
 
 /** `@maya` from `maya` or `@maya`; undefined when blank or not one word. */
 export function normalizeActor(name: string | undefined): string | undefined {
@@ -619,10 +620,4 @@ export function withoutReviewBlocks(text: string): string {
     rows.splice(r.line, r.endLine, apart ? [''] : []);
   }
   return rows.toString();
-}
-
-/** Whether a line opens a review block (outside code; the caller knows). */
-export function isReviewOpening(line: string): boolean {
-  const m = CONTAINER_OPEN.exec(line);
-  return !!m && REVIEW_CONTAINERS.includes(m[3].toLowerCase());
 }
