@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import MarkdownIt from 'markdown-it';
 import {
-  agentView, extractTasks, formatSmd, outline, parseSmd, renderSmd, smdToConfluence, smdToMarkdown, validateSmd,
+  agentView, extractTasks, formatSmd, outline, parseSmd, renderSmd, smdToMarkdown, validateSmd,
 } from '../src/core';
+import { smdToConfluence } from '../src/core/experimental';
 import { escapeQuoted, findAttrsEnd, parseAttrs } from '../src/core/attrs';
 import { setAttr, setContainerAttr } from '../src/core/attrEdit';
 import { renderBlocks } from '../src/core/blocks';

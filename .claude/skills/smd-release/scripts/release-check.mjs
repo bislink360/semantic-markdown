@@ -307,12 +307,18 @@ const skillNamesAt = (ref) => git('ls-tree', '-d', '--name-only', `${ref}:skills
 let newSkills = [];
 try { newSkills = readdirSync(join(ROOT, 'skills')).filter((d) => existsSync(join(ROOT, 'skills', d, 'SKILL.md'))); } catch { /* none */ }
 diffSet('Agent skills', skillNamesAt(BASE), newSkills);
+const WRITER_CLI_STUB = "#!/usr/bin/env node\nrequire('../../semantic-markdown-reader/scripts/smd.cjs');\n";
 for (const s of newSkills) {
   const md = readFileSync(join(ROOT, 'skills', s, 'SKILL.md'), 'utf8');
   const name = /^name:\s*(.+)$/m.exec(md)?.[1]?.trim();
   if (name !== s) failures.push(`skills/${s}/SKILL.md has name "${name}", which must match its folder name.`);
   const bundled = join(ROOT, 'skills', s, 'scripts', 'smd.cjs');
-  if (existsSync(bundled) && readFileSync(bundled, 'utf8') !== readFileSync(NEW_CLI, 'utf8')) failures.push(`skills/${s}/scripts/smd.cjs is stale. Run npm run build.`);
+  if (existsSync(bundled)) {
+    const content = readFileSync(bundled, 'utf8');
+    const isFullBundle = content === readFileSync(NEW_CLI, 'utf8');
+    const isWriterStub = s === 'semantic-markdown-writer' && content === WRITER_CLI_STUB;
+    if (!isFullBundle && !isWriterStub) failures.push(`skills/${s}/scripts/smd.cjs is stale. Run npm run build.`);
+  }
 }
 
 const [bM, bm, bp] = semver(BASE), [vM, vm, vp] = semver(version);

@@ -5,8 +5,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  decisionLog, extractTasks, IMPORT_FORMATS, madrToSmd, parseFrontMatter, specKitTasksToSmd, validateSmd, type ImportResult,
+  decisionLog, extractTasks, parseFrontMatter, validateSmd,
 } from '../src/core';
+import { IMPORT_FORMATS, madrToSmd, specKitTasksToSmd, type ImportResult } from '../src/core/experimental';
 import { dependsNote } from '../src/core/importers';
 
 const today = '2026-11-10';

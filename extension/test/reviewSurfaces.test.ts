@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  agentView, buildSite, formatSmd, querySmd, renderPage, renderSmd, smdToConfluence, smdToMarkdown, smdToNotion, smdToPandocHtml, validateSmd,
+  agentView, formatSmd, querySmd, renderPage, renderSmd, smdToMarkdown, smdToPandocHtml, validateSmd,
 } from '../src/core';
+import { buildSite, smdToConfluence, smdToNotion } from '../src/core/experimental';
 import { exportTree } from '../src/core/exportTree';
 import { smdToDocx } from '../src/core/docxWriter';
 import { blockRevision } from '../src/core/revision';

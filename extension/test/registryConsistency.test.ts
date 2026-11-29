@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTAINERS, INLINE_DIRECTIVES, RULE_CODES, smdToConfluence, smdToNotion, type RuleCode } from '../src/core';
+import { CONTAINERS, INLINE_DIRECTIVES, RULE_CODES, type RuleCode } from '../src/core';
+import { smdToConfluence, smdToNotion } from '../src/core/experimental';
 
 test('r-10 / CE4: every container in CONTAINERS declares category and budgetTier metadata', () => {
   const validCategories = new Set(['callout', 'layout', 'audience', 'project', 'semantic', 'review', 'developer']);

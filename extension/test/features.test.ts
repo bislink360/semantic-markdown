@@ -5,8 +5,9 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  agentView, extractTasks, getDocumentInfo, issueTasks, outline, planIssueSync, querySmd, renderSmd, smdToMarkdown, validateSmd,
+  agentView, extractTasks, getDocumentInfo, outline, querySmd, renderSmd, smdToMarkdown, validateSmd,
 } from '../src/core';
+import { issueTasks, planIssueSync } from '../src/core/experimental';
 import { inlineText } from '../src/core/agentView';
 import { fenceLines, inlineMathSpans } from '../src/core/parse';
 import { convertInline } from '../src/core/toMarkdown';

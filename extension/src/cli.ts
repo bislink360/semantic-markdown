@@ -4,11 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   agentView, applyFixes, DECISION_STATUS_FILTERS, decisionLog, decisionLogMarkdown, diffSmd, formatRelated, formatSmd, ganttDate,
-  ganttDocument, getDocumentInfo, IMPORT_FORMATS, madrToSmd, markdownToSmd, outline, specKitTasksToSmd, relatedDocs, renderRiskPage, formatTrace, traceRequirements, traceSummary,
+  ganttDocument, getDocumentInfo, markdownToSmd, outline, relatedDocs, renderRiskPage, formatTrace, traceRequirements, traceSummary,
   RISK_STATUS, riskRegister, riskRegisterSummary, riskRegisterText, LATEST_SPEC, smdIndex,
-  statusChanges, statusReportMarkdown, suggest, tasksToCsv, tasksToGantt, type AgentViewOptions, type AgentViewResult,
-  type BudgetResult, type Diagnostic, type DiffResult, type Provenance, type ReportDocument, type Tokenizer,
+  suggest, tasksToCsv, tasksToGantt, type AgentViewOptions, type AgentViewResult,
+  type BudgetResult, type Diagnostic, type DiffResult, type Provenance, type Tokenizer,
 } from './core';
+import {
+  IMPORT_FORMATS, madrToSmd, specKitTasksToSmd, statusChanges, statusReportMarkdown, type ReportDocument,
+} from './core/experimental';
 import { agentText, incompleteLine, peopleOnly } from './core/applicability';
 import { MERGE_HELP, runMerge } from './mergeCommand';
 import { followOptions, runQuery, type QueryFlags } from './queryCommand';

@@ -116,10 +116,15 @@ jobs:
           python -m pip install --disable-pip-version-check "build==$PYTHON_BUILD_VERSION"
           python -m build integrations/mkdocs --outdir release-assets
       - name: Zip the agent skills
-        working-directory: skills
         run: |
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
           for skill in semantic-markdown-reader semantic-markdown-writer; do
-            zip -r -q -X "../release-assets/$skill.zip" "$skill"
+            cp -R "skills/$skill" "$stage/$skill"
+            # Standalone skill zips always carry the full self-contained CLI (even though
+            # semantic-markdown-writer/scripts/smd.cjs is a 2-line forwarding stub in git).
+            cp extension/dist/cli.js "$stage/$skill/scripts/smd.cjs"
+            (cd "$stage" && zip -r -q -X "$GITHUB_WORKSPACE/release-assets/$skill.zip" "$skill")
           done
       - name: Build and zip the Obsidian plugin
         run: |

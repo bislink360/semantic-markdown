@@ -8,6 +8,7 @@
 
 # Generated files: collapsed in diffs and excluded from language stats
 skills/*/scripts/smd.cjs linguist-generated
+integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs linguist-generated
 extension/package-lock.json linguist-generated
 integrations/tree-sitter-smd/src/parser.c linguist-generated
 integrations/tree-sitter-smd/src/grammar.json linguist-generated

@@ -20,14 +20,13 @@ export type { Diagnostic, Fix, Severity, ValidateOptions } from './validate';
 export { smdToMarkdown } from './toMarkdown';
 export { smdToPandocHtml } from './pandoc';
 export type { PandocHtmlOptions } from './pandoc';
+export type { ExportOptions } from './exportTree';
 export { getDocumentInfo, extractTasks } from './meta';
 export type { SmdDocumentInfo, TaskInfo, DecisionInfo, RiskInfo } from './meta';
 export { tasksToCsv, tasksToGantt, ganttDocument, ganttDate, TASK_CSV_COLUMNS } from './taskExport';
 export type { TaskExportRow, GanttOptions } from './taskExport';
 export { acyclicPrerequisites, orderByPrerequisites, taskPrerequisites } from './taskOrder';
 export { markdownToSmd, fillTemplate } from './fromMarkdown';
-export { madrToSmd, specKitTasksToSmd, IMPORT_FORMATS } from './importers';
-export type { ImportFormat, ImportOptions, ImportResult } from './importers';
 export { agentView, outline, estimateTokens, inlineText } from './agentView';
 export type { AgentViewOptions, AgentViewResult, InlineTextOptions, ResolvedSection, PinnedSelection } from './agentView';
 export type { BudgetResult, OmittedSection, Tokenizer } from './budget';
@@ -81,29 +80,9 @@ export { formatSmd } from './format';
 export { dueState } from './render';
 export { SMD_CSS, SMD_RUNTIME_JS, SMD_SITE_CSS, SMD_SITE_JS, renderPage, renderRiskPage } from './assets';
 export { CDN_ASSETS, type CdnAsset } from './cdnAssets';
-export { buildSite } from './site';
-export type { SiteAssets, SiteBuild, SiteFile, SiteOptions, SiteSource } from './site';
-export type { SitePage } from './siteNav';
 export { riskMatrixHtml, riskRegisterHtml, riskBand } from './riskHtml';
 export type { RiskBand, RiskMatrixHtmlOptions } from './riskHtml';
 export { diffSmd } from './diff';
 export type { DiffOptions, DiffResult, FrontMatterChange, SectionChange } from './diff';
-export { statusChanges, statusReport, statusReportMarkdown } from './report';
-export type { ReportDecision, ReportDocument, ReportRisk, ReportTask, StatusChanges, StatusReportOptions } from './report';
-export {
-  addIssueLink, checkTaskLine, issueDraft, issueKey, issueTasks, parseIssueRefs, planIssueSync, stripIssueRefs, taskIssueRef,
-} from './issues';
-export type {
-  IssueDraftSource, IssueRef, IssueState, IssueSyncAction, IssueSyncKind, IssueSyncOptions, IssueSyncPlan, IssueTask,
-} from './issues';
 export { remarkSmd, rehypeSmd, renderSmdFile } from './unified';
 export type { SmdPluginOptions, SmdFileData, SmdVFile, SmdTree, SmdNode } from './unified';
-export { smdToConfluence } from './confluence';
-export { smdToNotion, notionRequests, NOTION_LIMITS } from './notion';
-export type { NotionAnnotations, NotionBlock, NotionRequest, NotionRichText } from './notion';
-export type { ExportOptions } from './exportTree';
-export {
-  reviewItems, withoutReviewBlocks, addComment, addSuggestion, answerQuestion, incorporateQuestion, acceptSuggestion, rejectSuggestion, withdrawItem,
-  resolveComment, reopenItem, rebaseItem, CLOSED_STATES,
-} from './review';
-export type { ReviewItem, ReviewResult, ReviewActor, ReviewWrite, ReviewType } from './review';

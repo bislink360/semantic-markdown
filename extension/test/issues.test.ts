@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import {
   addIssueLink, checkTaskLine, issueDraft, issueTasks, parseIssueRefs, planIssueSync, stripIssueRefs, taskIssueRef,
   type IssueState,
-} from '../src/core';
+} from '../src/core/experimental';
 import { runIssues, type GhResult, type IssuesOptions } from '../src/issueSync';
 
 const URL120 = 'https://github.com/acme/shop/issues/120';

@@ -118,9 +118,9 @@ Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit
 
 :badge[Major release]{color=purple} · :progress{basis=tasks}
 
-- [ ] Tier npm exports into stable (`.`) and `./experimental` with an API snapshot test (`r-09`) :priority[P2] :depends[ph5-4] {#ph6-1}
-- [ ] Deduplicate committed `skills/*/scripts/smd.cjs` bundles (`t-34`) and share one esbuild config across all build scripts (`t-35`) :priority[P2] {#ph6-2}
-- [ ] Evaluate Stage 2 npm workspaces (`t-50`) after verifying clean-checkout `pre-commit`, GitHub Action, JetBrains, Obsidian, MkDocs and skill routes [D1](#D1) :priority[P3] :depends[ph5-4] {#ph6-3}
+- [x] Tier npm exports into stable (`.`) and `./experimental` with an API snapshot test (`r-09`) :priority[P2] :depends[ph5-4] {#ph6-1}
+- [x] Deduplicate committed `skills/*/scripts/smd.cjs` bundles (`t-34`) and share one esbuild config across all build scripts (`t-35`) :priority[P2] {#ph6-2}
+- [x] Evaluate Stage 2 npm workspaces (`t-50`) after verifying clean-checkout `pre-commit`, GitHub Action, JetBrains, Obsidian, MkDocs and skill routes [D1](#D1) :priority[P3] :depends[ph5-4] {#ph6-3}
 
 **Exit gate:** clean-checkout verification passes for npm package, VS Code `.vsix`, JetBrains zip, Obsidian bundle, MkDocs wheel, GitHub Action, skills and `pre-commit`.
 
@@ -354,6 +354,15 @@ extension/src/
 Move one folder per PR and update in-repo `test/`, `build.mjs` and `integrations/obsidian` imports directly in the same PR (no temporary re-export barrels at old paths, since external consumers only import the built `npm/` bundles). Move `extension/src/playground/*` into `playground/src/` so the Playground owns its Compare-tab code, and split `tsconfig` per target (`core`, `vscode`, `cli`/`node`, `playground`).
 
 **Stage 2 (post-release, optional `t-50`):** once Stage 1's folder boundaries and per-target `tsconfig`s are clean, evaluate graduating to npm workspaces (`packages/{core,editor-intel,node-host,cli,vscode-extension,playground}` + `integrations/*`). Before converting root `package.json` to a workspace root, verify how Python `pre-commit` (`language: node`) installs `smd` without pulling all workspace devDependencies (for example, pointing the hook to the published `semantic-markdown` package).
+:::
+
+:::decision{#D2 status=accepted date=2026-11-29 owner=@roshanmadhushanka} Defer Stage 2 npm workspaces until post-7.0 release; keep Stage 1 boundaries and per-target tsconfigs
+Clean-checkout route audit for `t-50`:
+- **`pre-commit` (`.pre-commit-hooks.yaml` + root `package.json`):** `language: node` runs `npm install` on the repository root. Turning root `package.json` into a workspace root without first repointing the hook to the published `semantic-markdown` npm package would pull extension/test devDependencies into every user's pre-commit virtualenv.
+- **GitHub Action (`validate/validate.sh`), JetBrains (`integrations/jetbrains`), MkDocs (`integrations/mkdocs`), and standalone skills:** all consume the committed `skills/semantic-markdown-reader/scripts/smd.cjs` or `bridge.cjs` (and release-staged `semantic-markdown-writer.zip`), so they are decoupled from root workspace layout.
+- **Obsidian (`integrations/obsidian`):** currently installs its `@types/obsidian` devDependency locally and builds against `extension/node_modules` via `extension/scripts/esbuild-common.mjs`.
+
+Because Stage 1 already enforces core purity, host isolation (`editor/`, `services/`, `webview/`), core L0/L1/L2 DAG layering, 0 runtime SCCs, and per-target `tsconfig`s (`typecheck:targets`), Stage 2 npm workspaces conversion is deferred until after 7.0 publishes on npm and `.pre-commit-hooks.yaml` can cleanly target the published package.
 :::
 
 - **API tiering (`r-09`):** tier `core/index.ts` into a narrow stable entry (`.`) and `./experimental` (site builder, Confluence/Notion exporters, review mutations) once the `core/` layers are in place.

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { buildSite, renderSmd, renderStandaloneHtml } from '../src/core';
+import { renderSmd, renderStandaloneHtml } from '../src/core';
+import { buildSite } from '../src/core/experimental';
 import { riskRegisterHtml } from '../src/core/riskHtml';
 import { riskRegister } from '../src/core/risks';
 

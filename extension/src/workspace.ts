@@ -3,8 +3,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   extractTasks, orderByPrerequisites, querySmd, type DecisionEntry, type Diagnostic, type DocumentRead, type MermaidParse,
-  type QueryMatch, type QueryOptions, type RuleSettings, type Selector, type StatusChanges, type TaskInfo,
+  type QueryMatch, type QueryOptions, type RuleSettings, type Selector, type TaskInfo,
 } from './core';
+import type { StatusChanges } from './core/experimental';
 import { agentText } from './core/applicability';
 import { validateDocument } from './services/validation';
 import { compareTasks } from './taskGroups';

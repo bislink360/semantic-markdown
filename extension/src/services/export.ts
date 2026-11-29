@@ -1,6 +1,5 @@
-import {
-  notionRequests, renderPage, smdToConfluence, smdToMarkdown, smdToNotion, type ExportOptions,
-} from '../core';
+import { renderPage, smdToMarkdown, type ExportOptions } from '../core';
+import { notionRequests, smdToConfluence, smdToNotion } from '../core/experimental';
 import { smdToPandocHtml } from '../core/pandoc';
 
 /** Text-producing single-document export formats shared by CLI and VS Code. */

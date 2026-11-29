@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { NOTION_LIMITS, notionRequests, smdToConfluence, smdToNotion, type NotionBlock, type NotionRichText } from '../src/core';
+import { NOTION_LIMITS, notionRequests, smdToConfluence, smdToNotion, type NotionBlock, type NotionRichText } from '../src/core/experimental';
 import { htmlToText } from '../src/core/exportTree';
 import { splitText } from '../src/core/notion';
 

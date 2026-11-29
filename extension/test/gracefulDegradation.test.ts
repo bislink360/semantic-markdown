@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import {
-  agentView, formatSmd, markdownToSmd, parseSmd, renderSmd, smdToConfluence, smdToMarkdown, smdToNotion, smdToPandocHtml, validateSmd,
+  agentView, formatSmd, markdownToSmd, parseSmd, renderSmd, smdToMarkdown, smdToPandocHtml, validateSmd,
 } from '../src/core';
+import { smdToConfluence, smdToNotion } from '../src/core/experimental';
 import { alertCallout, GITHUB_ALERTS } from '../src/core/alerts';
 import { markdownItSmd } from '../src/core/markdownIt';
 import { alertLines, resetParseCache } from '../src/core/parse';

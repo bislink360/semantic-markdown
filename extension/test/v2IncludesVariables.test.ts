@@ -4,8 +4,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import MarkdownIt from 'markdown-it';
 import {
-  agentView, extractTasks, getDocumentInfo, parseSmd, querySmd, renderSmd, smdToConfluence, smdToMarkdown, smdToNotion, validateSmd,
+  agentView, extractTasks, getDocumentInfo, parseSmd, querySmd, renderSmd, smdToMarkdown, validateSmd,
 } from '../src/core';
+import { smdToConfluence, smdToNotion } from '../src/core/experimental';
 import smd from '../src/core/markdownIt';
 import { renderBlocks } from '../src/core/blocks';
 import { exportTree, inlineText } from '../src/core/exportTree';

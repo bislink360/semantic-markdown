@@ -5,7 +5,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import smd from '../src/core/markdownIt';
-import { agentView, buildSite, renderSmd, smdToMarkdown, SUPPORTED_LANGUAGES, validateSmd } from '../src/core';
+import { agentView, renderSmd, smdToMarkdown, SUPPORTED_LANGUAGES, validateSmd } from '../src/core';
+import { buildSite } from '../src/core/experimental';
 import { renderPage } from '../src/core/assets';
 import {
   completeMessages, documentLanguage, EN, format, languageTag, matchLanguage, messagesFor, term, type MessageKey,

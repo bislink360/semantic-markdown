@@ -4,9 +4,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import MarkdownIt from 'markdown-it';
 import {
-  agentView, extractTasks, FRONTMATTER_SCHEMA, frontMatterValues, renderSmd, renderSmdFile, smdToConfluence, smdToMarkdown, smdToNotion,
+  agentView, extractTasks, FRONTMATTER_SCHEMA, frontMatterValues, renderSmd, renderSmdFile, smdToMarkdown,
   smdToPandocHtml, validateSmd,
 } from '../src/core';
+import { smdToConfluence, smdToNotion } from '../src/core/experimental';
 import smd from '../src/core/markdownIt';
 import { renderBlocks } from '../src/core/blocks';
 import { frontMatterFields, isFrontMatterRefusal } from '../src/core/frontMatterEdit';
