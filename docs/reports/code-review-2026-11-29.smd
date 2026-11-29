@@ -1,0 +1,386 @@
+---
+smd: 2
+title: Code review — design, structure, performance and security
+summary: Findings and a 7-phase execution plan from a full audit of the core engine, VS Code extension, CLI, LSP, MCP server, Playground and editor/docs integrations (MkDocs, JetBrains, Obsidian). Ordered from CI guardrails and security fixes through performance, SOLID/OOP cleanup, Spec v1 removal and project structure.
+status: review
+owners: ["@roshanmadhushanka"]
+updated: 2026-11-29
+related:
+  - ../reference/compatibility.md
+  - performance.md
+toc: true
+---
+
+## Overview
+
+The foundation is strong: `extension/src/core` has zero Node or `vscode` imports, parsing is incremental, several boundaries already use ports (`DocumentPort`, `AssistEnv`, the MCP `Sandbox`), Playground sandboxes untrusted HTML in `<iframe srcdoc>`, and the release workflow pins actions by SHA.
+
+The main gaps are: (1) a few real security boundary escapes (JetBrains JCEF CSP off, `runtime.js` unauthenticated `postMessage`, `:::api` attribute injection, `.docx` image traversal and parser DoS vectors), (2) duplicated logic that has begun to drift across scanners, VS Code/LSP providers and host wiring, (3) a 31-file runtime import cycle inside `core/`, and (4) eager bundle/render overhead.
+
+Effort: **S** is under a day, **M** a few days, **L** a week or more. Every location was verified in the code on 2026-11-29 at `ccc8927`.
+
+:::constraint{#C1 scope=document} Keep extension/src/core pure and browser-safe
+Never import `node:*`, `vscode`, `console.*` or parent `../` paths inside `extension/src/core`. Inject I/O (`ReadFile`, `DocumentRead`), clocks (`todayOf`), loggers and optional render callbacks (`SmdContext`) explicitly.
+:::
+
+:::constraint{#C2 scope=document} Preserve backward compatibility through Phases 0–3
+Per `docs/reference/compatibility.md`, do not remove `npm/dist/index.cjs` exports, narrow public option types, drop CLI commands/flags from `--help`, change exit codes, or break corpus outputs before the Major release phases (Phases 4 and 6).
+:::
+
+:::constraint{#C3 scope=document} Keep all caches bounded
+Every new cache in long-running hosts (LSP, MCP, VS Code) must be a bounded LRU or scoped to a single request (`withParses` / `readOnce`), never an unbounded module-level map or set.
+:::
+
+## Execution plan
+
+Overall progress: :progress{basis=tasks}
+
+Checkboxes track **completion** (`[x]` only after a PR merges or passes its exit gate, with PR/commit noted). See [Implementation notes](#implementation-notes) for approval, verification commands and section lookup rules.
+
+### Phase 0: CI and compatibility guardrails
+
+:badge[Internal / Patch]{color=gray} · :progress{basis=tasks}
+
+- [x] Update `release-check.mjs` (recursive `dist/types`, `RULE_CODES` and spec from built `npm/dist/index.cjs`, CLI `--version` check) and make `extension/scripts/test.mjs` recursive :priority[P0] {#ph0-1}
+- [x] Harden CI and release workflows: SHA-pin `ci.yml`, `pages.yml` and `adoption.yml`, set `persist-credentials: false`, drop `cache: npm` from `release.yml` build jobs, fail if `release-check.mjs` is missing, add `timeout-minutes` and `build:playground` [S8](#S8) :priority[P1] {#ph0-2}
+- [x] Add architecture/cycle guard (`check-arch.mjs` enforcing `core/` purity + runtime SCC baseline), enable `noUnusedLocals`/`noUnusedParameters`, and delete stale `styled-markdown-2.x.vsix` files (external linter optional follow-up) :priority[P1] {#ph0-3}
+
+**Exit gate:** CI is green across OS shards, `test-unbuilt`, `build:playground` and `release-check.mjs`.
+
+### Phase 1: Security fixes
+
+:badge[Patch release]{color=red} · :progress{basis=tasks}
+
+- [ ] Fix JetBrains preview CSP (`contentPolicy: true`, `{ html, nonce }`, `CefRequestHandler` allowlist, update `docs/guides/editors.md`) [S1](#S1) :priority[P0] {#ph1-1}
+- [ ] Gate `runtime.js` `postMessage` listener (`data-smd-mode` + Playground `MessageChannel` hook) [S10](#S10) :priority[P0] {#ph1-2}
+- [ ] Sanitize `:::api{method=...}` class suffix in `markdownItHtml.ts:546-550` [S11](#S11) :priority[P0] {#ph1-3}
+- [ ] Confine link checks with `isInside` + `realpathSync.native` and treat all two-slash paths as external in `splitTarget` [S2](#S2) :priority[P0] {#ph1-4}
+- [ ] Confine Word export image reads and allowlist `.docx` hyperlink URI schemes [S7](#S7) [S16](#S16) :priority[P1] {#ph1-5}
+- [ ] Fix parser DoS vectors: ZIP `maxOutputLength`/bounds, YAML front matter/alias cap, and the heading, `glossary.ts` and `variables.ts` ReDoS regexes [S18](#S18) :priority[P1] {#ph1-6}
+- [ ] Confine language server file and folder reads (`readText`, definitions, references, rename, `assistEnv`) [S3](#S3) :priority[P1] {#ph1-7}
+- [ ] Pin MkDocs CDN Mermaid/KaTeX assets with SHA-384 SRI hashes via `bridge.cjs` [S12](#S12) :priority[P1] {#ph1-8}
+- [ ] Harden MCP sandbox dotfiles/`:::include` boundary and add `stopAt` root limit to `loadRuleConfig` [S13](#S13) :priority[P1] {#ph1-9}
+- [ ] Fix `siteBuild.ts` symlink escapes in `removeFiles`, `writeSite` and `copyAssets` [S14](#S14) :priority[P1] {#ph1-10}
+- [ ] Set `"scope": "machine"` on `smd.export.contentPolicy` and add PDF Chromium `file:` request filtering [S15](#S15) [S17](#S17) :priority[P1] {#ph1-11}
+- [ ] Confine CLI `cwd` include roots, optional package lookup, image paste folder and MCP atomic `wx` temp files [S4](#S4) [S5](#S5) [S6](#S6) [S9](#S9) :priority[P2] {#ph1-12}
+- [ ] Close low-severity hardening items (JetBrains `OpenPreviewInBrowserAction` quote/path bug, `validate.sh` `--`, webview `base-uri`/`blockActiveContent`, escaping/prototype-key hygiene, `SECURITY.md` `6.0.x`) :priority[P2] {#ph1-13}
+
+**Exit gate:** `S1`–`S18` closed (`status=closed`) with regression tests (including `< 50 ms` ReDoS timing checks); no unintended snapshot diffs.
+
+### Phase 2: Performance quick wins and hot paths
+
+:badge[Patch release]{color=amber} · :progress{basis=tasks}
+
+- [ ] Cache the two `MarkdownIt` instances (`P2`, with cross-render isolation tests) and hoist fence/HTML `new RegExp` loops (`P6`) :priority[P1] {#ph2-1}
+- [ ] Lazy-load `mermaid-parse.js`, conditional preview `mermaid.min.js`, lazy `hljs` and `katex`, and fast-path CLI `--version`/`--help` (`P1`, `t-22`, `t-42`) :priority[P1] {#ph2-2}
+- [ ] Deduplicate `validateSmd` and `renderSmd` include reads and HTML renders (`P3`, `t-19`, `t-21`) :priority[P1] {#ph2-3}
+- [ ] Skip hidden preview renders and unrelated saves (`P4`, `t-24`), add bounded `hljs` and `frontmatter` LRUs (`P5`), and prune `AgentViewProvider.open` (`P7`) :priority[P1] {#ph2-4}
+- [ ] Fix editor keystroke/hover/status-bar stalls (`P7`), cursor-first LSP/VS Code checks and single-scan rename, LSP config cache (`t-55`), and MCP single-read query (`P8`) :priority[P2] {#ph2-5}
+- [ ] Add `DocumentGraph` `idOwners`/`outgoing` cache + `withParses` (`P9`), pre-nonce `site.ts` shell and batched `evidenceFollower` (`P11`) :priority[P2] {#ph2-6}
+- [ ] Fix Block Editor single-pass `hydrate()`/unchanged shadow roots, `runtime.js` cache-hit guard and `uiLabel` cache, and Playground lazy Compare panes (`P10`) :priority[P2] {#ph2-7}
+- [ ] Balance `parseIncremental1`–`4` unit test suite (`P12`) :priority[P2] {#ph2-8}
+
+**Exit gate:** snapshots and view digests byte-identical; `test-unbuilt` passes; `bench:scenarios` and CLI startup timings confirm gains.
+
+### Phase 3: Cycle break, coding-practice cleanup and shared host services
+
+:badge[Minor release]{color=blue} · :progress{basis=tasks}
+
+- [ ] Break the 31-file `core/` runtime import cycle (`CE2`: leaf `markdownItFactory.ts`, `review`/`riskMatrix` via `SmdContext`, remove `parse.ts` `__rules__` `CE8`) and lock CI at 0 runtime SCCs (`t-36`, `t-37`) :priority[P1] :depends[ph0-1, ph0-3] {#ph3-1}
+- [ ] Clean core hygiene: use `maskCodeSpans` everywhere, rename clashing `LineEdit`/`splitLines`, unify `todayOf(options)` (`r-08`), adopt internal `Result<T, E>`, and remove unused internal dead code (`CE7`, `CE8`) :priority[P2] {#ph3-2}
+- [ ] Clean host hygiene: extract `node/jsonrpc.ts` (`t-44`), inject loggers instead of mutating `console.*`, and remove `extension/src/study/` once Study 2 concludes (`HL5`) :priority[P2] {#ph3-3}
+- [ ] Extract shared `services/{validation,export,query}.ts` (`HL2`) and CLI `CommandSpec` registry + `OptionResult<T>` parsers (preserving `--help` format, `HL3`, `t-41`) :priority[P2] :depends[ph0-1] {#ph3-4}
+- [ ] Unify VS Code (`language.ts`) and LSP (`lsp.ts`/`lspAssist.ts`) onto one host-agnostic `editor/` layer under `test/editor/` fixtures (`HL1`, `t-40`) :priority[P2] {#ph3-5}
+- [ ] Type Block Editor messages (`EditorMessage`), add `ActiveEditorMode`/`PopoverState`, and split `webview/blockEditor.ts` and `blockEditorSession.ts` into focused controllers (`HL4`, `t-43`) :priority[P2] {#ph3-6}
+
+**Exit gate:** 0 runtime SCCs in `core/`, `release-check.mjs` reports 0 breaking changes, `test/editor/` and VS Code integration tests pass.
+
+### Phase 4: Spec v1 removal
+
+:badge[Major release]{color=purple} · :progress{basis=tasks}
+
+- [ ] Execute Spec v1 removal (`sv-01` to `sv-07` in `ROADMAP.smd`): migrate tracked v1 documents, remove `migrate.ts` and ~55 files of `specVersion` branching, and update docs, skills and snapshots :priority[P1] {#ph4-1}
+
+**Exit gate:** single spec-v2 code path across `core/`, tests and snapshots before deep core refactors begin.
+
+### Phase 5: Deep core simplification and Stage 1 project structure
+
+:badge[Minor / Major]{color=indigo} · :progress{basis=tasks}
+
+- [ ] Build one pure `SmdLineScanner` / `scanBlocks` state machine verified against `parseSmd` ranges by property/fuzz tests (`r-07`, `t-38`), then migrate the ~25 scanners (`CE1`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-1}
+- [ ] Consolidate `ContainerDescriptor`/`DirectiveCodec` (`r-10`), exhaustive `BlockVisitor<T>` in `confluence.ts`, and `ValidationContext`/`DiagnosticRule` (`CE3`, `CE4`, `t-39`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-2}
+- [ ] Extract `MandatoryPlanner`, `TransformMode`, `SmdDocument` + `MarkdownConverter` (removing `WeakMap` side-channels), and clean up option bags, opaque booleans and terse identifiers (`CE3`, `CE5`, `CE6`) :priority[P2] :depends[ph3-1, ph4-1] {#ph5-3}
+- [ ] Execute Stage 1 folder move one folder per PR (`core/` L0→L4 DAG + host folders), move `extension/src/playground/*` to `playground/src/`, split per-target `tsconfig`s, and adopt `noUncheckedIndexedAccess` incrementally per layer [D1](#D1) :priority[P3] :depends[ph0-1, ph3-1, ph4-1] {#ph5-4}
+
+**Exit gate:** strict downward `core/` DAG enforced by linter, each target passes its own `tsconfig`, 0 runtime cycles.
+
+### Phase 6: Major API tiering, bundle deduplication and optional workspaces
+
+:badge[Major release]{color=purple} · :progress{basis=tasks}
+
+- [ ] Tier npm exports into stable (`.`) and `./experimental` with an API snapshot test (`r-09`) :priority[P2] :depends[ph5-4] {#ph6-1}
+- [ ] Deduplicate committed `skills/*/scripts/smd.cjs` bundles (`t-34`) and share one esbuild config across all build scripts (`t-35`) :priority[P2] {#ph6-2}
+- [ ] Evaluate Stage 2 npm workspaces (`t-50`) after verifying clean-checkout `pre-commit`, GitHub Action, JetBrains, Obsidian, MkDocs and skill routes [D1](#D1) :priority[P3] :depends[ph5-4] {#ph6-3}
+
+**Exit gate:** clean-checkout verification passes for npm package, VS Code `.vsix`, JetBrains zip, Obsidian bundle, MkDocs wheel, GitHub Action, skills and `pre-commit`.
+
+## Compatibility, CI and tooling
+
+Per `docs/reference/compatibility.md`, Phases 0–3 are **Patch/Minor-safe**. Only **Phase 4** (Spec v1 removal `sv-01..07`) and **Phase 6** (npm API tiering `r-09`, skill CLI path deduplication `t-34`, and any `pre-commit` change in Stage 2 workspaces `t-50`) require a **Major** release.
+
+- **Fix 4 hardcoded assumptions in `.claude/skills/smd-release/scripts/release-check.mjs` before Phase 3/5:**
+  - `release-check.mjs:264` reads `npm/dist/types` non-recursively and throws `EISDIR` once `core/` gains subdirectories; make it recursive.
+  - `release-check.mjs:196` regex-scrapes diagnostic codes from `extension/src/core/validate.ts`; read `RULE_CODES` from the built `npm/dist/index.cjs` instead.
+  - `release-check.mjs:156-157` copies `extension/src/core/spec.ts` alone into `tmpdir()`; load spec tables from `npm/dist/index.cjs` (or bundle in place).
+  - `release-check.mjs:78` reads `extension/src/cli.ts` directly for `pkg.version`; verify `node dist/cli.js --version` against `package.json` instead.
+- **Test discovery & CI checks:** make `extension/scripts/test.mjs` recursive (`t-32`), keep `test-unbuilt` green when adding lazy loads, add `npm run build:playground` and `timeout-minutes` to `ci.yml`, and make `ci.yml:298-300` fail if `release-check.mjs` is missing (`t-29`).
+- **Linter & compiler strictness:** add `typescript-eslint` (or Biome) with `no-floating-promises`, `no-restricted-imports` keeping `core/` pure, and a CI import-cycle check (0 runtime SCCs). Split `extension/tsconfig.json` per target (`core`, `vscode`, `cli`/`node`, `playground`), enable `noUnusedLocals` and `noUnusedParameters` immediately, adopt `noUncheckedIndexedAccess` incrementally per layer, and delete stale `styled-markdown-2.x.vsix` files in `extension/`.
+- **Public type & CLI `--help` preservation:** keep public npm option types (`AgentViewOptions`, `RenderOptions`, `ValidateOptions`) flat via interface composition when splitting internal option bags, and keep generated CLI `--help` matching `release-check.mjs:247-251`.
+
+## Security findings
+
+:::risk-matrix Security findings
+:::
+
+:::risk{#S1 impact=high likelihood=medium status=open} JetBrains preview runs document scripts with no content policy
+`smd/renderHtml` in the language server returns the page with `contentPolicy: false` (`extension/src/lsp.ts:504`). The JetBrains plugin loads it in JCEF (`integrations/jetbrains/src/main/kotlin/com/bislink360/smd/SmdPreviewEditor.kt:115`) with raw HTML on and `setOpenLinksInExternalBrowser(true)`. A malicious `.smd` can run a script, include a workspace file such as `.env` and send its text out, or launch arbitrary external URI handlers.
+
+**Fix:** keep the content policy on. Return the page nonce in the response (`{ html, nonce }`) so the plugin can put it on its own scroll script (or restore scroll via `executeJavaScript`), add a `CefRequestHandler` allowlisting only `http:`, `https:` and `mailto:` on user gesture, and update `docs/guides/editors.md`.
+:::
+
+:::risk{#S2 impact=medium likelihood=medium status=open} Link checks touch any path, including Windows network shares
+`fileExists` is not confined to the workspace in `extension/src/language.ts:100`, `extension/src/lsp.ts:190` and `extension/src/workspace.ts:35` (CLI, MCP `validate`). On Windows a link such as `[x](/\host/share/a.smd)` resolves to a UNC path, so just opening the file makes Node connect to that share and can leak the user's NTLM hash. The MCP `validate` tool also reveals whether files outside `--root` exist.
+
+**Fix:** check both the lexical path (`isInside(root, target)`) and `realpathSync.native` (matching `readerFor`, and tightening `extension/src/mkdocsBridge.ts:142,162` to check real paths too) before `existsSync`. Treat links outside the roots as unchecked so they neither probe nor raise false errors, and update `splitTarget` in `extension/src/core/links.ts:162` so any decoded path starting with two slashes of either kind (`//`, `/\`, `\/`, `\\`) is treated as external.
+:::
+
+:::risk{#S3 impact=low likelihood=medium status=open} Language server reads files outside the workspace
+`readText` in `extension/src/lsp.ts:524` is a plain `readFileSync`, and `fileDefinition`, `idDefinition`, `workspaceTexts` and `assistEnv` (`lsp.ts:313-332,451-457,512-513`) resolve paths without workspace containment. A rename can also produce edits for files outside the workspace.
+
+**Fix:** route these reads and directory listings through `this.reader(file)` or an `isInside` + `realpathSync.native` check against `[path.dirname(file), ...this.roots]`.
+:::
+
+:::risk{#S4 impact=low likelihood=low status=open} CLI include roots trust the working directory
+`embedRoots` in `extension/src/workspace.ts:41` adds `process.cwd()`. Running `smd export untrusted/doc.smd` from the home folder lets the document include `../../.ssh/id_rsa`.
+
+**Fix:** add cwd only when the document is inside it.
+:::
+
+:::risk{#S5 impact=low likelihood=low status=open} Optional packages load from the project's node_modules
+`extension/src/optionalPackage.ts:21` searches `process.cwd()` first and `extension/src/pdfExport.ts:66` adds the workspace folder, so PDF export and `--tokenizer` can run repository code. VS Code is covered by Workspace Trust; the CLI and MCP are not.
+
+**Fix:** prefer the extension folder and global folders, gate workspace `node_modules` resolution in `pdfExport.ts` on `vscode.workspace.isTrusted`, or document the behavior for CLI/MCP.
+:::
+
+:::risk{#S6 impact=low likelihood=low status=open} Image paste folder can point outside the workspace
+`smd.images.folder` is workspace-overridable and `imageFolder` uses `path.resolve` (`extension/src/editing.ts:105`). A workspace setting such as `../../x` writes pasted or dropped images outside the workspace (in both the Text Editor and Block Editor).
+
+**Fix:** enforce lexical `isInside` and `realpathSync.native` containment against the workspace (or document) root in `imageFolder()` / `targetFolder()` (keep workspace configurability only inside that root, or set `"scope": "machine"` if repo settings should not change the folder at all — see [Q1](#Q1)).
+:::
+
+:::risk{#S7 impact=medium likelihood=medium status=open} Word export reads images from any path
+`readImage` in `extension/src/docx.ts:132` calls `fs.readFileSync(path.resolve(dir, rel))` with no root or symlink containment. Untrusted `.smd` files can embed arbitrary local PNG/JPEG/GIF files into the `.docx` and, on Windows, trigger outbound SMB / NTLM hash leakage via UNC paths (`//host/share/img.png`).
+
+**Fix:** apply the same lexical `isInside`, `realpathSync.native` and UNC rejection checks used by `readerFor` and `linkPolicy.ts`.
+:::
+
+:::risk{#S8 impact=low likelihood=low status=closed} Three workflows pin actions by tag
+`ci.yml`, `pages.yml` and `adoption.yml` use tags such as `actions/checkout@v4`. `ci.yml` checkouts keep credentials. `release.yml` restores the npm cache in jobs that build published artifacts.
+
+**Fix:** pin by SHA as `release.yml` does, set `persist-credentials: false`, and drop `cache: npm` from release build jobs.
+:::
+
+:::risk{#S9 impact=low likelihood=low status=open} MCP temp file follows symlinks
+`replaceFile` writes `.<name>.<pid>.tmp` with `writeFileSync` (`extension/src/mcpWrite.ts:218`). A planted symlink in the root could redirect the write, and concurrent JSON-RPC batch writes (`mcpProtocol.ts:108` `Promise.all`) can collide on the same temp file.
+
+**Fix:** open with `flag: 'wx'` and a random suffix, and serialize writes per file.
+:::
+
+:::risk{#S10 impact=high likelihood=medium status=open} Unauthenticated postMessage in runtime.js injects HTML into static sites and exports
+`extension/media/runtime.js:240,773-782` defaults `isPreview` to `true` whenever `<body data-smd-mode>` is absent — true on every `smd build` site (`site.ts:317`), standalone HTML export (`render.ts:322`), MkDocs page and the Playground preview frame. Line 774 listens to `window` `message` events with no `origin` or `source` check and assigns `document.getElementById('smd-root').innerHTML = msg.html` without `blockActiveContent()`. Any cross-origin page framing or opening a published docs site can replace `<main>` (phishing/spoofing), escalating to cross-origin DOM XSS whenever `--no-content-policy` is used or no nonce CSP is present.
+
+**Fix:** register the `window` `message` listener only when `vscode && isPreview`. Emit `data-smd-mode="static"` on sites and exported pages, and `data-smd-mode="playground"` in the Playground so `playground/src/previewLinks.ts:59-64` calls an explicit runtime update hook from its authenticated `MessageChannel` port.
+:::
+
+:::risk{#S11 impact=high likelihood=medium status=open} api container method attribute injects raw HTML bypassing allowHtml: false
+`apiOpen` in `extension/src/core/markdownItHtml.ts:546-550` interpolates `method.toLowerCase()` raw into `class="smd-api-method smd-api-${method.toLowerCase()}"`. Because `parseAttrs()` allows single-quoted and escaped double-quoted values, a crafted `method` breaks out of `class="..."` and injects arbitrary attributes or tags even when `renderSmd` is called with `allowHtml: false`.
+
+**Fix:** sanitize the class suffix with `.replace(/[^a-z0-9-]/g, '')` (as `pill()` and `requirementOpen()` already do) and escape with `escapeHtml()`.
+:::
+
+:::risk{#S12 impact=medium likelihood=medium status=open} MkDocs plugin loads unpinned Mermaid CDN script without SRI
+`integrations/mkdocs/mkdocs_semantic_markdown/plugin.py:28-29` hardcodes `mermaid@11/dist/mermaid.min.js` (a mutable major tag) and `katex@0.16.11` with no `integrity` hash or `crossorigin="anonymous"`, contradicting `extension/src/core/cdnPins.ts`.
+
+**Fix:** return pinned URLs and SHA-384 SRI hashes from `cdnPins.ts` through `bridge.cjs` and emit `integrity` and `crossorigin="anonymous"`.
+:::
+
+:::risk{#S13 impact=medium likelihood=medium status=open} MCP sandbox reads dotfiles/non-.smd includes and walks parent configs above --root
+`extension/src/mcp.ts:15,75-77` states only `.smd` files are read, yet `Sandbox.reader` delegates to `readerFor` with no extension or dotfile check, allowing `:::include{file=".env"}` inside `--root`. `loadRuleConfig` (`extension/src/config.ts:21-34`) also walks parent folders above `box.root` up to `.git` or `/` and exposes errors in `configProblems`.
+
+**Fix:** reject dotfiles (`.env`, `.git/*`, etc.) in `Sandbox.reader`, restrict `:::include` specifically to `.smd`/`.md` (keeping explicit code-fence embeds separate so `file="src/..."` is not broken if enabled), and add a `stopAt` root boundary to `loadRuleConfig`.
+:::
+
+:::risk{#S14 impact=medium likelihood=low status=open} Symlink escape in smd build output writing and --clean deletion
+`extension/src/siteBuild.ts:81-84,117-178` verifies `realpathSync` on copied asset sources, but `removeFiles` (`--clean`), `writeSite` and `copyAssets` do not verify real paths inside `out`. A symlinked directory or file inside `out` can delete or overwrite files outside `out`. Line 83 also checks `!rel.startsWith('..')`, rejecting legitimate filenames starting with `..`.
+
+**Fix:** verify `realpathSync.native` of target parent directories against `out`, use `lstatSync` in `removeFiles`, and reuse `workspace.ts:isInside`.
+:::
+
+:::risk{#S15 impact=medium likelihood=low status=open} Workspace settings can disable HTML export content policy
+`smd.export.contentPolicy` in `extension/package.json:625-629` has default workspace scope rather than `"scope": "machine"`, letting a repository's `.vscode/settings.json` silently turn off CSP for Export to HTML.
+
+**Fix:** set `"scope": "machine"` on `smd.export.contentPolicy`.
+:::
+
+:::risk{#S16 impact=medium likelihood=low status=open} Incomplete URI scheme filter in Word export hyperlinks
+`linkTarget` in `extension/src/core/docxWriter.ts:663-670` only checks case-sensitive `!target.startsWith('javascript:')`, allowing `JavaScript:`, `vbscript:`, `file:///`, `\\host\share` and custom handlers (`ms-msdt:`) into `word/_rels/document.xml.rels` with `TargetMode="External"`.
+
+**Fix:** replace with a strict allowlist matching `linkPolicy.ts` (`http:`, `https:`, `mailto:`, or relative paths without leading `//` or `\\`).
+:::
+
+:::risk{#S17 impact=medium likelihood=low status=open} Headless Chromium SSRF and local file image reads during PDF export
+`extension/src/pdf.ts:198-215` and `extension/src/pdfBrowser.ts:138-226` print local HTML under `contentPolicy` (`activeContent.ts:38-45`), which allows `img-src`, `style-src`, `font-src` and `media-src` from `file:`, `http:` and `https:`. Printing an untrusted `.smd` can probe internal HTTP endpoints or embed arbitrary local images via `../../../../secret.png`.
+
+**Fix:** intercept requests with CDP `Fetch` / `page.route` to confine `file:` loads to document and workspace roots, and offer an offline or pinned-CDN-only mode for untrusted prints (see [Q2](#Q2)).
+:::
+
+:::risk{#S18 impact=medium likelihood=low status=open} Denial-of-service vectors in ZIP decompression, YAML aliases and regex backtracking
+Three parser DoS gaps affect CLI, LSP, MCP and Playground: (1) `referenceStyles` (`extension/src/docx.ts:145`) runs uncapped `inflateRawSync` and `unzipEntry` (`extension/src/core/zip.ts:129-154`) lacks slice bounds checks (ZIP bomb on `--reference-doc`); (2) `yaml.load` (`extension/src/core/frontmatter.ts:67`) places no cap on front matter size or YAML alias expansion; (3) quadratic/cubic regex backtracking stalls for over 1 s on crafted lines in six heading regexes (`agentView.ts:1436`, `validate.ts:212`, `changelog.ts:128`, `revision.ts:48`, `taskLines.ts:18-20`), `glossary.ts:112` (unanchored email branch, 653 ms on a 30 KB token) and `variables.ts:107` (repeated `$1`).
+
+**Fix:** pass `{ maxOutputLength: 10 * 1024 * 1024 }` and bounds-check `unzipEntry`, cap front matter size/aliases, trim heading tails linearly before matching, and anchor the email branch with `(?<=^|[\s<>])`.
+:::
+
+:::details Additional low-severity and hardening items
+- **JetBrains external preview (`OpenPreviewInBrowserAction.kt:61-69`):** `RELATIVE_SRC` drops the closing `"` when rewriting `src="..."` and allows `..` path traversal outside the document folder.
+- **GitHub Action argument injection (`validate/validate.sh:26-46`):** append `--` before positional `SMD_PATHS` so filenames starting with `-` cannot inject CLI flags.
+- **VS Code webview defense-in-depth (`webviewShell.ts:43-52`, `preview.ts:197`):** add `base-uri` to `webviewCsp()` and pass preview/Block Editor HTML through `blockActiveContent()`.
+- **Prototype-key & escaping hygiene:** use `Object.create(null)` for `attrs.values` (`attrs.ts:27`), guard `Object.hasOwn(schema.properties, key)` in `mcpProtocol.ts:187`, escape `h.slug` and `page.theme` in `render.ts:241,312`, sanitize `<svg>` in `pandoc.ts:385`, pass `maxSize: 100` to `katex.renderToString` (`markdownItHtml.ts:905`), and cap stdio line buffers in `mcpProtocol.ts` and `mkdocsBridge.ts`.
+- **Supply chain & docs hygiene:** raise `devDependencies` lower bounds in `extension/package.json:658-667` to the patched versions locked in `package-lock.json`, and update `SECURITY.md:9` from `2.5.x` to `6.0.x`.
+:::
+
+:::details Security controls already in place
+- Webview content policy with a per-load nonce, no `unsafe-eval`, `form-action 'none'`, command URIs off (add `base-uri` and `blockActiveContent()` per hardening items above).
+- Link policy allows only `http`, `https` and `mailto` externally and refuses `command:`, `javascript:`, `data:` and network paths.
+- Include and embed readers check the written path and the real path against the roots, with depth and size limits.
+- Most `{attrs}` are escaped and styles come from an allowlist (except [S11](#S11)). KaTeX keeps `trust: false` and Mermaid uses `securityLevel: 'strict'`.
+- Core exported pages carry a strict content policy and core CDN assets carry SHA-384 SRI hashes (close [S10](#S10), [S12](#S12) and [S15](#S15) to make that uniform across static sites, MkDocs and VS Code export settings).
+- No `shell: true`; arguments are always arrays. Pandoc and browser paths are machine-scoped settings.
+- The extension is disabled in Restricted Mode. YAML is loaded with `CORE_SCHEMA`.
+:::
+
+## Performance findings
+
+Ranked by measured impact and effort. All caches must satisfy [C3](#C3).
+
+### High-impact quick wins
+
+- **P1. Lazy-load Mermaid, highlight.js, KaTeX and heavy CLI subcommands.** `mermaid-parse.js` (3.42 MB, ~118 ms and +25 MB RAM) loads unconditionally in `cli.ts:490`, `lsp.ts:77` and `mcp.ts:277` even with zero diagrams, and `preview.ts:198` injects `mermaid.min.js` (3.57 MB) into every preview. `highlight.js/lib/common` (~57 ms, 368 KB) and `katex` (~17 ms, 586 KB) load eagerly on boot; `cli.ts:5-44` imports `skillsBundle` and every subcommand up front (`cli.js --version` takes 156 ms vs 65 ms for bare Node); and `locales.ts` (1,233 lines) bundles all 6 non-English locales eagerly. Fix: gate `mermaid-parse.js` and `mermaid.min.js` on diagram presence (as `language.ts:109` already does), lazy-load `hljs` inside `highlight()`, `katex` inside `renderMath()`/`checkMath()`, and heavy CLI subcommands after fast-pathing `--version`/`--help` (`t-22`, `t-42`). **S–M**
+- **P2. Cache the two `MarkdownIt` instances instead of constructing one per render.** `parseTokens` (`extension/src/core/render.ts:208`) calls `createMarkdownIt(opts)` on every `renderSmd`, `parseSmdTokens`, preview update, Block Editor render and `smd build` page, even though construction depends only on `allowHtml: boolean` (all other options read from `env`). Fix: cache two shared instances (`allowHtml: true` and `false`), matching `titleMarkdown()` (`render.ts:128`). **S**
+- **P3. Deduplicate include reads and HTML renders inside `validateSmd` and `renderSmd`.** Validating a document with 3 includes reads 21 files and runs up to 3 full `renderSmd` calls (`includeCheck.ts:149,163,172`) plus duplicate `documentIdIndex`, `findVariables` and `scanTasks` passes. Fix: wrap `validateSmd` and `renderSmd` in per-call `readOnce` + `withParses`, and share one token/index pass across link, figure and glossary checks (`t-19`, `t-21`). **S**
+- **P4. Skip hidden preview renders and unrelated save refreshes.** `update()` in `extension/src/preview.ts:153` renders hidden panels on every pause (~81 ms at 10k lines), and `onDidSaveTextDocument` (`preview.ts:28-31`) refreshes every open `.smd` preview whenever any workspace file is saved even if the document has no includes or embeds. Fix: set a dirty flag for hidden panels and render on reveal; only refresh on external saves when the document actually references includes/embeds (`t-24`). **S**
+- **P5. Add bounded caches for code highlighting and front matter.** `highlight.js` costs ~2.2 ms per 30-line block on every preview update (`render.ts:112`); `parseFrontMatter` has >70 call sites and splits the whole document each time (`frontmatter.ts:49`). Fix: add a bounded LRU keyed by `(lang, code)` for highlighting, and find the closing `---` with `indexOf` plus a small bounded LRU (preserving immutability) for `parseFrontMatter`. **S**
+- **P6. Hoist fence regexes out of per-line loops (paired with [S18](#S18) ReDoS fixes).** Five scanners compile `new RegExp(...)` on every line inside a fence or raw HTML block (`validate.ts:148`, `agentView.ts:1302`, `toMarkdown.ts:92,99`, `mermaid.ts:29`, `format.ts:120`). Fix: compile once on fence/tag open or match with character checks. **S**
+
+### Workspace, UI and build hot paths
+
+- **P7. Eliminate keystroke, hover and status-bar stalls.** Status bar updates have no debounce (`statusWorkflow.ts:109`); completion triggers on space and copies the document ~6 times (`language.ts:1025`); plain-prose hovers run 5+ full-document scans and `fs.realpathSync.native` via `embedHover` before checking if the line is a fence (`language.ts:484-510`); the agent status item computes both full and brief views on every editor switch (`agentViewUi.ts:152`); and `AgentViewProvider.open` (`agentViewUi.ts:14,22`) leaks closed URIs forever. Fix: debounce, short-circuit by line prefix before scanning/stating, compute brief view lazily, and prune closed URIs. **S–M**
+- **P8. Avoid redundant workspace scans in LSP, VS Code and MCP.** `lsp.ts:345-383` walks and reads the entire workspace before checking whether the cursor is on a heading or block ID; both `lsp.ts` and `language.ts:943-954` read the workspace twice back-to-back across `prepareRename` and `rename`; `lsp.ts:184` reloads `.smdrc` on every validation; and MCP `queryTool`/`contractQueryTool` read every file twice (`mcp.ts:242-258`). Fix: check the cursor target first and reuse one scan across `prepareRename` + `rename` immediately (**S**), cache LSP rule config on file changes (`t-55`), drop the double MCP read, and evaluate a watcher-fed workspace index under `t-49`. **S then M**
+- **P9. Stop `DocumentGraph` from thrashing the 3-entry `parseSmd` cache.** Graphs with more than 3 linked files evict cached parses during `derive()` (`parse.ts:438`, `graph.ts:212-385`), and `outgoing(node)` (`graph.ts:272`) linearly scans all edges in the file (unlike indexed `incoming`). Fix: cache `idOwners`, `bodyStartLine` and an `outgoing` index on `Loaded`, and wrap graph traversals in `withParses`. **S–M**
+- **P10. Fix preview, Block Editor and Playground DOM/render churn.** In `runtime.js`, `applyUpdate` forces up to 4 synchronous reflows via `lineItems()` (`L634-699`), `renderDiagrams` invokes `mermaid.initialize` and 30+ `getComputedStyle` reads even on 100% cache hits (`L428-540`), and `uiLabel` calls `JSON.parse` on every lookup (`L150-159`). In the Block Editor, `reconcile` calls `rt.hydrate(node)` per block (running document-wide `querySelectorAll` N times, `webview/blockEditor.ts:450`) and rebuilds child shadow roots for unchanged blocks (`L413-419`). In Playground, `panes.ts:129-142` runs 4 Compare-tab renders on every debounced keystroke even while hidden, and `main.ts:165` rebuilds the gutter on every character. Fix: hydrate once per container, skip `mermaid.initialize` when `pending.length === 0`, cache `uiLabel`, lazily render Compare panes, and evaluate block-level preview patching (`t-52`). **S then M–L**
+- **P11. Cut doubled site-shell work and unbatched evidence views.** `withPageNonce` in `site.ts:281-338` runs `shellText` and an O(P²) `sidebarHtml` tree walk twice per page, and `evidenceFollower` (`agentView.ts:2034`) calls `agentViewOfRange` in a loop instead of batching. Fix: precompute nonce-independent site HTML + ancestor set before `withPageNonce`, and batch `evidenceFollower` with `agentViewRanges`. **S**
+- **P12. Test suite balance.** `parseIncremental1` to `4` account for 46% (506 s) of the 1,101 s weighted unit suite (`extension/scripts/test-weights.json`). Fix: split them further, or run fewer fuzz steps on PRs and the full count nightly. **S**
+
+## Coding practices
+
+Apply these SOLID, OOP and self-explainability rules to all new code and every refactor PR so complexity and duplication do not return:
+
+- **Single Responsibility (SRP):** keep modules cohesive around one domain or actor. Break up multi-responsibility functions over ~80–100 lines and files over ~400–500 lines along natural domain seams (protocol, state/OT, view model, UI controller; or scanner, rules, reporter).
+- **Open/Closed (OCP):** represent extensible constructs (containers, inline directives, CLI commands, export formats, validation rules) as declarative descriptors or typed `Record<Kind, Handler>` visitor tables so adding a kind edits one registry and fails at compile time if a handler is missing.
+- **Interface Segregation & Liskov (ISP / LSP):** keep option interfaces small and role-focused (separate selection, budget, host I/O and internal caches) instead of 20–40 field kitchen-sink bags. Keep callback signatures (`Push`, `ReadFile`, `today`) consistent across callers.
+- **Dependency Inversion (DIP):** enforce [C1](#C1). Inject I/O, clocks (`todayOf`), loggers and optional render hooks (`SmdContext`) explicitly — never via bare side-effect imports, global `console.*` overwrites, or module-level `WeakMap` side-channels.
+- **Pragmatic OOP & domain modeling:** use value objects (`SmdDocument`), stateful converters (`MarkdownConverter`, `MandatoryPlanner`, `TreeBuilder`) and discriminated-union state machines (`TransformMode`, `ActiveEditorMode`, `PopoverState`) whenever procedures otherwise thread 5+ mutable locals or parallel nullable globals.
+- **Self-explainable code:** prefer descriptive domain identifiers over single-letter chains (`ctx.messages` instead of `c.b.m`), named option objects or enums over positional booleans (`closeGrid({ refocus: false, commit: false })` instead of `closeGrid(false, false)`), and explicit `Result<T, E>` / `OptionResult<T>` unions over tri-state `T | undefined | null` or error-message string matching.
+
+## Architecture and design findings
+
+### Core engine
+
+- **CE1. About 25 hand-written line scanners disagree.** Fence, math and container tracking is reimplemented in `footnotes`, `figures`, `glossary`, `include`, `links`, `toMarkdown`, `validate`, `agentView` and others. `footnotes.ts:43` treats a fence indented 4 or more spaces as a fence; the others don't; `closesFence` exists in five copies. Fix: build one pure `SmdLineScanner` / `scanBlocks` state machine verified against `parseSmd` ranges by property/fuzz tests (`r-07`, `t-38`), then migrate consumers one at a time after Spec v1 removal. **L**
+- **CE2. 31 modules form one runtime import cycle (and 55 including types).** `parse` imports `render`; `render.ts:2` uses a bare side-effect `import './review'` while `npm/package.json` declares `sideEffects: false`; `render.ts:13` pulls in `riskHtml` → `risks` → `query`; and `query` pulls in `agentView` and `meta` → `validate`. Fix: extract leaf `markdownItFactory.ts` (`Heading`, `Env`, `createMarkdownIt`), pass `review` and `riskMatrix` callbacks through `SmdContext`, move `inlineText` and `estimateTokens` to leaf modules, and move `extractTasks` out of `meta.ts` (`t-37`). **M**
+- **CE3. God functions and tangled modes (SRP).** `mandatoryPlan` is 371 lines (`applicability.ts:307`), `transform` is 316 lines multiplexing five mutually exclusive modes (`onlyAgentBlocks`, `onlyDangers`, `onlyMandatory`, `onlyConstraints`, `pick`) with ~25 mutable locals (`agentView.ts:1175`), and `validateSmd` is 167 lines with a 41-import fan-out. Fix: replace `transform`'s flags with a `TransformMode` discriminated union, extract a `MandatoryPlanner` class, and move validation onto a `ValidationContext` + `DiagnosticRule` registry with one `Push` signature (declared four times today, with swapped params in `checkIncludes`, `t-39`). **M–L**
+- **CE4. Shotgun surgery for containers and directives (OCP).** Adding a container touches 8–9 files (`spec.ts`, `markdownItHtml.ts`, `agentView.ts`, `exportTree.ts`, `toMarkdown.ts`, `validate.ts`, `semanticCheck.ts`, `language.ts`, `lsp.ts`), and adding an inline directive touches 7 switches/maps. Fix: promote `spec.ts` entries into declarative `ContainerDescriptor` / `DirectiveCodec` metadata (`r-10`), and convert `confluence.ts:108`'s unchecked `switch (b.kind)` to an exhaustive mapped `BlockVisitor<T>` record matching `exportTree.ts:148` and `notion.ts:116`. **M**
+- **CE5. WeakMap side-channels and missing `SmdDocument` value object (DIP / OOP).** `parse.ts:272-327` attaches 7 derived fields (`fenceStarts`, `alertsOf`, `commentsOf`, `ownersOf`, `tasksOf`, `rowsOf`, `itemsOf`) via external `WeakMap`s, and `toMarkdown.ts:167-242` uses 4 module-level `WeakMap<ToMarkdownOptions, ...>` side-channels (with `githubHeadingIds` passing a dummy `{}` solely as a map key). Fix: store parsed fields on an `SmdDocument` / `DocumentParse` value object and wrap `toMarkdown.ts` in an internal `MarkdownConverter` class. **M**
+- **CE6. Kitchen-sink option bags, opaque booleans and cryptic names (ISP / self-explainability).** `AgentViewOptions` (`agentView.ts:58-136`, 20 fields), `TransformOptions` (`agentView.ts:1079-1123`, 41 fields) and `SessionOptions` (`blockEditorSession.ts:624-656`, 13 fields) mix unrelated roles; call sites pass positional booleans (`closeGrid(false, false)`, `emit(l, i, false)`, `this.insert(b, ..., true)`) and single-letter property chains (`c.b.m['requirement.label']` in `exportTree.ts:459`). Fix: split option bags into small role ports (keeping public types flat per [C2](#C2)), replace positional booleans with named options or enums, and rename terse locals in `exportTree.ts`, `parse.ts`, `agentView.ts` (`ViewLength`) and `webview/blockEditor.ts`. **M**
+- **CE7. Incorrect helper copies, inconsistent errors and dead code.** Naive code-span regexes appear in `validate.ts:621`, `graph.ts`, `links.ts` and `figures.ts` where `maskCodeSpans` is correct; two `LineEdit` interfaces (`refactors.ts`, `sourceEdit.ts`) have different range rules and `splitLines` exists in two copies (`blockMerge.ts`, `sourceEdit.ts`); six result/error shapes exist and `applicability.ts:246` branches on message text (`migrate.ts:193` goes away with Spec v1 removal `sv-04`); `figureIndex`, `isReviewOpening` and `isStale` are unused along with ~25 internal-only exports. Fix: use `maskCodeSpans`, unify/rename clashing types, adopt internal `Result<T, E extends { code; message }>`, and delete/un-export dead internal code. **S–M**
+- **CE8. Private `markdown-it` internals and wall-clock drift.** `parse.ts:193,227` accesses `(ruler as any).__rules__` (`t-36`); `new Date()` is called across 17 UTC sites in `core/` while `mcpWrite.ts:257` uses local calendar date (`r-08`). Fix: remove `__rules__` access and route every default date through one `todayOf(options)` helper. **S**
+
+### Host layer
+
+- **HL1. VS Code and the language server duplicate editor intelligence, and copies have drifted.** Completion, hover, go-to-definition, rename, outline and formatting live in both `extension/src/language.ts` and `lsp.ts`/`lspAssist.ts` (for example, LSP outline includes decisions/risks while VS Code lists headings only; LSP completes comma-separated IDs while VS Code does not; VS Code offers `alert/caution` quick fixes while LSP does not). Fix: promote `lspAssist` plus a new `editor/navigation.ts` to the single host-agnostic implementation over a `WorkspacePort`, with thin VS Code and LSP adapters (`t-40`). **L**
+- **HL2. Duplicated host orchestration (validation, exports, query).** Validation is wired in five places (CLI, MCP, MCP write tools, LSP, VS Code) with the Mermaid regex copied; exports are wired twice with different presets; and MCP `query` uses an older path than CLI `query`. Fix: extract host-neutral `services/validation.ts`, `services/export.ts` (format registry) and `services/query.ts`. **M**
+- **HL3. CLI monolith and tri-state option parsers.** `cli.ts` keeps three parallel command tables (`switch`, `COMMAND_OPTIONS`, `HELP`), declares `Args` five times, uses three output styles, and overloads `T | undefined | null` in option parsers (`cli.ts:720-741`, where `includedInstructions()` collapses `null` and `undefined`). Fix: each command exports a `CommandSpec { name, options, help, run(args, io) }`, option parsers return `OptionResult<T>`, and only `bin.ts` executes side effects (`t-41`). **M–L**
+- **HL4. Block Editor monolith and untyped webview messages.** `webview/blockEditor.ts` is one 1,994-line `start()` closure posting untyped messages and juggling parallel nullable globals (`editing`, `grid`, `popTarget`, `problemsTarget`); `blockEditorSession.ts` mixes protocol validation, image sniffing, OT `EditLog`, view builders and session logic. Fix: type `post` as `EditorMessage` first, introduce explicit `ActiveEditorMode` and `PopoverState` unions, and split into focused controllers (`BlockReconciler`, `SourceEditorController`, `TableGridController`, etc.) backed by a `PendingEditRegistry` (`t-43`). **S then L**
+- **HL5. Protocol coupling, global logging side effects and study code.** `lspProtocol.ts:14` imports `JSONRPC_ERRORS` from `mcpProtocol.ts` (`t-44`); `lsp.ts:644` and `mcp.ts:305` globally overwrite `console.*`; `workspace.ts:20` logs directly to `console.error`; and 13 `__SMD_STUDY__` checks remain in production files even though research moved to `../semantic-markdown-research`. Fix: extract `node/jsonrpc.ts`, inject loggers instead of mutating `console`, and remove `extension/src/study/` once Study 2 concludes (see [Q3](#Q3)). **S**
+
+## Project structure
+
+:::decision{#D1 status=proposed date=2026-11-29 owner=@roshanmadhushanka} Two-stage structure: group extension/src by host and core layer first, then evaluate npm workspaces
+Today the repository has an inverted monorepo layout: `extension/` holds the only `node_modules/`, `tsconfig.json`, build scripts, core engine, CLI, LSP, MCP, Obsidian/MkDocs adapters and Playground Compare code, while root `package.json` is a private `pre-commit` shim.
+
+**Stage 1 (inside `extension/src/`, zero release-pipeline churn):** group the flat files by host and, once the 31-file runtime cycle is broken, layer `core/` into a strict downward DAG (`L0` ← `L1` ← `L2` ← `L3` ← `L4`):
+
+```text
+extension/src/
+  core/                    # pure browser-safe engine ("types": []), strict L0→L4 DAG
+    spec/                  # L0: spec, idGrammar, attrs, fence, containers, clock, i18n/
+    parse/                 # L1: leaf markdownItFactory, scanBlocks, rules, parse, sections
+    analysis/              # L2: ids, links, symbols, semanticTags, tasks, evidence, review
+    query/                 # L3: graph, applicability, provenance, budget, agentView/, read
+    validate/              # L3: ValidationContext, rules, checks/, fixes
+    render/                # L4: markdownItHtml, riskHtml, activeContent, site/, plugins/
+    export/                # L4: exportTree, toMarkdown, confluence, notion, pandoc, docx, zip
+    edit/                  # L4: format, sourceEdit, tableEdit, blockMerge, refactors
+  node/                    # files.ts, git.ts, config.ts, jsonrpc.ts, mermaidLoader.ts, tokenizer.ts
+  services/                # validation.ts, export.ts, query.ts
+  editor/                  # assist.ts, navigation.ts, formatting.ts (shared by LSP and VS Code)
+  cli/                     # bin.ts, main.ts, commands/*.ts
+  lsp/                     # thin LSP adapter over editor/ + services/
+  mcp/                     # thin MCP adapter + sandbox + atomic writes
+  vscode/                  # extension.ts, language/, preview/, blockEditor/, commands/ (Node 20)
+  webview/                 # protocol/, blockEditor/*.ts (browser-only)
+  adapters/                # obsidianEngine.ts, mkdocsBridge.ts (until moved into integrations/)
+```
+
+Move one folder per PR and update in-repo `test/`, `build.mjs` and `integrations/obsidian` imports directly in the same PR (no temporary re-export barrels at old paths, since external consumers only import the built `npm/` bundles). Move `extension/src/playground/*` into `playground/src/` so the Playground owns its Compare-tab code, and split `tsconfig` per target (`core`, `vscode`, `cli`/`node`, `playground`).
+
+**Stage 2 (post-release, optional `t-50`):** once Stage 1's folder boundaries and per-target `tsconfig`s are clean, evaluate graduating to npm workspaces (`packages/{core,editor-intel,node-host,cli,vscode-extension,playground}` + `integrations/*`). Before converting root `package.json` to a workspace root, verify how Python `pre-commit` (`language: node`) installs `smd` without pulling all workspace devDependencies (for example, pointing the hook to the published `semantic-markdown` package).
+:::
+
+- **API tiering (`r-09`):** tier `core/index.ts` into a narrow stable entry (`.`) and `./experimental` (site builder, Confluence/Notion exporters, review mutations) once the `core/` layers are in place.
+- **Build & artifact duplication (`t-34`, `t-35`):** deduplicate the two identical 1.57 MB copies of `skills/*/scripts/smd.cjs` (currently 4.16 MB of committed generated CJS with `bridge.cjs`) and share one esbuild config across `build.mjs`, `build-npm.mjs`, `build-playground.mjs` and `integrations/obsidian/scripts/build.mjs`.
+- **Sequencing with Spec v1 removal (`sv-01..07`):** execute Spec v1 removal before major `core/` refactors (`scanBlocks`, splitting `validate.ts`, Stage 1 `core/` layering), since dropping v1 removes `migrate.ts` (917 lines) and simplifies ~55 files of version branching upfront.
+
+## Open questions
+
+:::question{#Q1 status=open owner=@roshanmadhushanka} Should smd.images.folder remain workspace-configurable inside the root or become machine-scoped?
+For [S6](#S6), enforcing `isInside` + `realpathSync.native` keeps repo settings like `docs/images` working safely inside the workspace, whereas `"scope": "machine"` blocks `.vscode/settings.json` from changing it at all.
+:::
+
+:::question{#Q2 status=open owner=@roshanmadhushanka} Should PDF export block external HTTP/HTTPS fetches by default or behind an --offline flag?
+For [S17](#S17), confining `file:` loads to workspace/document roots is always safe in a Patch release. Blocking remote `https:` images/fonts by default could break existing documents that embed remote logos unless gated behind `--offline` or deferred to a Major release.
+:::
+
+:::question{#Q3 status=open owner=@roshanmadhushanka} Can extension/src/study/ be removed immediately in Phase 3, or wait until Study 2 finishes?
+Research moved to `../semantic-markdown-research`, so deleting `extension/src/study/` and `__SMD_STUDY__` is simpler than introducing a `StudyHooks` interface if Study 2 no longer builds from this branch.
+:::
+
+## Implementation notes
+
+:::agent
+- **Authorization and completion:** Treat this document as a review plan until `status: approved` or the owner explicitly asks you to work on a phase or task. `- [x]` means **completed** (append PR/commit), never "approved to start". When fixing a risk, flip its `:::risk` `status=open` to `status=closed`.
+- **Read the matching findings section before coding:** Phase 0 → `Compatibility, CI and tooling`; Phase 1 → `Security findings`; Phase 2 → `Performance findings`; Phase 3/5 → `Coding practices`, `Architecture and design findings` and `Project structure`; Phase 6 → `Project structure` and `Compatibility, CI and tooling`.
+- **PR scoping and bundle parity:** Keep each task to one focused PR. Rebuild and commit `skills/*/scripts/smd.cjs` and `integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs` in every PR that changes the engine, CLI or bridge.
+- **Verification commands:** Before finishing any PR, run `cd extension && npm run typecheck && npm run build:npm && npm test && node scripts/snapshots.mjs && npm run bench -- --check` and `node .claude/skills/smd-release/scripts/release-check.mjs --pr --tests-in-ci`. Also run `pytest` in `integrations/mkdocs`, `./gradlew buildPlugin verifyPluginStructure` in `integrations/jetbrains`, or `npm run typecheck && node scripts/build.mjs` in `integrations/obsidian` when touching those integrations.
+- **Roadmap sync:** Update local `ROADMAP.smd` when completing linked `t-##`, `r-##` or `sv-##` items; never commit `ROADMAP.smd`.
+- **Fallbacks for open questions:** While `Q1` is open, implement `isInside` + `realpathSync.native` containment in `S6` without restricting workspace scope. While `Q2` is open, confine `file:` loads in `S17` and gate remote HTTP blocking behind `--offline`. While `Q3` is open, leave `extension/src/study/` intact and skip study removal until confirmed.
+:::

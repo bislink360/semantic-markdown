@@ -6,9 +6,9 @@ import { readerFor } from './files';
 import { DiagnosticSchedule } from './diagnosticSchedule';
 import { loadMermaidParser } from './mermaidLoader';
 import {
-  CALLOUT_TYPES, CONTAINERS, FRONTMATTER_KEYS, INLINE_DIRECTIVES, NAMED_COLORS, SIZE_VALUES, STATUS_VALUES, AUDIENCE_VALUES,
+  CALLOUT_TYPES, CONTAINERS, INLINE_DIRECTIVES, NAMED_COLORS, SIZE_VALUES,
   STYLE_KEYS, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, MERMAID_TYPES, VARIABLE_SYNTAX,
-  checkMermaid, formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, renderSmd, specVersion, validateSmd, type Diagnostic, type SpecVersion,
+  checkMermaid, formatSmd, FRONTMATTER_SCHEMA, frontMatterValues, parseFrontMatter, parseSmd, specVersion, validateSmd, type Diagnostic, type SpecVersion,
 } from './core';
 import { closeContainers } from './core/containers';
 import {

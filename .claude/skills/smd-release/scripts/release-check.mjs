@@ -75,9 +75,6 @@ if (!PR_MODE) {
     failures.push(`extension/CHANGELOG.md has no "## ${version}" entry.`);
   }
 }
-const cliSrc = readFileSync(join(EXT, 'src', 'cli.ts'), 'utf8');
-if (!/pkg\.version/.test(cliSrc)) review.push('The CLI no longer reports its version from package.json.');
-
 log('building working tree…');
 // The Study 2 study build (session logging) is never released: refuse to build one here.
 const study = await import(pathToFileURL(join(EXT, 'scripts', 'study-build.mjs')).href).catch(() => null);
@@ -88,6 +85,8 @@ if (study && process.env[study.STUDY_BUILD_ENV]) {
 run('npm', ['run', 'build'], EXT);
 if (npmPkg) run('npm', ['run', 'build:npm'], EXT);
 const NEW_CLI = join(EXT, 'dist', 'cli.js');
+const cliVersionOut = run('node', [NEW_CLI, '--version'], ROOT, { allowFail: true }).out;
+if (!cliVersionOut.includes(version)) review.push(`The CLI --version output ("${cliVersionOut.trim()}") does not include package.json version ${version}.`);
 if (study) {
   const bundle = readFileSync(join(EXT, 'dist', 'extension.js'), 'utf8');
   const found = study.STUDY_MARKERS.filter((marker) => bundle.includes(marker));
@@ -153,8 +152,14 @@ function loadSpec(source) {
   rmSync(dir, { recursive: true, force: true });
   return mod.exports;
 }
-const oldSpec = loadSpec(git('show', `${BASE}:extension/src/core/spec.ts`));
-const newSpec = loadSpec(readFileSync(join(EXT, 'src', 'core', 'spec.ts'), 'utf8'));
+const loadBuiltApi = (dir) => {
+  const entry = join(dir, 'dist', 'index.cjs');
+  return existsSync(entry) ? createRequire(import.meta.url)(entry) : null;
+};
+const oldBuiltApi = loadBuiltApi(baseNpm);
+const newBuiltApi = npmPkg ? loadBuiltApi(join(ROOT, 'npm')) : null;
+const oldSpec = oldBuiltApi?.CONTAINERS ? oldBuiltApi : loadSpec(git('show', `${BASE}:extension/src/core/spec.ts`));
+const newSpec = newBuiltApi?.CONTAINERS ? newBuiltApi : loadSpec(readFileSync(join(EXT, 'src', 'core', 'spec.ts'), 'utf8'));
 
 const diffSet = (label, a = [], b = [], { removedIs = 'breaking', addedIs = 'feature' } = {}) => {
   const A = new Set(a), B = new Set(b);
@@ -193,7 +198,9 @@ diffSet('Mermaid diagram types accepted', oldSpec.MERMAID_TYPES, newSpec.MERMAID
 
 // 6. Diagnostic rule codes: CI filters and agents key on them
 const codesIn = (src) => [...new Set([...src.matchAll(/'([a-z]+\/[a-z-]+)'/g)].map((m) => m[1]))].sort();
-diffSet('Diagnostic codes', codesIn(git('show', `${BASE}:extension/src/core/validate.ts`)), codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8')), { addedIs: 'review' });
+const oldCodes = oldBuiltApi?.RULE_CODES ? Object.keys(oldBuiltApi.RULE_CODES).sort() : codesIn(git('show', `${BASE}:extension/src/core/validate.ts`));
+const newCodes = newBuiltApi?.RULE_CODES ? Object.keys(newBuiltApi.RULE_CODES).sort() : codesIn(readFileSync(join(EXT, 'src', 'core', 'validate.ts'), 'utf8'));
+diffSet('Diagnostic codes', oldCodes, newCodes, { addedIs: 'review' });
 
 // 7. Behaviour on a document corpus: validation, agent view, Markdown export, HTML
 function collect(dir, out = []) {
@@ -261,8 +268,18 @@ if (npmPkg) {
     diffSet('npm package entry points', Object.keys(oldPkg.exports ?? {}), Object.keys(npmPkg.exports ?? {}));
     diffSet('npm bin commands', Object.keys(oldPkg.bin ?? {}), Object.keys(npmPkg.bin ?? {}));
     if (oldPkg.engines?.node !== npmPkg.engines?.node) review.push(`npm engines.node changed: ${oldPkg.engines?.node} → ${npmPkg.engines?.node}`);
-    const oldTypes = readdirSync(join(baseNpm, 'dist', 'types')).map((f) => readFileSync(join(baseNpm, 'dist', 'types', f), 'utf8')).join('\n');
-    const newTypes = readdirSync(join(ROOT, 'npm', 'dist', 'types')).map((f) => readFileSync(join(ROOT, 'npm', 'dist', 'types', f), 'utf8')).join('\n');
+    const readDtsTree = (dir, base = dir) => {
+      const entries = [];
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) entries.push(...readDtsTree(p, base));
+        else if (e.name.endsWith('.d.ts')) entries.push(relative(base, p).replace(/\\/g, '/'));
+      }
+      return entries.sort();
+    };
+    const readDtsBundle = (dir) => readDtsTree(dir).map((f) => `// ${f}\n${readFileSync(join(dir, f), 'utf8')}`).join('\n');
+    const oldTypes = readDtsBundle(join(baseNpm, 'dist', 'types'));
+    const newTypes = readDtsBundle(join(ROOT, 'npm', 'dist', 'types'));
     if (oldTypes !== newTypes) review.push('TypeScript declarations changed. Review for narrowed parameter types or removed/renamed fields in dist/types.');
   } else {
     features.push(`npm package present; ${BASE} has no npm build to compare with (first npm release). Exports: ${newApi.length}.`);

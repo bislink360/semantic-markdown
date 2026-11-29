@@ -269,7 +269,6 @@ function findTarget(doc: Doc, id: string): Target | string {
   return { id: clean, revision, block };
 }
 
-const TASK_LINE = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s/;
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 
 /** The line a new block goes after: a container's last line, a heading's own section, the end of a task's list. */

@@ -133,7 +133,7 @@ class FakePage {
   private lines: number[] = [];
   private readonly listeners = new Map<string, Array<Fn<unknown>>>();
 
-  constructor(private readonly webview: Webview, html: string, public hasLayout: boolean) {
+  constructor(webview: Webview, html: string, public hasLayout: boolean) {
     const main = /<main id="smd-root"([^>]*)>([\s\S]*)<\/main>/.exec(html);
     assert.ok(main, 'the page has a root');
     const attrs = new Map(Array.from(main[1].matchAll(/ ([\w-]+)="([^"]*)"/g), (m) => [m[1], unescapeHtml(m[2])]));

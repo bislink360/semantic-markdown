@@ -1962,7 +1962,6 @@ export function outline(text: string, viewOptions: AgentViewOptions = {}): strin
 
 function outlineOf(text: string, options: AgentViewOptions): string {
   const fm = parseFrontMatter(text);
-  const lines = text.split(/\r?\n/);
   const headings = parseSmd(text).headings;
   const full = agentView(text, { ...options, sections: undefined, maxTokens: undefined, provenance: false, constraints: false });
   const title = typeof fm.data.title === 'string' ? fm.data.title : headings.find((h) => h.level === 1)?.text ?? '(untitled)';

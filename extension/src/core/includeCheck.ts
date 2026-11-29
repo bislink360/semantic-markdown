@@ -58,7 +58,7 @@ function checkInclude(block: IncludeBlock, raw: string, check: Check): void {
     const c = raw.indexOf(s);
     return c < 0 ? [0, raw.length] : [c, c + s.length];
   };
-  const { report, options } = check;
+  const { report } = check;
   const level = block.info.attrs.values.level;
   if (level !== undefined && !isHeadingLevel(Number(level))) {
     report(block.line, ...at('level'), 'attrs/value', `level="${level}" should be a heading level from 1 to 6.`);

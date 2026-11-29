@@ -634,6 +634,7 @@
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
+    "check:arch": "node scripts/check-arch.mjs",
     "test": "node scripts/test.mjs",
     "bench": "node --import tsx test/bench/bench.ts",
     "bench:tokens": "node --import tsx test/bench/netTokens.ts",
