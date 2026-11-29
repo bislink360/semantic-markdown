@@ -4,7 +4,7 @@ import {
   idReferences, idUseAt, namingUses, renameIdEdits, useTarget,
   type IdDocument, type IdTargetRef, type IdUse,
 } from '../core/idRefs';
-import { parseSmd } from '../core/parse';
+import { parseSmd, withParses } from '../core/parse';
 import { documentSymbols, type SmdSymbol } from '../core/symbols';
 
 /**
@@ -78,27 +78,29 @@ export function findReferences(
   column: number,
   includeDeclaration = true,
 ): EditorLocation[] {
-  const found = resolveTarget(ws, selfKey, text, line, column);
-  if (!found) return [];
-  const targetDoc = ws.docs.find((d) => d.key === found.target.key);
-  const locations: EditorLocation[] = [];
-  if (found.kind === 'heading' && includeDeclaration) {
-    locations.push({ key: selfKey, line, start: found.start, end: found.end });
-  }
-  const names = targetDoc ? anchorNames(targetDoc.text, found.target.id) : [found.target.id];
-  for (const id of names) {
-    for (const { key, use } of idReferences(ws.docs, { key: found.target.key, id }, ws.resolve, includeDeclaration && found.kind === 'id')) {
-      locations.push({ key, line: use.line, start: use.column, end: use.endColumn });
+  return withParses(() => {
+    const found = resolveTarget(ws, selfKey, text, line, column);
+    if (!found) return [];
+    const targetDoc = ws.docs.find((d) => d.key === found.target.key);
+    const locations: EditorLocation[] = [];
+    if (found.kind === 'heading' && includeDeclaration) {
+      locations.push({ key: selfKey, line, start: found.start, end: found.end });
     }
-  }
-  if (found.kind === 'id' && includeDeclaration && targetDoc) {
-    const heading = parseSmd(targetDoc.text).headings.find((h) => names.includes(h.slug));
-    if (heading && !locations.some((l) => l.key === targetDoc.key && l.line === heading.line)) {
-      const hr = headingAt(targetDoc.text, heading.line);
-      if (hr) locations.push({ key: targetDoc.key, line: heading.line, start: hr.start, end: hr.end });
+    const names = targetDoc ? anchorNames(targetDoc.text, found.target.id) : [found.target.id];
+    for (const id of names) {
+      for (const { key, use } of idReferences(ws.docs, { key: found.target.key, id }, ws.resolve, includeDeclaration && found.kind === 'id')) {
+        locations.push({ key, line: use.line, start: use.column, end: use.endColumn });
+      }
     }
-  }
-  return locations;
+    if (found.kind === 'id' && includeDeclaration && targetDoc) {
+      const heading = parseSmd(targetDoc.text).headings.find((h) => names.includes(h.slug));
+      if (heading && !locations.some((l) => l.key === targetDoc.key && l.line === heading.line)) {
+        const hr = headingAt(targetDoc.text, heading.line);
+        if (hr) locations.push({ key: targetDoc.key, line: heading.line, start: hr.start, end: hr.end });
+      }
+    }
+    return locations;
+  });
 }
 
 export type PrepareRenameResult =
