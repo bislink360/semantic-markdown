@@ -70,9 +70,7 @@ The pages in [gallery/](gallery/) are the sources of the screenshots in [images/
 
 ## Research workspace
 
-The [Study 1 corpus](../research/corpus/) and [annotation guide](../research/annotation-guide.smd) are available in this checkout. The full workspace adds the research protocols, experiment runner, paper, and retained evidence. Request `semantic-markdown-research-2026-11-08-v1.zip` from the research maintainer and extract it at the root of a fresh checkout. Open `research/README.md` for the layout and restore instructions.
-
-From the restored checkout, run `node research/experiment/run.mjs --paper` to replay the paper with its pinned tool and frozen 618-task corpus.
+The research material is not part of this repository. The protocols, the evidence matrix, the novelty analysis and the publications live in a separate workspace, `semantic-markdown-research`, kept beside this repository. Ask the research maintainer for access. Its `README.md` describes the layout.
 
 ## Naming and placing documents
 

@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outline, readSmd } from '../src/core';
-import { parseOutline } from './eval/outlineUse';
 
 /** The compact outline that `smd read` returns for a long document (4.1.0). */
 
@@ -30,11 +29,4 @@ test('smd read returns the compact outline over its budget, and the aligned tabl
   assert.equal(r.shown, 'outline');
   assert.match(r.text, /^11-20 ## Rules ≈\d+ decision$/m);
   assert.match(outline(doc), /^L11-20 {2,}## Rules/m);
-});
-
-test('the outline-use parser reads both outline forms the same way', () => {
-  const compact = parseOutline(outline(doc, { compactOutline: true }));
-  const aligned = parseOutline(outline(doc));
-  assert.deepEqual(compact, aligned);
-  assert.deepEqual(compact?.map((r) => [r.lines, r.level, r.heading]), [[[7, 10], 2, 'Overview'], [[11, 20], 2, 'Rules'], [[17, 20], 3, 'Limits']]);
 });

@@ -10,12 +10,12 @@ import { renderSmd } from '../src/core/render';
 /**
  * The heading lookups of the editors (outline, the heading under the cursor, previews and heading rename) read the
  * cached parse instead of rendering the document (improvement roadmap t-16, CL-09). That holds only while the parse
- * gives the headings a render without a reader gives, so this checks every document of both corpora, the focused
+ * gives the headings a render without a reader gives, so this checks every document of the compatibility corpus, the focused
  * fixtures and the samples. Lookups that resolve includes still render (includeCheck.ts, toMarkdown.ts).
  */
 
 const root = join(__dirname, '..', '..');
-const FOLDERS = ['extension/test/compat/corpus', 'research/data/corpus', 'extension/test/snapshots/fixtures', 'extension/test/samples', 'docs'];
+const FOLDERS = ['extension/test/compat/corpus', 'extension/test/snapshots/fixtures', 'extension/test/samples', 'docs'];
 
 function documents(): string[] {
   const listed = spawnSync('git', ['ls-files', '-z', '--', ...FOLDERS], { cwd: root, encoding: 'utf8' }); // NOSONAR(typescript:S4036): the maintainer's or CI runner's own git, as the snapshot harness runs it
@@ -29,9 +29,9 @@ function documents(): string[] {
   return FOLDERS.filter((d) => fs.existsSync(join(root, d))).flatMap(walk);
 }
 
-test('t-16: parseSmd gives the headings renderSmd gives, for every document of both corpora, the fixtures, the samples and the docs', () => {
+test('t-16: parseSmd gives the headings renderSmd gives, for every document of the compatibility corpus, the fixtures, the samples and the docs', () => {
   const files = documents();
-  assert.ok(files.length > 200, `${files.length} documents`);
+  assert.ok(files.length > 80, `${files.length} documents`);
   const differ: string[] = [];
   for (const file of files) {
     const text = fs.readFileSync(join(root, file), 'utf8');

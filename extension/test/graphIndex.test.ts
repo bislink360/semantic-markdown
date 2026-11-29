@@ -13,7 +13,7 @@ import { documentBlocks } from '../src/core/query';
 
 const TODAY = '2026-11-01';
 const root = join(__dirname, '..', '..');
-const FOLDERS = ['extension/test/compat/corpus', 'research/data/corpus', 'extension/test/snapshots/fixtures', 'extension/test/conformance/cases', 'extension/test/editor/workspace'];
+const FOLDERS = ['extension/test/compat/corpus', 'extension/test/snapshots/fixtures', 'extension/test/conformance/cases', 'extension/test/editor/workspace'];
 
 /** The tracked .smd files of the corpora, grouped by folder, so links between neighbors resolve. */
 function folders(): GraphDocument[][] {
@@ -144,5 +144,5 @@ test('t-17: on every document of the corpora the indexes answer as the scans do,
       }
     }
   }
-  assert.ok(blocks > 1000 && sources > 100, `${blocks} blocks and ${sources} edge sources compared`);
+  assert.ok(blocks > 600 && sources > 60, `${blocks} blocks and ${sources} edge sources compared`);
 });

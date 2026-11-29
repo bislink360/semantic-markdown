@@ -9,19 +9,18 @@ import {
 } from '../scripts/snapshots.mjs';
 import { cliArgs, type Route } from './conformance/oracle';
 
-/** The output snapshot harness over both corpora (improvement roadmap t-01) and the focused fixtures (t-02). */
+/** The output snapshot harness over the compatibility corpus (improvement roadmap t-01) and the focused fixtures (t-02). */
 
 const snapshot = JSON.parse(fs.readFileSync(SNAPSHOTS, 'utf8')) as {
-  corpus: { compat: number; research: number; focused: number; requests: { focused: number; conformance: number }; digest: string };
+  corpus: { compat: number; focused: number; requests: { focused: number; conformance: number }; digest: string };
   cases: Record<string, { status: number; stdout: string; stderr: string }>;
   options: { today: string };
 };
 
-test('t-01: the corpus is the 41 compatibility and 125 research files and the 8 focused fixtures, and the snapshots were written from it', () => {
+test('t-01: the corpus is the 41 compatibility files and the 8 focused fixtures, and the snapshots were written from it', () => {
   const files = corpusFiles();
   const summary = corpusSummary(files);
   assert.equal(summary.compat, 41);
-  assert.equal(summary.research, 125);
   assert.equal(summary.focused, 8);
   assert.deepEqual(summary.requests, { focused: 26, conformance: 74 });
   assert.ok(!files.some((f) => f.includes('/parts/')), 'included parts are read through the fixtures, not as corpus files');
