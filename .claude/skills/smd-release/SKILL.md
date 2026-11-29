@@ -48,6 +48,7 @@ From the repository root:
 node .claude/skills/smd-release/scripts/release-check.mjs --pr       # on feature PRs into a release branch
 node .claude/skills/smd-release/scripts/release-check.mjs            # on the release branch before tagging (versions and changelog enforced)
 node .claude/skills/smd-release/scripts/release-check.mjs --skip-vscode --skip-tests   # quick iteration
+node .claude/skills/smd-release/scripts/release-check.mjs --pr --skip-vscode --tests-in-ci   # what CI runs: its other jobs cover the tests
 ```
 
 The checker builds the last release in a temporary worktree (cached) and compares it with the working tree. "The last release" is the newest `vX.Y.Z` tag, with one exception: once a version is tagged, the tree with exactly that tag's files (the tracking PR into `main`, whose CI runs again after the tag is pushed) is compared with the release before it and reported as already released, instead of failing as "not greater than the last release". A tag of the same version on a different tree still fails: the version was not bumped, or the tag is on the wrong commit.

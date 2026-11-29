@@ -6,7 +6,7 @@
 // skills), runs the test suites, checks version consistency, and derives the minimum
 // semver bump. Prints a Markdown report; exits 1 when something blocks the release.
 //
-//   node .claude/skills/smd-release/scripts/release-check.mjs [--base v1.0.0] [--skip-vscode] [--skip-tests] [--out report.md]
+//   node .claude/skills/smd-release/scripts/release-check.mjs [--base v1.0.0] [--skip-vscode] [--skip-tests] [--tests-in-ci] [--out report.md]
 //
 // Requires: git, Node 22+, npm. The baseline is built once in a temporary git worktree and cached.
 
@@ -96,7 +96,10 @@ if (study) {
   else passed.push('No study logging in the extension bundle');
 }
 
-if (!flag('--skip-tests')) {
+// --tests-in-ci: CI's own jobs run the typecheck and the (sharded) unit tests, so this check doesn't repeat them.
+if (flag('--tests-in-ci')) {
+  passed.push("Typecheck and unit tests: run by CI's own jobs, not repeated here (--tests-in-ci)");
+} else if (!flag('--skip-tests')) {
   log('typecheck + unit tests…');
   const tc = run('npm', ['run', 'typecheck'], EXT, { allowFail: true });
   (tc.ok ? passed : failures).push(tc.ok ? 'Typecheck' : `Typecheck failed:\n${tc.out.slice(-1500)}`);

@@ -294,9 +294,9 @@ jobs:
           fi
           mode="--pr"
           if [[ "${GITHUB_HEAD_REF:-}" == release/* ]]; then mode=""; fi
-          # VS Code tests run in their own job; unit tests are fast, so they run here too.
+          # VS Code tests, the typecheck and the sharded unit tests run in their own jobs of this workflow.
           set +e
-          node "$script" $mode --skip-vscode --out release-report.md
+          node "$script" $mode --skip-vscode --tests-in-ci --out release-report.md
           status=$?
           set -e
           if [ -f release-report.md ]; then cat release-report.md >> "$GITHUB_STEP_SUMMARY"; fi
