@@ -30,21 +30,12 @@ const checks = {
 
   async 'all commands are registered'() {
     const all = await vscode.commands.getCommands(true);
-    for (const c of ['smd.openPreview', 'smd.openPreviewToSide', 'smd.exportHtml', 'smd.exportMarkdown', 'smd.exportConfluence', 'smd.exportNotion', 'smd.exportDocx', 'smd.exportPdf', 'smd.convertFromMarkdown', 'smd.validateWorkspace', 'smd.previewMigration', 'smd.migrateToV2']) {
+    for (const c of ['smd.openPreview', 'smd.openPreviewToSide', 'smd.exportHtml', 'smd.exportMarkdown', 'smd.exportConfluence', 'smd.exportNotion', 'smd.exportDocx', 'smd.exportPdf', 'smd.convertFromMarkdown', 'smd.validateWorkspace']) {
       assert.ok(all.includes(c), `missing command ${c}`);
     }
-  },
-
-  async 'Migrate to Spec v2 applies the plan as one undoable edit and saves nothing'() {
-    const content = '---\nsmd: 1\n---\n\n::::note\nx\n:::\n\nSee :abbr[HTML].\n';
-    const doc = await vscode.workspace.openTextDocument({ language: 'smd', content });
-    await vscode.window.showTextDocument(doc);
-    await vscode.commands.executeCommand('smd.migrateToV2');
-    await waitFor(() => doc.getText() !== content, 'the migration edit');
-    assert.equal(doc.getText(), '---\nsmd: 2\n---\n\n::::note\nx\n::::\n\nSee \\:abbr[HTML].\n');
-    assert.ok(doc.isDirty, 'not saved');
-    await vscode.commands.executeCommand('undo');
-    await waitFor(() => doc.getText() === content, 'one undo reverts it');
+    for (const removed of ['smd.previewMigration', 'smd.migrateToV2']) {
+      assert.ok(!all.includes(removed), `removed v1 command still registered: ${removed}`);
+    }
   },
 
   async 'valid samples produce no problems'() {
@@ -544,15 +535,15 @@ const checks = {
 
     const doc = await vscode.workspace.openTextDocument({
       language: 'smd',
-      content: '---\r\nsmd: 1\r\ntitle: Plan\r\nstatus: "draft" # keep quotes\r\nupdated: 2020-01-01\r\n---\r\n\r\nBody\r\n',
+      content: '---\r\nsmd: 2\r\ntitle: Plan\r\nstatus: "draft" # keep quotes\r\nupdated: 2020-01-01\r\n---\r\n\r\nBody\r\n',
     });
     await vscode.window.showTextDocument(doc);
     const draft = await until((s) => s.visible && s.text === '$(edit) Draft', 'the draft status in the status bar');
-    assert.equal(draft.tooltip, 'Document status: draft — click to change');
+    assert.equal(draft.tooltip, 'Document status: draft — click to change\nSemantic Markdown spec v2 (smd: 2)');
 
     const today = new Date().toISOString().slice(0, 10);
     assert.equal(await vscode.commands.executeCommand('smd.setStatus', 'review'), true);
-    assert.equal(doc.getText(), `---\r\nsmd: 1\r\ntitle: Plan\r\nstatus: "review" # keep quotes\r\nupdated: ${today}\r\n---\r\n\r\nBody\r\n`);
+    assert.equal(doc.getText(), `---\r\nsmd: 2\r\ntitle: Plan\r\nstatus: "review" # keep quotes\r\nupdated: ${today}\r\n---\r\n\r\nBody\r\n`);
     assert.ok(doc.isDirty, 'the edit is not saved');
     await until((s) => s.text === '$(eye) Review', 'the review status in the status bar');
 

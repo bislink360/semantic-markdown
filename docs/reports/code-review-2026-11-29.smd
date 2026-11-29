@@ -324,7 +324,7 @@ Apply these SOLID, OOP and self-explainability rules to all new code and every r
 
 ## Project structure
 
-:::decision{#D1 status=proposed date=2026-11-29 owner=@roshanmadhushanka} Two-stage structure: group extension/src by host and core layer first, then evaluate npm workspaces
+:::decision{#D1 status=accepted date=2026-11-29 owner=@roshanmadhushanka} Two-stage structure: group extension/src by host and core layer first, then evaluate npm workspaces
 Today the repository has an inverted monorepo layout: `extension/` holds the only `node_modules/`, `tsconfig.json`, build scripts, core engine, CLI, LSP, MCP, Obsidian/MkDocs adapters and Playground Compare code, while root `package.json` is a private `pre-commit` shim.
 
 **Stage 1 (inside `extension/src/`, zero release-pipeline churn):** group the flat files by host and, once the 31-file runtime cycle is broken, layer `core/` into a strict downward DAG (`L0` ← `L1` ← `L2` ← `L3` ← `L4`):

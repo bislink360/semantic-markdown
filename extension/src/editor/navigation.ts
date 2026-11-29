@@ -4,6 +4,7 @@ import {
   idReferences, idUseAt, namingUses, renameIdEdits, useTarget,
   type IdDocument, type IdTargetRef, type IdUse,
 } from '../core/idRefs';
+import { parseSmd } from '../core/parse';
 import { documentSymbols, type SmdSymbol } from '../core/symbols';
 
 /**
@@ -88,6 +89,13 @@ export function findReferences(
   for (const id of names) {
     for (const { key, use } of idReferences(ws.docs, { key: found.target.key, id }, ws.resolve, includeDeclaration && found.kind === 'id')) {
       locations.push({ key, line: use.line, start: use.column, end: use.endColumn });
+    }
+  }
+  if (found.kind === 'id' && includeDeclaration && targetDoc) {
+    const heading = parseSmd(targetDoc.text).headings.find((h) => names.includes(h.slug));
+    if (heading && !locations.some((l) => l.key === targetDoc.key && l.line === heading.line)) {
+      const hr = headingAt(targetDoc.text, heading.line);
+      if (hr) locations.push({ key: targetDoc.key, line: heading.line, start: hr.start, end: hr.end });
     }
   }
   return locations;

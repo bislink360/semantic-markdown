@@ -243,12 +243,7 @@
       ]
     },
     "outline: the plan": {
-      "vscode": [
-        "Overview [String] 10",
-        "Requirements [String] 23",
-        "Work [String] 38"
-      ],
-      "lsp": [
+      "both": [
         "Overview [String] 10",
         "Requirements [String] 23",
         "  EF-R1 — Checkout answers within 200 ms [Interface] 25",
@@ -256,18 +251,13 @@
         "  Cache prices for ten minutes [Event] 32",
         "  The cache may serve stale prices [Constant] 35",
         "Work [String] 38"
-      ],
-      "difference": "VS Code's outline shows headings only (language.ts SymbolProvider). The language server also lists requirements, acceptance criteria, decisions and risks under their headings (lsp.ts outlineSymbols) (CL-23)."
+      ]
     },
     "outline: the store": {
-      "vscode": [
-        "Store [String] 7"
-      ],
-      "lsp": [
+      "both": [
         "Store [String] 7",
         "  EF-STORE — Prices are stored in cents [Interface] 9"
-      ],
-      "difference": "VS Code's outline shows headings only (language.ts SymbolProvider). The language server also lists the requirement under its heading (lsp.ts outlineSymbols) (CL-23)."
+      ]
     },
     "references: a block id where it is given": {
       "vscode": [
@@ -303,10 +293,11 @@
       ],
       "lsp": [
         "other.smd:10:95-103",
+        "plan.smd:10:3-11",
         "plan.smd:12:124-132",
         "plan.smd:26:48-56"
       ],
-      "difference": "Two differences. VS Code searches .smd, .md and .markdown files for references (language.ts workspaceDocuments), the language server .smd files only (workspace.ts collect), so the link in notes.md is found by VS Code alone (CL-23). And asked on a link, VS Code resolves the link to the heading and lists the heading as the declaration (language.ts anchorAt). The language server lists a heading as the declaration only when the cursor is on the heading itself (lsp.ts references), so plan.smd line 10 is missing."
+      "difference": "VS Code searches .smd, .md and .markdown files for references (language.ts workspaceDocuments), the language server .smd files only (workspace.ts collect), so the link in notes.md is found by VS Code alone (CL-23)."
     },
     "references: a :ref to a block in another document": {
       "vscode": [
