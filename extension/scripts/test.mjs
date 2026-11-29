@@ -16,5 +16,10 @@ if (!files.length) {
   process.exit(1);
 }
 
-const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...files], { cwd: root, stdio: 'inherit' });
+// Extra arguments go to the test runner, e.g. `npm test -- --test-shard=1/3` (CI splits the suite across jobs).
+const runnerArgs = process.argv.slice(2);
+const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...runnerArgs, ...files], {
+  cwd: root,
+  stdio: 'inherit',
+});
 process.exit(result.status ?? 1);

@@ -19,8 +19,48 @@ defaults:
     working-directory: extension
 
 jobs:
+  # The unit tests are the slow part of CI, so they run apart from the build checks: each OS splits the suite
+  # into shards that run as parallel jobs. Adding a shard means adding it to the matrix and to SHARDS.
   test:
-    name: Build & unit tests (${{ matrix.os }})
+    name: Unit tests (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3]
+    env:
+      SHARDS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Build extension, CLI and npm package
+        run: npm run build:npm
+      - name: Unit tests
+        run: npm test -- --test-shard=${{ matrix.shard }}/${{ env.SHARDS }}
+
+  # The Release workflow's verify job runs the tests before anything is built: a test of a built file has to
+  # skip then ("run npm run build first"), not fail. v1.7.0's first tag failed there.
+  test-unbuilt:
+    name: Unit tests without a build (as the Release workflow runs them)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  build:
+    name: Build, typecheck & output checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -35,14 +75,8 @@ jobs:
           cache-dependency-path: extension/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      # The Release workflow's verify job runs the tests before anything is built: a test of a built file has to
-      # skip then ("run npm run build first"), not fail. v1.7.0's first tag failed there.
-      - name: Unit tests without a build (as the Release workflow runs them)
-        if: matrix.os == 'ubuntu-latest'
-        run: npm test
       - name: Build extension, CLI and npm package
         run: npm run build:npm
-      - run: npm test
       # Every output of the CLI over both corpora and the focused fixtures, against test/snapshots/corpus.json (improvement roadmap t-01, t-02).
       # A difference fails here until it is approved: see test/snapshots/README.md.
       - name: Output snapshots
