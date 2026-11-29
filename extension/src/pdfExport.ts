@@ -10,6 +10,7 @@ import { renderOptions } from './preview';
 const BROWSER_SETTING = 'smd.export.browserPath';
 const FORMAT_SETTING = 'smd.export.pdfFormat';
 const LANDSCAPE_SETTING = 'smd.export.pdfLandscape';
+const OFFLINE_SETTING = 'smd.export.pdfOffline';
 
 /**
  * Export to PDF: the page Export to HTML writes, printed by a headless browser, found like `smd export --to pdf`
@@ -35,7 +36,10 @@ async function exportActiveDocument(context: vscode.ExtensionContext): Promise<v
   });
   if (!target) return;
   const config = vscode.workspace.getConfiguration();
-  const options = pdfOptions(config.get<string>(FORMAT_SETTING, 'A4'), config.get<boolean>(LANDSCAPE_SETTING, false));
+  const options = {
+    ...pdfOptions(config.get<string>(FORMAT_SETTING, 'A4'), config.get<boolean>(LANDSCAPE_SETTING, false)),
+    offline: config.get<boolean>(OFFLINE_SETTING, false),
+  };
   const media = (f: string) => fs.readFileSync(path.join(context.extensionPath, 'media', f), 'utf8');
   const text = doc.getText();
   const html = (nonce: string) => renderStandaloneHtml(text, media('smd.css'), media('runtime.js'), { ...renderOptions(doc), agentBlocks: 'collapsed', reviewBlocks: 'hidden', nonce });

@@ -611,6 +611,12 @@
           "default": false,
           "description": "Print Export to PDF in landscape orientation."
         },
+        "smd.export.pdfOffline": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Block outbound http/https requests while printing Export to PDF (local file loads remain confined to the document and workspace folders)."
+        },
         "smd.export.contentPolicy": {
           "type": "boolean",
           "default": true,
