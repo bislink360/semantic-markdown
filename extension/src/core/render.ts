@@ -22,7 +22,7 @@ import { shownValues } from './variables';
 export { HEADING_ATTRS, slugify } from './markdownItRules';
 export type { ReadFile } from './markdownItSetup';
 export type { Env, Heading, RenderOptions, ResolvedOptions } from './markdownItFactory';
-export { dueState } from './markdownItHtml';
+export { dueState } from './clock';
 
 export interface RenderResult {
   html: string;

@@ -1,6 +1,6 @@
 import { findAttrsEnd, lexAttrItems } from './attrs';
 import { own, suggest } from './util';
-import type { Fix } from './validate';
+import type { Fix } from './validationContext';
 
 /**
  * Builders for machine-applicable fixes. Each returns a fix only when the repair is unambiguous

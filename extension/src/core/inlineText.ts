@@ -2,7 +2,7 @@ import { parseAttrs } from './attrs';
 import { mapOutsideCodeSpans } from './codeSpans';
 import { refDirective, type FigureNumber } from './figures';
 import { splitIdRef } from './idTarget';
-import { dueState } from './markdownItHtml';
+import { dueState } from './clock';
 import { aroundInlineMath } from './parse';
 import { countsTasks, progressState, progressTag, type TaskCount } from './progress';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';

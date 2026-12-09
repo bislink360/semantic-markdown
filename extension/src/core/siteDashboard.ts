@@ -1,10 +1,10 @@
 import { escapeHtml } from './attrs';
-import { todayOf } from './clock';
+import { dueState, todayOf } from './clock';
 import { decisionLog, headingAbove, isInactiveDecision, type DecisionEntry } from './decisions';
 import { compareTasks, extractTasks, type TaskInfo } from './meta';
 import { EN, label, term, type MessageKey, type Messages } from './i18n';
 import { dueNote } from './markdownItHtml';
-import { dueState, type Heading } from './render';
+import type { Heading } from './sections';
 import { riskBand, riskMatrixTable } from './riskHtml';
 import { riskMatrix, riskRegister, type RiskEntry } from './risks';
 import type { Linker } from './siteLinks';

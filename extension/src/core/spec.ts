@@ -557,13 +557,6 @@ export const INLINE_DIRECTIVES: Readonly<Record<string, InlineDirectiveSpec>> = 
 };
 
 /**
- * The inline directives spec v1 reads, frozen for good (semantic tags RFC, D5). New directives exist only in spec v2,
- * so adding one to INLINE_DIRECTIVES changes no `smd: 1` document, and `smd migrate --to 2` keeps escaping v1 text
- * such as `:since[1.6]`. Never add a name here.
- */
-export const V1_DIRECTIVES: readonly string[] = ['badge', 'kbd', 'progress', 'mention', 'status', 'priority', 'due', 'metric', 'ref'];
-
-/**
  * Attributes whose value names blocks by id, one id or a comma-separated list (`verifies=R1,R2`, semantic tags R15),
  * with the containers that take each. The validator checks every id they name (`ref/unknown`, `ref/ambiguous`).
  * Phase 2 added `depends-on`, `supports`, `contradicts`, `supersedes` and `between`, and the review blocks `for`. Phase 3
@@ -622,9 +615,9 @@ export function idList(value: string): string[] {
   return value.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
-/** Whether `name` (as written in spec v1, lower-cased in v2) is a directive of the vocabulary in spec version `spec`. */
-export function isKnownDirective(name: string, spec: number): boolean {
-  return spec >= 2 ? Object.hasOwn(INLINE_DIRECTIVES, name) : V1_DIRECTIVES.includes(name);
+/** Whether `name` (lower-cased) is a directive of the vocabulary. */
+export function isKnownDirective(name: string, _spec = 2): boolean {
+  return Object.hasOwn(INLINE_DIRECTIVES, name);
 }
 
 /**
@@ -682,6 +675,6 @@ deepFreeze([
   REQUIREMENT_STATUS, CONSTRAINT_SCOPES, CONSTRAINT_LEVELS, ASSUMPTION_STATUS, EVIDENCE_RESULTS, EVIDENCE_METHODS, QUESTION_STATUS,
   COMMENT_KINDS, COMMENT_STATUS, SUGGESTION_STATUS, PROGRESS_BASES, EDGE_KINDS, NEW_VALUE_KEYS,
   OPTION_STATUS, EFFORT_LEVELS, COMPARE_MODES, SCHEMA_FORMATS, MILESTONE_STATUS, GATE_KINDS, GATE_STATUS, INCIDENT_SEVERITIES, INCIDENT_STATUS, FLAG_STATES,
-  STYLE_KEYS, SIZE_VALUES, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, INLINE_DIRECTIVES, V1_DIRECTIVES, ID_ATTRIBUTES, VARIABLE_SYNTAX,
+  STYLE_KEYS, SIZE_VALUES, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, INLINE_DIRECTIVES, ID_ATTRIBUTES, VARIABLE_SYNTAX,
   FRONTMATTER_KEYS, STATUS_VALUES, AUDIENCE_VALUES, MERMAID_TYPES,
 ]);

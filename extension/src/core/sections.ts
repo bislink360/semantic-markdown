@@ -1,5 +1,14 @@
 import { findAttrsEnd, isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
-import type { Heading } from './render';
+
+export interface Heading {
+  level: number;
+  text: string;
+  slug: string;
+  /** Zero-based line in the full .smd file. */
+  line: number;
+  /** `agent=skip` from a heading attribute list: the section is omitted from agent views. */
+  agent?: string;
+}
 
 /** Heading ids and sections: a heading up to the next heading of the same or a higher level. */
 

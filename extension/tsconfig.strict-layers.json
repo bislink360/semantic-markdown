@@ -8,11 +8,16 @@
     "src/core/clock.ts",
     "src/core/codeSpans.ts",
     "src/core/idGrammar.ts",
+    "src/core/idTarget.ts",
+    "src/core/locales.ts",
     "src/core/paths.ts",
     "src/core/result.ts",
+    "src/core/ruleCodes.ts",
     "src/core/spec.ts",
     "src/core/specVersion.ts",
+    "src/core/typography.ts",
     "src/core/util.ts",
+    "src/core/xml.ts",
     "src/cli/registry.ts"
   ]
 }

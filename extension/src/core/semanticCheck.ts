@@ -3,7 +3,7 @@ import { isIsoDate } from './changelog';
 import { CONTAINER_OPEN } from './containers';
 import { splitIdRef } from './idTarget';
 import { idOwners, parseSmd } from './parse';
-import { dueState } from './markdownItHtml';
+import { dueState } from './clock';
 import { revisionList } from './revision';
 import {
   answeredQuestions, blocksById, enclosing, hasAnswer, listed, mayHoldTags, questionStatus, SETTLED_REQUIREMENT, tagBlocks, tagValue,
@@ -13,8 +13,7 @@ import { quoteCite } from './quote';
 import { idList } from './spec';
 import type { SpecVersion } from './specVersion';
 import { escapeRegExp } from './util';
-import type { Fix } from './validate';
-import type { Push } from './validationContext';
+import type { Fix, Push } from './validationContext';
 
 /**
  * The validator's checks of the semantic tags and of the question and decision lifecycle (semantic tags RFC phase 1,

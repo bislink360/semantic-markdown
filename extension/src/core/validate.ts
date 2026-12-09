@@ -1,12 +1,12 @@
 import katex from 'katex';
-import { applyRuleSettings, applySuppressions, diagnosticClass, VIEW_FIDELITY, type RuleSettings } from './rules';
+import { applyRuleSettings, applySuppressions, diagnosticClass, VIEW_FIDELITY } from './rules';
 import { attrsToStyle, findIdDefinitionColumn, isStyleKey, parseAttrs, resolveColor, type AttrProblem, type Attrs } from './attrs';
 import {
   closeContainers, closesDisplayMath, columnIndent, CONTAINER_CLOSE, CONTAINER_OPEN, displayMathOpener, parseContainerInfo, type ContainerInfo,
 } from './containers';
 import { specVersion, type SpecVersion } from './specVersion';
 import { parseFrontMatter } from './frontmatter';
-import { dueState, HEADING_ATTRS, renderSmd, type Heading, type RenderResult } from './render';
+import { HEADING_ATTRS, renderSmd, type Heading, type RenderResult } from './render';
 import { findFootnotes, type FootnoteDefinition, type FootnoteReference } from './footnotes';
 import { anchorIds, findLinks, isDocumentPath, splitTarget } from './links';
 import { checkIncludes, documentIds, includedFigureIds, includedTermIds } from './includeCheck';
@@ -28,7 +28,7 @@ import {
   alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, withParses, type IdBlock, type InlineMathLines,
 } from './parse';
 import { scanTasks, type TaskScanLine } from './taskLines';
-import { todayOf } from './clock';
+import { dueState, todayOf } from './clock';
 import { dependsOnLine, maskCodeSpans } from './codeSpans';
 import { isUnknownValue, progressBasis } from './progress';
 import { evidenceRecords, isAcceptance, recordName, supportFor, verifies, type EvidenceRecord } from './evidence';
@@ -39,7 +39,8 @@ import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from '
 import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
 import { closesFenceLine, codeFenceOpen, escapeRegExp, isSparklineSeries, own, splitFileRef, stripTrailingHashes, suggest } from './util';
-import type { Push } from './validationContext';
+import type { Diagnostic, Fix, Push, Severity, ValidateOptions } from './validationContext';
+export type { Diagnostic, Fix, Severity, ValidateOptions } from './validationContext';
 import {
   checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
 } from './v2Hints';
@@ -48,29 +49,10 @@ import {
 } from './fixes';
 import {
   ALIGN_VALUES, FONT_VALUES, NAMED_COLORS, PRIORITY_VALUES, SIZE_VALUES, STYLE_KEYS, WEIGHT_VALUES,
-  CONTAINERS, ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective, MERMAID_TYPES, V1_DIRECTIVES, type InlineDirectiveSpec, valueSeverity } from './spec';
+  CONTAINERS, ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective, MERMAID_TYPES, type InlineDirectiveSpec, valueSeverity } from './spec';
 import { FRONTMATTER_SCHEMA, frontMatterProperty } from './frontmatterSchema';
 import { languageTag, matchLanguage, SUPPORTED_LANGUAGES } from './i18n';
 import { hasReviewBlocks, reviewItems } from './review';
-
-export type Severity = 'error' | 'warning' | 'info' | 'hint';
-
-export interface Diagnostic {
-  /** Zero-based line. */
-  line: number;
-  /** Zero-based start column. */
-  column: number;
-  /** Zero-based end column (exclusive). */
-  endColumn: number;
-  severity: Severity;
-  /** Stable rule id, e.g. "container/unknown". Useful for agents and CI filters. */
-  code: string;
-  message: string;
-  /** A machine-applicable fix: replace [column, endColumn) on `line` with `replacement`. */
-  fix?: Fix;
-  /** `view-fidelity`: the agent view would differ from the source (R7). Such a diagnostic is an error. */
-  class?: 'view-fidelity';
-}
 
 /** A diagnostic's severity, code and message, with the class of its code: a view fidelity state is an error that says what the agent sees. */
 function classed(severity: Severity, code: string, message: string): Pick<Diagnostic, 'severity' | 'code' | 'message' | 'class'> {
@@ -78,33 +60,6 @@ function classed(severity: Severity, code: string, message: string): Pick<Diagno
   if (!cls) return { severity, code, message };
   const sees = VIEW_FIDELITY[code];
   return { severity: 'error', code, message: sees && !message.includes(sees) ? `${message} ${sees}` : message, class: cls };
-}
-
-export interface Fix {
-  line: number;
-  column: number;
-  endColumn: number;
-  replacement: string;
-  title: string;
-}
-
-export interface ValidateOptions {
-  /** Return true when a path (relative to the document) exists. Omit to skip link checks. */
-  fileExists?: (relativePath: string) => boolean;
-  /** Read a file relative to the document, for checking `file="…" lines="…"` embeds and `:::include` blocks. */
-  readFile?: (relativePath: string) => string | undefined;
-  /** "Today" as YYYY-MM-DD for overdue and stale checks. Defaults to the current date. */
-  today?: string;
-  /**
-   * Report `frontmatter/stale` when `updated` is more than this many days before today and the
-   * status is not archived or deprecated. Default 180; 0 turns the check off.
-   */
-  staleAfterDays?: number;
-  /**
-   * Rule settings, e.g. from `smd.config.json`: `{ "link/missing-file": "off", "frontmatter/*": "hint" }`.
-   * Inline `<!-- smd-disable… -->` comments are always honored.
-   */
-  rules?: RuleSettings;
 }
 
 export function validateSmd(text: string, options: ValidateOptions = {}): Diagnostic[] {
@@ -249,7 +204,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
 
     // Open tasks that are past their due date: lines rendering shows with a checkbox (see scanTasks)
     const openTask = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/.test(raw) && isOpenTask(i);
-    const due = openTask ? (spec >= 2 ? DUE_V2 : DUE_V1).exec(raw) : null;
+    const due = openTask ? DUE_DIRECTIVE.exec(raw) : null;
     if (due && dueState(due[1], options.today) === 'overdue') {
       pushText(i, due.index, due.index + due[0].length, 'info', 'task/overdue', `Open task is overdue (due ${due[1]}).`);
     }
@@ -676,42 +631,40 @@ function checkInline(
 
   // :directive[content]{attrs}; any case in spec v2, where `:Badge[x]` is `:badge[x]` (RFC proposal 11)
   const directiveSpans: Array<[number, number]> = ending ? [[ending[0] - 1, ending[1]]] : [];
-  for (const m of text.matchAll(spec >= 2 ? DIRECTIVE_USE_V2 : DIRECTIVE_USE_V1)) {
+  for (const m of text.matchAll(DIRECTIVE_USE)) {
     if (!m[3] && !m[4]) continue;
     const col = m.index + m[1].length;
     const end = col + m[0].length - m[1].length;
     directiveSpans.push([col, end]);
-    checkDirective(at, { name: directiveName(m[2], spec), col, end, content: m[3], attrList: m[4] }, read.variables);
+    checkDirective(at, { name: directiveName(m[2]), col, end, content: m[3], attrList: m[4] }, read.variables);
   }
   checkStyledSpans(at, directiveSpans);
   checkInlineAttrLists(raw, text, line, push);
 }
 
-/** `:name[content]{attrs}` on a line: the name in lower case in spec v1, in any case in spec v2. */
-const DIRECTIVE_USE_V1 = /(^|[\s([{>*_~"'-]):([a-z][a-z0-9-]*)(\[[^\]\n]*\])?(\{[^{}\n]*\})?/g;
-const DIRECTIVE_USE_V2 = /(^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(\[[^\]\n]*\])?(\{[^{}\n]*\})?/g;
+/** `:name[content]{attrs}` on a line (case-insensitive directive name). */
+const DIRECTIVE_USE = /(^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(\[[^\]\n]*\])?(\{[^{}\n]*\})?/g;
 /** A `:due[date]` on a task line. */
-const DUE_V1 = /:due\[(\d{4}-\d{2}-\d{2})\]/;
-const DUE_V2 = /:due\[(\d{4}-\d{2}-\d{2})\]/i;
+const DUE_DIRECTIVE = /:due\[(\d{4}-\d{2}-\d{2})\]/i;
 
-/** A directive's name as rendering reads it: as written in spec v1, lower-cased in spec v2. */
-const directiveName = (name: string, spec: SpecVersion) => (spec >= 2 ? name.toLowerCase() : name);
+/** A directive's name as rendering reads it (lower-cased). */
+const directiveName = (name: string) => name.toLowerCase();
 
 /**
  * The inline directives whose text runs over several lines (`:badge[foo` on one line, `bar]{color=green}` on the
  * next), as rendering reads them (see inlineItemLines). Each is placed on its last line, from the start of its part
  * there to its end, where its attribute list is.
  */
-function multiLineDirectives(text: string, lines: string[], spec: SpecVersion): Array<DirectiveUse & { line: number }> {
+function multiLineDirectives(text: string, lines: string[], _spec: SpecVersion): Array<DirectiveUse & { line: number }> {
   if (!lines.some((l) => l.includes(':') && l.includes('['))) return [];
   const found: Array<DirectiveUse & { line: number }> = [];
-  const item = spec >= 2 ? /^:([A-Za-z][A-Za-z0-9-]*)(\[[^\]]*\])?(\{[^{}\n]*\})?$/ : /^:([a-z][a-z0-9-]*)(\[[^\]]*\])?(\{[^{}\n]*\})?$/;
+  const item = /^:([A-Za-z][A-Za-z0-9-]*)(\[[^\]]*\])?(\{[^{}\n]*\})?$/;
   for (const parts of inlineItemLines(text).values()) {
     for (const { item: { text: source, parts: all }, index } of parts) {
       const m = index === 0 ? item.exec(source) : null;
       const [line, start, end] = all.at(-1)!;
       // A line break in the content reads as a space, as it renders.
-      if (m) found.push({ line, name: directiveName(m[1], spec), col: start, end, content: m[2]?.replaceAll('\n', ' '), attrList: m[3] });
+      if (m) found.push({ line, name: directiveName(m[1]), col: start, end, content: m[2]?.replaceAll('\n', ' '), attrList: m[3] });
     }
   }
   return found;
@@ -752,21 +705,15 @@ function checkDirective(at: InlineAt, d: DirectiveUse, variables: Variables): vo
 }
 
 /**
- * A name outside the vocabulary. In spec v1 it is text, and only a name that looks intentional is flagged, e.g.
- * ":badg[..]", not "see:[link]". In spec v2 it is a directive that renders its content (RFC proposal 7b): every one
- * is a `directive/unknown` warning, with a fix when a known name is close, and its style attributes are checked as a
- * styled span's are (other keys may be the directive's own, in a tool that knows it).
+ * A directive name outside the vocabulary: renders its content in a plain span (RFC proposal 7b), emits a
+ * `directive/unknown` warning with a fix when a known name is close, and validates style attributes as on a styled span.
  */
 function unknownDirective(at: InlineAt, d: DirectiveUse): void {
-  const { line, push, spec } = at;
+  const { line, push } = at;
   const { name, col, end } = d;
-  const hint = suggest(name, spec < 2 ? [...V1_DIRECTIVES] : Object.keys(INLINE_DIRECTIVES));
+  const hint = suggest(name, Object.keys(INLINE_DIRECTIVES));
   const hintNeedsContent = Boolean(hint && own(INLINE_DIRECTIVES, hint)?.content && !d.content);
   const fix: Fix | undefined = hint && !hintNeedsContent ? { line, column: col + 1, endColumn: col + 1 + name.length, replacement: hint, title: `Change to ":${hint}"` } : undefined;
-  if (spec < 2) {
-    if (hint) push(line, col, end, 'warning', 'directive/unknown', `Unknown inline directive ":${name}" — did you mean ":${hint}"?`, fix);
-    return;
-  }
   push(line, col, end, 'warning', 'directive/unknown',
     `Unknown inline directive ":${name}"${hint ? ` — did you mean ":${hint}"?` : '.'} It renders as its content, in a plain span.`, fix);
   const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1)) : null;
@@ -1725,15 +1672,14 @@ function checkMath(tex: string, line: number, wholeLine: WholeLine): void {
   if (error !== null) wholeLine(line, 'error', 'math/syntax', `Math error: ${error}`);
 }
 
-function checkHeadingAttrs(raw: string, line: number, push: Push, spec: SpecVersion): void {
-  const m = HEADING_ATTRS.exec(raw);
+function checkHeadingAttrs(raw: string, line: number, push: Push, _spec: SpecVersion): void {
+  const m = HEADING_ATTRS.exec(raw) ?? headingAttrList(raw)?.match;
   if (!m) return;
   const col = m.index + m[0].indexOf('{');
   const end = col + m[1].length + 2;
   const attrs = parseAttrs(m[1]);
   if (!attrs) { attrSyntax(push, { line, column: col, end }, m[1], 'this heading', 'Malformed heading attribute list. Expected {#id .class agent=skip}.'); return; }
-  // In spec v2 an empty list, or one with a bare word, is heading text (RFC proposal 5): there is nothing to check.
-  if (spec >= 2 && !headingAttrList(raw)) return;
+  if (!headingAttrList(raw)) return;
   checkHeadingHints(line, raw, m.index, col, end - 1, push);
   const keys = Object.keys(attrs.values);
   for (const [key, value] of Object.entries(attrs.values)) {

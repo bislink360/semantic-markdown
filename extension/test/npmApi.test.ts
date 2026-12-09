@@ -24,7 +24,7 @@ const EXPECTED_STABLE_EXPORTS = [
   'READ_BUDGET', 'READ_MODES', 'REQUIREMENT_STATUS', 'RISK_LEVELS', 'RISK_STATUS', 'RULE_CODES', 'SCHEMA_FORMATS',
   'SIZE_VALUES', 'SMD_CSS', 'SMD_RUNTIME_JS', 'SMD_SITE_CSS', 'SMD_SITE_JS', 'SMD_VERSION', 'STATUS_VALUES',
   'STYLE_KEYS', 'SUGGESTION_STATUS', 'SUPPORTED_LANGUAGES', 'SelectorError', 'TASK_CSV_COLUMNS',
-  'TEXT_STYLE_VALUES', 'TaskViewError', 'UPDATES_NOTE', 'V1_DIRECTIVES', 'VARIABLE_SYNTAX', 'VIEW_EVIDENCE',
+  'TEXT_STYLE_VALUES', 'TaskViewError', 'UPDATES_NOTE', 'VARIABLE_SYNTAX', 'VIEW_EVIDENCE',
   'VIEW_KEYS', 'WEIGHT_VALUES', 'acyclicPrerequisites', 'agentText', 'agentView', 'applyFixes', 'applyRuleSettings',
   'blockRevision', 'checkMermaid', 'compareRisks', 'constraintNote', 'decisionLog', 'decisionLogMarkdown',
   'dependencyProblems', 'diffSmd', 'documentConstraints', 'documentRisks', 'dueState', 'duplicateIds',

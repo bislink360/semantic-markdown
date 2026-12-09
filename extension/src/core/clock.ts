@@ -12,3 +12,11 @@ export function todayOf(input?: string | null | { today?: string | null }): stri
   if (typeof input === 'string') return input;
   return input?.today ?? todayUtc();
 }
+
+/** overdue | soon (≤ 7 days) | later | invalid */
+export function dueState(date: string, today = todayOf()): 'overdue' | 'soon' | 'later' | 'invalid' {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return 'invalid';
+  const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
+  if (days < 0) return 'overdue';
+  return days <= 7 ? 'soon' : 'later';
+}

@@ -100,7 +100,7 @@ function scan(text: string): TagBlock[] {
 
 /** An attribute's value: as written, else the spec's default for the tag (`status=proposed` on a requirement). */
 export function tagValue(block: TagBlock, key: string): string | undefined {
-  return block.values[key] ?? own(CONTAINERS[block.name]?.defaults ?? {}, key);
+  return own(block.values, key) ?? own(own(CONTAINERS, block.name)?.defaults ?? {}, key);
 }
 
 export const listed = (block: TagBlock, key: string): string[] => (block.values[key] === undefined ? [] : idList(block.values[key]));

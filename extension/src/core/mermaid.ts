@@ -2,7 +2,7 @@ import { parseFrontMatter } from './frontmatter';
 import { scanBlocks } from './scanBlocks';
 import { MERMAID_TYPES } from './spec';
 import { applyRuleSettings, applySuppressions, type RuleSettings } from './rules';
-import type { Diagnostic } from './validate';
+import type { Diagnostic } from './validationContext';
 
 /**
  * Parses one Mermaid diagram and rejects on a syntax error, e.g. `(src) => mermaid.parse(src)`.

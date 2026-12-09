@@ -2,7 +2,8 @@ import type MarkdownIt from 'markdown-it';
 import type { Options, Renderer, Token } from 'markdown-it';
 import katex from 'katex';
 import { attrsToStyle, escapeHtml, htmlAttrs, resolveColor, type Attrs } from './attrs';
-import { todayOf } from './clock';
+import { dueState } from './clock';
+export { dueState } from './clock';
 import { FigureCounter, type FigureNumber } from './figures';
 import { idHref, ownSupersededId, splitIdRef } from './idTarget';
 import { unknownContainerTitle } from './containers';
@@ -831,8 +832,8 @@ function incidentOpen(c: ContainerView): string {
   const facts = [
     values.commander ? escapeHtml(label(c.m, 'incident.commander', { name: values.commander })) : '',
     values.detected ? escapeHtml(label(c.m, 'incident.detected', { time: values.detected })) : '',
-    ttm ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttm', { duration: ttm }))}</span>` : '',
-    ttr ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttr', { duration: ttr }))}</span>` : '',
+    ttm ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttm', { duration: ttm }))}</span>` : (values.mitigated ? escapeHtml(label(c.m, 'incident.mitigated', { time: values.mitigated })) : ''),
+    ttr ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttr', { duration: ttr }))}</span>` : (values.resolved ? escapeHtml(label(c.m, 'incident.resolved', { time: values.resolved })) : ''),
   ];
   const out = tagOpen(c, c.m['incident.label'], pills, facts, [
     ...(severity ? [`smd-incident-${severity.replace(/[^a-z0-9-]/g, '')}`] : []),
@@ -1244,14 +1245,6 @@ function depends({ content, m }: Directive): string {
     return `<a class="${cls}" href="${escapeHtml(href)}">${escapeHtml(id)}</a>`;
   }).join(', ');
   return `<span class="smd-depends">${htmlLabel(m, 'tag.dependsOn', { ids })}</span>`;
-}
-
-/** overdue | soon (≤ 7 days) | later | invalid */
-export function dueState(date: string, today = todayOf()): 'overdue' | 'soon' | 'later' | 'invalid' {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return 'invalid';
-  const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
-  if (days < 0) return 'overdue';
-  return days <= 7 ? 'soon' : 'later';
 }
 
 // Footnotes (GitHub's markup: ids, data-footnote-* attributes and the hidden "Footnotes" label)

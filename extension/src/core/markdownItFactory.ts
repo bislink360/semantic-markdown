@@ -4,6 +4,8 @@ import { EN, type Messages } from './i18n';
 import { addTableRules, applySmd, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
 import type { FigureEnv, VariableEnv } from './markdownItRules';
 import { specEnv, type SpecEnv } from './specVersion';
+import type { Heading } from './sections';
+export type { Heading } from './sections';
 
 /**
  * Leaf markdown-it factory and shared render types, kept free of `riskHtml` and `review`
@@ -35,16 +37,6 @@ export interface RenderOptions {
   lang?: string;
   /** The document's path, so that `supersedes=this.smd#D1` counts like `supersedes=D1` (semantic tags R19, R53). */
   file?: string;
-}
-
-export interface Heading {
-  level: number;
-  text: string;
-  slug: string;
-  /** Zero-based line in the full .smd file. */
-  line: number;
-  /** `agent=skip` from a heading attribute list: the section is omitted from agent views. */
-  agent?: string;
 }
 
 export type ResolvedOptions = Required<Omit<RenderOptions, 'readFile' | 'lang' | 'spec' | 'file'>> & Pick<RenderOptions, 'readFile' | 'file'>;

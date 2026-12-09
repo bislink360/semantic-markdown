@@ -2,7 +2,7 @@ import { escapeQuoted, findAttrsEnd, itemValue, lexAttrItems, parseAttrs, type A
 import { codeSpans, maskCodeSpans } from './codeSpans';
 import { closeContainers, closesDisplayMath, columnIndent, CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
 import { parseFrontMatter } from './frontmatter';
-import { HEADING_ATTRS, headingAttrList } from './sections';
+import { headingAttrList } from './sections';
 import { CONTAINERS, INLINE_DIRECTIVES, STYLE_KEYS } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { closesFenceLine, codeFenceOpen, own } from './util';
@@ -247,7 +247,7 @@ function formatContainerRest(name: string, rest: string, spec: SpecVersion): str
 
 /** A heading with its inline attribute lists and its own trailing list formatted (in spec v2 only one that is a list). */
 function formatHeading(raw: string, spec: SpecVersion): string {
-  const m = spec >= 2 ? headingAttrList(raw)?.match : HEADING_ATTRS.exec(raw);
+  const m = headingAttrList(raw)?.match;
   const head = formatInline(m ? raw.slice(0, m.index) : raw, spec);
   if (!m) return head;
   const attrs = formatAttrs(m[1], [], spec);
@@ -318,20 +318,15 @@ const QUOTE_ORDER = CONTAINERS.quote.attrs ?? [];
  * where `\\` is an escape, a backslash that would go with the character after it is written `\\` (escapeQuoted): one
  * before the closing quote or at the end (`"C:\docs\\"`), or one of several in a row.
  */
-export function quote(key: string, value: string, order: readonly string[], spec: SpecVersion = 2): string {
+export function quote(key: string, value: string, order: readonly string[], _spec: SpecVersion = 2): string {
   const text = TEXT_KEYS.includes(key) || (OWN_TEXT_KEYS.includes(key) && order === QUOTE_ORDER);
   if (!text && /^[\w@][\w.%@-]*$/.test(value)) return value;
-  if (spec >= 2) {
-    const q = value.includes('"') && !value.includes("'") ? "'" : '"';
-    return `${q}${escapeQuoted(value, q)}${q}`;
-  }
-  if (!value.includes('"')) return `"${value}"`;
-  return value.includes("'") ? `"${value.replaceAll('"', String.raw`\"`)}"` : `'${value}'`;
+  const q = value.includes('"') && !value.includes("'") ? "'" : '"';
+  return `${q}${escapeQuoted(value, q)}${q}`;
 }
 
-/** A directive's name before an attribute list: lower case in spec v1, any case in spec v2 (RFC proposal 11). */
-const DIRECTIVE_BEFORE_V1 = /(?:^|[\s([{>*_~"'-]):([a-z][a-z0-9-]*)(?:\[(?:[^\]\\\n]|\\.)*\])?$/;
-const DIRECTIVE_BEFORE_V2 = /(?:^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(?:\[(?:[^\]\\\n]|\\.)*\])?$/;
+/** A directive's name before an attribute list (case-insensitive). */
+const DIRECTIVE_BEFORE = /(?:^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(?:\[(?:[^\]\\\n]|\\.)*\])?$/;
 
 function isOddEscaped(text: string, index: number): boolean {
   let n = 0;
@@ -391,7 +386,7 @@ function formatInline(line: string, spec: SpecVersion = 2): string {
   for (let p = masked.indexOf('{'); p !== -1; p = masked.indexOf('{', p + 1)) {
     if (isOddEscaped(line, p)) continue;
     const before = masked.slice(0, p);
-    const directive = (spec >= 2 ? DIRECTIVE_BEFORE_V2 : DIRECTIVE_BEFORE_V1).exec(before);
+    const directive = DIRECTIVE_BEFORE.exec(before);
     if (!directive && (!before.endsWith(']') || isOddEscaped(line, p - 1))) continue;
     const end = findAttrsEnd(masked, p);
     if (end === -1) continue;
