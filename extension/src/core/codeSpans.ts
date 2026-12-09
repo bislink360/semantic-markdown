@@ -36,6 +36,21 @@ export function maskCodeSpans(line: string): string {
   return out + line.slice(at);
 }
 
+/** Apply `fn` only to the non-code segments of `line`, leaving CommonMark code spans untouched. */
+export function mapOutsideCodeSpans(line: string, fn: (text: string) => string): string {
+  const spans = codeSpans(line);
+  if (!spans.length) return fn(line);
+  let out = '';
+  let at = 0;
+  for (const [start, end] of spans) {
+    if (start > at) out += fn(line.slice(at, start));
+    out += line.slice(start, end);
+    at = end;
+  }
+  if (at < line.length) out += fn(line.slice(at));
+  return out;
+}
+
 /** Whether the backtick at `i` follows an odd number of backslashes. */
 function escaped(line: string, i: number): boolean {
   let n = 0;

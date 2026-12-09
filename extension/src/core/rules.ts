@@ -1,5 +1,5 @@
 import { maskCodeSpans } from './codeSpans';
-import { suggest } from './util';
+import { closesFenceLine, codeFenceOpen, suggest } from './util';
 import type { Diagnostic, Severity } from './validate';
 
 /** Every diagnostic code the validator reports, with what it checks. */
@@ -260,13 +260,13 @@ export function applySuppressions(text: string, diagnostics: Diagnostic[], repor
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(raw);
     if (fence) {
-      if (mark && mark[1][0] === fence.char && mark[1].length >= fence.len && !raw.slice(mark[0].length).trim()) fence = null;
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
       if (open.length) add(i, open);
       continue;
     }
-    if (mark) fence = { char: mark[1][0], len: mark[1].length };
+    const fenceOpen = codeFenceOpen(raw);
+    if (fenceOpen) fence = { char: fenceOpen.char, len: fenceOpen.len };
     let enabledHere: string[] | null = null;
     // Code spans are blanked to spaces of the same length, so columns still match `raw`.
     for (const m of maskCodeSpans(raw).matchAll(COMMENT)) {

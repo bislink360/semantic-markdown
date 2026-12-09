@@ -60,7 +60,9 @@ function cloneYaml<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(cloneYaml) as unknown as T;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = cloneYaml(v);
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    Object.defineProperty(out, k, { value: cloneYaml(v), enumerable: true, configurable: true, writable: true });
+  }
   return out as T;
 }
 

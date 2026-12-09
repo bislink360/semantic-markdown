@@ -1,4 +1,5 @@
 import { parseAttrs } from './attrs';
+import { mapOutsideCodeSpans } from './codeSpans';
 import { refDirective, type FigureNumber } from './figures';
 import { splitIdRef } from './idTarget';
 import { dueState } from './markdownItHtml';
@@ -74,10 +75,12 @@ export function styledText(
   math?: ReadonlyArray<[number, number]>,
   replaced?: ReadonlyArray<[number, number, string]>,
 ): string {
-  return aroundInlineMath(line, (text) => text
-    .split(/(`+[^`]*`+)/)
-    .map((part, idx) => (idx % 2 === 1 ? part : plain(substituteVariables(part, read.variables), read)))
-    .join(''), math, replaced);
+  return aroundInlineMath(
+    line,
+    (text) => mapOutsideCodeSpans(text, (part) => plain(substituteVariables(part, read.variables), read)),
+    math,
+    replaced,
+  );
 }
 
 /**

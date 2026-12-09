@@ -5,7 +5,7 @@ import { closesDisplayMath, displayMathOpener, isKnownContainer } from './contai
 import { FigureCounter, type Figure } from './figures';
 import { normalizeFootnoteLabel } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
-import { acceptAnyFootnote, mathInline, type ContainerMeta, type TaskBoxMeta } from './markdownItRules';
+import { setDefinedFootnotes, mathInline, type ContainerMeta, type TaskBoxMeta } from './markdownItRules';
 import {
   baseSmdContext, createMarkdownItWithContext, titleMarkdown, type Env, type Heading, type ResolvedOptions,
 } from './markdownItFactory';
@@ -73,10 +73,14 @@ interface Block {
   /** Headings, with body-relative lines and slugs not yet de-duplicated. */
   headings: Heading[];
   bases: Array<string | null>;
-  /** Ids other than heading ids, outside footnote definitions. */
+  /** For each heading in `headings`, the index in `notes` of its enclosing footnote definition, or -1. */
+  headingNotes: number[];
+  /** Ids other than heading and glossary `<dt>` ids, outside footnote definitions. */
   ids: string[];
   /** The body-relative line each of `ids` is given on: the line its block-level token starts on. */
   idLines: number[];
+  /** Raw glossary `<dt>` term ids in token order, deduplicated across the whole document at assembly time. */
+  glossaryIds: Array<{ id: string; line: number; note: number }>;
   figures: FigureSource[];
   /** Code blocks in the block (nested ones too), [first, end) with body-relative lines. */
   code: Array<[number, number]>;
@@ -140,6 +144,8 @@ interface State {
   trailing: Definition[];
   /** The label set inline parsing used. */
   refKey: string;
+  /** The defined footnote label set inline parsing used. */
+  noteKey: string;
   /** The front matter variables inline parsing used (see documentVariablesOf). */
   vars: ParseVariables;
 }
@@ -295,8 +301,12 @@ export interface IdBlock { line: number; heading: boolean; stable: boolean }
 
 function addOwner(owners: Map<string, IdBlock[]>, id: string, owner: IdBlock): void {
   const list = owners.get(id);
-  if (list) list.push(owner);
-  else owners.set(id, [owner]);
+  if (list) {
+    list.push(owner);
+    if (list.length > 1 && list[list.length - 2]!.line > owner.line) list.sort((a, b) => a.line - b.line);
+  } else {
+    owners.set(id, [owner]);
+  }
 }
 
 /**
@@ -387,8 +397,13 @@ export function parseSmd(text: string): ParseResult {
   const ids = new Set<string>();
   const slugs = new Map<string, number>();
   const owners = new Map<string, IdBlock[]>();
+  const seenGlossary = new Set<string>();
+  const footnotes = analyzeFootnotes(state.blocks);
+  let noteBase = 0;
   for (const block of state.blocks) {
     block.headings.forEach((h, i) => {
+      const noteIdx = block.headingNotes[i] ?? -1;
+      if (noteIdx >= 0 && !footnotes.shown(noteBase + noteIdx)) return;
       // The same de-duplication as a full parse: explicit ids don't count, repeats get -1, -2…
       const base = block.bases[i];
       let slug = h.slug;
@@ -399,14 +414,22 @@ export function parseSmd(text: string): ParseResult {
       }
       headings.push({ ...h, slug, line: h.line + fm.bodyStartLine });
       ids.add(slug);
-      addOwner(owners, slug, { line: h.line + fm.bodyStartLine, heading: true, stable: base === null });
+      if (noteIdx < 0) addOwner(owners, slug, { line: h.line + fm.bodyStartLine, heading: true, stable: base === null });
     });
     block.ids.forEach((id, i) => {
       ids.add(id);
       addOwner(owners, id, { line: block.idLines[i] + fm.bodyStartLine, heading: false, stable: true });
     });
+    for (const g of block.glossaryIds) {
+      if (g.note >= 0 && !footnotes.shown(noteBase + g.note)) continue;
+      if (seenGlossary.has(g.id)) continue;
+      seenGlossary.add(g.id);
+      ids.add(g.id);
+      if (g.note < 0) addOwner(owners, g.id, { line: g.line + fm.bodyStartLine, heading: false, stable: true });
+    }
+    noteBase += block.notes.length;
   }
-  for (const id of footnoteIds(state.blocks)) ids.add(id);
+  for (const id of footnotes.ids) ids.add(id);
   // The document header renders the title and summary as inline Markdown.
   for (const key of ['title', 'summary']) {
     const value = fm.data[key];
@@ -550,16 +573,30 @@ function numberFigures(blocks: Block[], bodyStart: number): Figure[] {
 const labelsOf = (state: Pick<State, 'blocks' | 'trailing'>): string[] =>
   [...new Set([...state.blocks.flatMap((b) => b.definitions), ...state.trailing].map((d) => d.label))].sort();
 
+const noteLabelsOf = (state: Pick<State, 'blocks'>): string[] =>
+  [...new Set(state.blocks.flatMap((b) => b.notes.map((n) => n.label)))].sort();
+
+function isSameDocument(oldLines: readonly string[], newLines: readonly string[], shared: number): boolean {
+  if (shared <= 0) return false;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  if (minLen <= 4) return shared >= Math.max(1, minLen - 1);
+  return shared * 2 >= minLen;
+}
+
 /** The block state for `lines`: an incremental update of the closest recent state, or a full parse. */
 function update(lines: string[], vars: ParseVariables): State {
   let best: { state: State; prefix: number; suffix: number } | undefined;
   for (const state of states.filter((s) => s.vars.key === vars.key && s.vars.spec === vars.spec)) {
     const prefix = commonPrefix(state.lines, lines);
     const suffix = commonSuffix(state.lines, lines, prefix);
-    if (!best || prefix + suffix > best.prefix + best.suffix) best = { state, prefix, suffix };
+    if (isSameDocument(state.lines, lines, prefix + suffix) && (!best || prefix + suffix > best.prefix + best.suffix)) {
+      best = { state, prefix, suffix };
+    }
   }
-  let next = best && best.prefix + best.suffix > 0 ? incremental(best.state, lines, best.prefix, best.suffix) : undefined;
-  if (next && labelsOf(next).join('\u0001') !== next.refKey) next = full(lines, vars, labelsOf(next)); // labels changed
+  let next = best ? incremental(best.state, lines, best.prefix, best.suffix) : undefined;
+  if (next && (labelsOf(next).join('\u0001') !== next.refKey || noteLabelsOf(next).join('\u0001') !== next.noteKey)) {
+    next = full(lines, vars, labelsOf(next), noteLabelsOf(next));
+  }
   next ??= full(lines, vars);
   const i = best ? states.indexOf(best.state) : -1;
   if (i >= 0) states.splice(i, 1); // the old state of this document is replaced
@@ -568,15 +605,17 @@ function update(lines: string[], vars: ParseVariables): State {
   return next;
 }
 
-/** Parse everything. Inline parsing needs every reference label, so repeat once if new ones turn up. */
-function full(lines: string[], vars: ParseVariables, labels: string[] = []): State {
+/** Parse everything. Inline parsing needs every reference and footnote label, so repeat once if new ones turn up. */
+function full(lines: string[], vars: ParseVariables, labels: string[] = [], noteLabels: string[] = []): State {
   parseCounts.full++;
   for (;;) {
-    const parsed = parseRange(lines, 0, lines.length, { labels, vars: vars.data, spec: vars.spec }, true);
-    const state: State = { lines, ...parsed, refKey: labels.join('\u0001'), vars };
+    const parsed = parseRange(lines, 0, lines.length, { labels, noteLabels, vars: vars.data, spec: vars.spec }, true);
+    const state: State = { lines, ...parsed, refKey: labels.join('\u0001'), noteKey: noteLabels.join('\u0001'), vars };
     const found = labelsOf(state);
-    if (found.join('\u0001') === state.refKey) return state;
+    const foundNotes = noteLabelsOf(state);
+    if (found.join('\u0001') === state.refKey && foundNotes.join('\u0001') === state.noteKey) return state;
     labels = found;
+    noteLabels = foundNotes;
   }
 }
 
@@ -591,7 +630,7 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
   // math that reaches it), so only openers from the last such line before the edit onward can depend on it.
   let limit = prefix;
   let lastClose = prefix - 1;
-  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose])) lastClose--;
+  while (lastClose >= 0 && !closesDisplayMath(lines[lastClose].replace(/^[\s>]*/, ''))) lastClose--;
   for (let p = Math.max(0, lastClose); p < prefix; p++) {
     if (isMathOpener(lines[p])) { limit = p + 1; break; }
   }
@@ -602,13 +641,14 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
   const carried = k >= 0 ? old.blocks[k].definitions.filter((d) => d.line < from) : [];
   const oldStarts = new Map(old.blocks.map((b, i) => [b.start, i]));
   const labels = old.refKey ? old.refKey.split('\u0001') : [];
+  const noteLabels = old.noteKey ? old.noteKey.split('\u0001') : [];
   const kept = old.blocks.slice(0, Math.max(0, k));
 
   let to = Math.min(lines.length, damageEnd + 64);
   for (;;) {
     const atEnd = to === lines.length;
-    const parsed = parseRange(lines, from, to, { labels, vars: old.vars.data, spec: old.vars.spec }, atEnd, carried);
-    if (atEnd) return { lines, blocks: [...kept, ...parsed.blocks], trailing: parsed.trailing, refKey: old.refKey, vars: old.vars };
+    const parsed = parseRange(lines, from, to, { labels, noteLabels, vars: old.vars.data, spec: old.vars.spec }, atEnd, carried);
+    if (atEnd) return { lines, blocks: [...kept, ...parsed.blocks], trailing: parsed.trailing, refKey: old.refKey, noteKey: old.noteKey, vars: old.vars };
     const grow = () => Math.min(lines.length, Math.max(parsed.mathHorizon, to + Math.max(256, (to - from) * 2)));
     // A `$$` the window couldn't close may be math in the full document: parse up to its closing line.
     if (parsed.mathHorizon > to) { to = grow(); continue; }
@@ -618,7 +658,7 @@ function incremental(old: State, lines: string[], prefix: number, suffix: number
       const at = parsed.blocks[join];
       const rest = old.blocks.slice(oldStarts.get(at.start - delta)!).map((b) => shift(b, delta));
       rest[0] = { ...rest[0], definitions: at.definitions };
-      return { lines, blocks: [...kept, ...parsed.blocks.slice(0, join), ...rest], trailing: old.trailing.map((d) => ({ ...d, line: d.line + delta })), refKey: old.refKey, vars: old.vars };
+      return { lines, blocks: [...kept, ...parsed.blocks.slice(0, join), ...rest], trailing: old.trailing.map((d) => ({ ...d, line: d.line + delta })), refKey: old.refKey, noteKey: old.noteKey, vars: old.vars };
     }
     to = grow();
   }
@@ -653,6 +693,7 @@ function shift(block: Block, delta: number): Block {
     alerts: block.alerts.map((a) => shiftAlert(a, delta)),
     comments: block.comments.map(([start, end]) => [start + delta, end + delta]),
     idLines: block.idLines.map((line) => line + delta),
+    glossaryIds: block.glossaryIds.map((g) => ({ ...g, line: g.line + delta })),
     tasks: block.tasks.map((line) => line + delta),
     rows: block.rows.map((line) => line + delta),
     items: block.items.map((item) => shiftItem(item, delta)),
@@ -664,12 +705,12 @@ function shift(block: Block, delta: number): Block {
  * short, so it is left out; blocks before it ended within the range and are exact.
  */
 function parseRange(
-  lines: string[], from: number, to: number, scope: { labels: string[]; vars: Variables; spec: SpecVersion }, complete: boolean, carried: Definition[] = [],
+  lines: string[], from: number, to: number, scope: { labels: string[]; noteLabels: string[]; vars: Variables; spec: SpecVersion }, complete: boolean, carried: Definition[] = [],
 ): { blocks: Block[]; trailing: Definition[]; mathHorizon: number } {
   parseCounts.ranges++;
   parseCounts.lines += to - from;
   const env = newEnv(from, scope.labels, scope.vars, scope.spec);
-  acceptAnyFootnote(env); // which labels are defined is known once every block is (footnoteIds)
+  setDefinedFootnotes(env, scope.noteLabels);
   const items: ItemsByText = new Map();
   env.inlineItems = items;
   const tokens = parser().parse(lines.slice(from, to).join('\n'), env);
@@ -702,7 +743,7 @@ function parseRange(
   let d = 0;
   for (const g of groups) {
     const block: Block = {
-      start: g.start, end: g.end, headings: [], bases: [], ids: [], idLines: [], figures: figuresIn(g.tokens, from), code: linesOf(g.tokens, from, CODE_TOKENS),
+      start: g.start, end: g.end, headings: [], bases: [], headingNotes: [], ids: [], idLines: [], glossaryIds: [], figures: figuresIn(g.tokens, from), code: linesOf(g.tokens, from, CODE_TOKENS),
       math: linesOf(g.tokens, from, MATH_TOKENS), inlineMath: multiLineMath(g.tokens, lines, from),
       fences: linesOf(g.tokens, from, ['fence']).map(([first]) => first), definitions: [], notes: [], noteRefs: [], alerts: alertsIn(g.tokens, from), comments: commentsIn(g.tokens, from),
       tasks: taskLinesIn(g.tokens, from), rows: linesOf(g.tokens, from, ['tr_open']).map(([first]) => first), items: multiLineItems(g.tokens, lines, from, items),
@@ -733,6 +774,11 @@ function collectBlockIds(tokens: Token[], block: Block, spec: SpecVersion, from:
       continue;
     }
     const inside = open[open.length - 1] ?? -1;
+    if (t.type === 'heading_open') block.headingNotes.push(inside);
+    if (t.type === 'smd_glossary_term_open') {
+      const termId = (t.meta as { glossaryTermId?: string } | null)?.glossaryTermId;
+      if (termId) block.glossaryIds.push({ id: termId, line, note: inside });
+    }
     collectIds([t], inside < 0 ? block.ids : block.notes[inside].ids, true, spec);
     while (block.idLines.length < block.ids.length) block.idLines.push(line);
     block.noteRefs.push(...noteRefsIn(t, inside));
@@ -749,7 +795,7 @@ const noteRefsIn = (t: Token, inside: number): Block['noteRefs'] => (t.children 
  * ids inside definitions that are shown. References to undefined labels are text; a definition is shown
  * when it is the first for its label and referenced, and references inside other definitions vanish with them.
  */
-function footnoteIds(blocks: Block[]): string[] {
+function analyzeFootnotes(blocks: Block[]): { shown: (noteIndex: number) => boolean; ids: string[] } {
   const { notes, refs } = documentNotes(blocks);
   const defined = new Set(notes.map((n) => n.label));
   const used = new Map<string, { n: number; count: number }>();
@@ -762,13 +808,16 @@ function footnoteIds(blocks: Block[]): string[] {
   }
   const first = new Map<string, number>();
   notes.forEach((note, i) => { if (!first.has(note.label)) first.set(note.label, i); });
-  const shown = (i: number) => i < 0 || (first.get(notes[i].label) === i && used.has(notes[i].label));
-  return [
-    ...(used.size ? ['footnote-label'] : []),
-    ...[...used.keys()].map((_, i) => `fn-${i + 1}`),
-    ...refIds.filter((r) => shown(r.inside)).map((r) => r.id),
-    ...notes.filter((_, i) => shown(i)).flatMap((note) => note.ids),
-  ];
+  const shown = (i: number) => i < 0 || (first.get(notes[i]?.label ?? '') === i && used.has(notes[i]!.label));
+  return {
+    shown,
+    ids: [
+      ...(used.size ? ['footnote-label'] : []),
+      ...[...used.keys()].map((_, i) => `fn-${i + 1}`),
+      ...refIds.filter((r) => shown(r.inside)).map((r) => r.id),
+      ...notes.filter((_, i) => shown(i)).flatMap((note) => note.ids),
+    ],
+  };
 }
 
 /** Every block's footnote definitions and references, with `inside` indexing the whole list. */
@@ -935,7 +984,7 @@ function htmlIds(t: Token, out: IdSink): void {
 function collectIds(tokens: Token[], out: IdSink, skipHeadings = false, spec: SpecVersion = 2): void {
   for (const t of tokens) {
     const id = t.attrGet('id');
-    if (id && !(skipHeadings && t.type === 'heading_open')) addId(out, id);
+    if (id && t.type !== 'smd_glossary_term_open' && !(skipHeadings && t.type === 'heading_open')) addId(out, id);
     if (t.type === 'container_smd_open') containerIds(t, out, spec);
     if (t.type === 'html_block' || t.type === 'html_inline') htmlIds(t, out);
     if (t.children) collectIds(t.children, out, skipHeadings, spec);

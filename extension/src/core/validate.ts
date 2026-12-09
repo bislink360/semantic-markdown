@@ -2,7 +2,7 @@ import katex from 'katex';
 import { applyRuleSettings, applySuppressions, diagnosticClass, VIEW_FIDELITY, type RuleSettings } from './rules';
 import { attrsToStyle, isStyleKey, parseAttrs, resolveColor, type AttrProblem, type Attrs } from './attrs';
 import {
-  closeContainers, closesDisplayMath, CONTAINER_CLOSE, CONTAINER_OPEN, displayMathOpener, parseContainerInfo, type ContainerInfo,
+  closeContainers, closesDisplayMath, columnIndent, CONTAINER_CLOSE, CONTAINER_OPEN, displayMathOpener, parseContainerInfo, type ContainerInfo,
 } from './containers';
 import { specVersion, type SpecVersion } from './specVersion';
 import { parseFrontMatter } from './frontmatter';
@@ -38,7 +38,7 @@ import { hasAccTitle, mermaidTitle } from './mermaid';
 import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
 import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
-import { closesFenceLine, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
+import { closesFenceLine, codeFenceOpen, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
 import type { Push } from './validationContext';
 import {
   checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
@@ -177,14 +177,15 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
       }
       continue;
     }
-    const fenceOpen = FENCE_OPEN.exec(raw);
+    const fenceOpen = codeFenceOpen(raw);
     if (fenceOpen) {
-      fence = { char: fenceOpen[2][0], len: fenceOpen[2].length, lang: fenceOpen[3].toLowerCase(), info: raw.slice(fenceOpen[1].length + fenceOpen[2].length), line: i, content: [] };
+      const lang = /^\s*([^\s`{]*)/.exec(fenceOpen.info)?.[1]?.toLowerCase() ?? '';
+      fence = { char: fenceOpen.char, len: fenceOpen.len, lang, info: fenceOpen.info, line: i, content: [] };
       continue;
     }
 
     if (mathStart >= 0) {
-      if (closesDisplayMath(raw)) {
+      if (closesDisplayMath(raw, columnIndent(lines[mathStart] ?? '') + 3)) {
         mathLines.push(raw.trimEnd().slice(0, -2));
         checkMath(mathLines.join('\n'), mathStart, wholeLine);
         mathStart = -1;
@@ -428,8 +429,6 @@ function checkLanguage(value: unknown, markKey: MarkKey): void {
  * Close an unclosed container at the end of the document, unless a code block or `$$` math is still open there:
  * it would swallow the closing line, so that one is fixed first.
  */
-const FENCE_OPEN = /^(\s{0,3})(`{3,}|~{3,})\s*([^\s`]*)/;
-const fenceCloser = (fence: string) => new RegExp(`^\\s{0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`);
 
 /**
  * The `$$` lines that open multi-line display math that no later line closes (since 2.0, in both versions). Rendering
@@ -448,7 +447,7 @@ function unclosedMathLines(lines: readonly string[], start: number, _spec: SpecV
   outsideFences(lines, start, (i) => {
     if (open < 0) {
       if (opensBlock(i)) open = i;
-    } else if (closesDisplayMath(lines[i])) {
+    } else if (closesDisplayMath(lines[i], columnIndent(lines[open] ?? '') + 3)) {
       open = -1;
     }
   });
@@ -462,14 +461,15 @@ function unclosedMathLines(lines: readonly string[], start: number, _spec: SpecV
 
 /** Visit each line from `start` that is not in a code fence or a fence line itself, as the body checks find fences. */
 function outsideFences(lines: readonly string[], start: number, visit: (line: number) => void): void {
-  let fence: RegExp | null = null;
+  let fence: { char: string; len: number } | null = null;
   for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!;
     if (fence) {
-      if (fence.test(lines[i])) fence = null;
+      if (closesFenceLine(line, fence.char, fence.len)) fence = null;
       continue;
     }
-    const open = FENCE_OPEN.exec(lines[i]);
-    if (open) fence = fenceCloser(open[2]);
+    const open = codeFenceOpen(line);
+    if (open) fence = { char: open.char, len: open.len };
     else visit(i);
   }
 }

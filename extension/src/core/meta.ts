@@ -1,8 +1,10 @@
 import { closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo } from './containers';
+import { parseFenceInfo } from './fence';
 import { parseFrontMatter } from './frontmatter';
 import { inlineText } from './inlineText';
-import { parseSmd } from './parse';
+import { htmlCommentLines, parseSmd } from './parse';
 import { compareTasks, extractTasks, type TaskInfo } from './tasks';
+import { closesFenceLine, codeFenceOpen } from './util';
 import { validateSmd, type Diagnostic, type ValidateOptions } from './validate';
 
 export { compareTasks, extractTasks, type TaskInfo };
@@ -46,25 +48,27 @@ export function getDocumentInfo(text: string, options: ValidateOptions = {}): Sm
   const diagrams: SmdDocumentInfo['diagrams'] = [];
 
   const stack: OpenBlock[] = [];
-  let fence: string | null = null;
+  let fence: { char: string; len: number } | null = null;
   const inMath = displayMath(lines);
+  const comments = htmlCommentLines(text);
+  const inComment = (line: number) => comments.some(([a, b]) => line >= a && line < b);
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
     const line = lines[i];
     for (const s of stack) if (s.name === 'agent') s.body.push(line);
     if (fence) {
-      if (line.trim().startsWith(fence)) fence = null;
+      if (closesFenceLine(line, fence.char, fence.len)) fence = null;
       continue;
     }
-    const f = /^\s{0,3}(`{3,}|~{3,})\s*(\S*)/.exec(line);
+    if (inMath(i) || inComment(i)) continue;
+    const f = codeFenceOpen(line);
     if (f) {
-      fence = f[1];
-      if (f[2].toLowerCase() === 'mermaid') {
+      fence = { char: f.char, len: f.len };
+      if (parseFenceInfo(f.info).lang.toLowerCase() === 'mermaid') {
         const kind = lines.slice(i + 1).find((l) => l.trim() && !l.trim().startsWith('%%'))?.trim().split(/[\s;:]/)[0] ?? 'unknown';
         diagrams.push({ type: kind, line: i });
       }
       continue;
     }
-    if (inMath(i)) continue;
     if (CONTAINER_CLOSE.test(line) && stack.length) {
       for (const done of closeContainers(stack, closerColons(line), rendered.spec, (s) => s.colons)) closeBlock(done, agentBlocks);
       continue;

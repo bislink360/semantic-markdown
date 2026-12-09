@@ -25,10 +25,30 @@ export function includedLines(include: LoadedInclude): string[] {
   const lines = [...include.lines];
   const dir = dirOf(include.path);
   if (dir) rebaseLinks(lines, dir);
+  const setextLevels = include.shift ? setextHeadingsOf(include) : undefined;
   for (const [i, fence] of outsideCode(lines, include.start, include.end)) {
-    lines[i] = fence ? rebaseFenceFile(lines[i], dir) : shiftHeading(lines[i], include.shift);
+    if (fence) {
+      lines[i] = rebaseFenceFile(lines[i], dir);
+    } else if (setextLevels?.has(i)) {
+      const level = shiftedLevel(setextLevels.get(i)!, include.shift);
+      lines[i] = `${'#'.repeat(level)} ${lines[i].trim()}`;
+      if (i + 1 <= include.end) lines[i + 1] = '';
+    } else {
+      lines[i] = shiftHeading(lines[i], include.shift);
+    }
   }
   return lines;
+}
+
+function setextHeadingsOf(include: LoadedInclude): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const h of parseSmd(include.lines.join('\n')).headings) {
+    if (h.line < include.start || h.line >= include.end) continue;
+    if (!/^ {0,3}#/.test(include.lines[h.line] ?? '') && /^ {0,3}[=-]+\s*$/.test(include.lines[h.line + 1] ?? '')) {
+      map.set(h.line, h.level);
+    }
+  }
+  return map;
 }
 
 /**
@@ -88,7 +108,7 @@ function rebaseLinks(lines: string[], dir: string): void {
 
 function shiftHeading(line: string, shift: number): string {
   if (!shift) return line;
-  const m = /^(\s{0,3})(#{1,6})(?=\s|$)/.exec(line);
+  const m = /^( {0,3})(#{1,6})(?=\s|$)/.exec(line);
   return m ? m[1] + '#'.repeat(shiftedLevel(m[2].length, shift)) + line.slice(m[0].length) : line;
 }
 

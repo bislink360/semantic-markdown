@@ -1,6 +1,7 @@
 import { Attrs, emptyAttrs, findAttrsEnd, parseAttrs } from './attrs';
 import { CONTAINERS } from './spec';
 import type { SpecVersion } from './specVersion';
+import { closesFenceLine, codeFenceOpen } from './util';
 
 /** A parsed container opening line: `:::name{attrs} Title text`. */
 export interface ContainerInfo {
@@ -20,8 +21,8 @@ export const isKnownContainer = (name: string): boolean => Object.hasOwn(CONTAIN
 /** An unknown container's title, which it keeps when it degrades (spec §3); empty for known containers. */
 export const unknownContainerTitle = (name: string, title: string): string => (isKnownContainer(name) ? '' : title);
 
-export const CONTAINER_OPEN =/^(\s{0,3})(:{3,})\s*([a-zA-Z][\w-]*)(.*)$/;
-export const CONTAINER_CLOSE = /^(\s{0,3})(:{3,})\s*$/;
+export const CONTAINER_OPEN = /^( {0,3})(:{3,})\s*([a-zA-Z][\w-]*)(.*)$/;
+export const CONTAINER_CLOSE = /^( {0,3})(:{3,})[ \t\r]*$/;
 
 /**
  * Which open container a closing fence with `colons` colons closes (spec §3): its index in `open`, the colon counts of
@@ -65,27 +66,55 @@ export function displayMathOpener(text: string): 'line' | 'block' | null {
   return !rest.trim() ? 'block' : null;
 }
 
-/** Whether a line closes multi-line `$$` display math: a line that is only `$$`. */
-export function closesDisplayMath(text: string): boolean {
-  return text.trim() === '$$';
+export function columnIndent(line: string): number {
+  let cols = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === ' ') cols++;
+    else if (ch === '\t') cols += 4 - (cols % 4);
+    else break;
+  }
+  return cols;
 }
 
-function displayMathEnd(lines: readonly string[], i: number): number {
-  const open = /^ {0,3}\$\$/.exec(lines[i]);
-  if (!open) return -1;
-  const opener = displayMathOpener(lines[i].trimStart());
-  if (opener !== 'block') return opener === 'line' ? i : -1;
-  for (let l = i + 1; l < lines.length; l++) if (closesDisplayMath(lines[l])) return l;
-  return -1;
+/** Whether a line closes multi-line `$$` display math (`$$` with optional spaces, within `maxIndent` columns). */
+export function closesDisplayMath(text: string, maxIndent = Infinity): boolean {
+  return /^[ \t]*\$\$[ \t\r]*$/.test(text) && columnIndent(text) <= maxIndent;
 }
 
-export function displayMath(lines: readonly string[]): (line: number) => boolean {
-  let end = -1;
-  return (line) => {
-    if (line <= end) return true;
-    end = displayMathEnd(lines, line);
-    return end >= 0;
-  };
+export function displayMath(lines: readonly string[], isCode?: (line: number) => boolean): (line: number) => boolean {
+  const mathLines = new Set<number>();
+  let fence: { char: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (fence) {
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
+      continue;
+    }
+    const canOpen = isCode ? !isCode(i) && /^[ \t]*\$\$/.test(raw) : /^ {0,3}\$\$/.test(raw);
+    if (canOpen) {
+      const opener = displayMathOpener(raw.trimStart());
+      if (opener === 'line') {
+        mathLines.add(i);
+        continue;
+      }
+      if (opener === 'block') {
+        const maxIndent = columnIndent(raw) + 3;
+        let close = -1;
+        for (let l = i + 1; l < lines.length; l++) {
+          if ((!isCode || !isCode(l)) && closesDisplayMath(lines[l]!, maxIndent)) { close = l; break; }
+        }
+        if (close >= 0) {
+          for (let l = i; l <= close; l++) mathLines.add(l);
+          i = close;
+          continue;
+        }
+      }
+    }
+    const open = codeFenceOpen(raw);
+    if (open) fence = { char: open.char, len: open.len };
+  }
+  return (line) => mathLines.has(line);
 }
 
 /** A container's opening line after its colons. */

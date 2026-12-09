@@ -5,9 +5,10 @@ import type { SpecVersion } from './specVersion';
 import { parseFenceInfo } from './fence';
 import { parseFrontMatter } from './frontmatter';
 import { EN, label, type Messages } from './i18n';
-import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
+import { closesFence } from './scanBlocks';
 import { findSection, sectionsOf, slugify } from './sections';
 import type { Heading } from './render';
+import { codeFenceOpen } from './util';
 
 /**
  * Transclusion: `:::include{file="shared/terms.smd" section="Pricing" level=3}` … `:::` stands for the body of
@@ -233,9 +234,9 @@ export function* outsideCode(lines: string[], from: number, to: number): Generat
       if (closesFence(lines[i], fence)) fence = null;
       continue;
     }
-    const mark = CODE_FENCE_OPEN.exec(lines[i]);
-    if (mark) fence = mark[1];
-    yield [i, !!mark];
+    const open = codeFenceOpen(lines[i]);
+    if (open) fence = open.marker;
+    yield [i, Boolean(open)];
   }
 }
 

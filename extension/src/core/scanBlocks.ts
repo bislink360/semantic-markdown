@@ -1,7 +1,7 @@
 import {
   closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo, type ContainerInfo,
 } from './containers';
-import { closesFenceLine } from './util';
+import { closesFenceLine, codeFenceOpen } from './util';
 
 /**
  * Pure, single-pass line scanner for Semantic Markdown blocks: fenced code (0–3 space indent per CommonMark),
@@ -10,7 +10,7 @@ import { closesFenceLine } from './util';
  */
 
 /** Standard CommonMark code fence opener (0–3 leading spaces, 3+ backticks or tildes). */
-export const CODE_FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
+export const CODE_FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 
 export interface FenceFrame {
   char: string;
@@ -106,19 +106,15 @@ export class SmdLineScanner {
       return { line, text, kind: 'fence-body', inCode: true, inMath: false, fence: this.fence };
     }
 
-    const fenceMatch = CODE_FENCE_OPEN.exec(text);
-    if (fenceMatch) {
-      const char = fenceMatch[1][0];
-      const info = text.slice(fenceMatch[0].length);
-      // CommonMark: backtick fence info strings cannot contain backticks.
-      if (char !== '`' || !info.includes('`')) {
-        this.fence = { char, len: fenceMatch[1].length, line, info: info.trim() };
-        return { line, text, kind: 'fence-open', inCode: true, inMath: false, fence: this.fence };
-      }
-    }
-
+    // Display math takes precedence over code fence openers inside closed `$$ … $$` blocks, matching markdown-it rule order.
     if (this.isMath(line)) {
       return { line, text, kind: 'math', inCode: false, inMath: true };
+    }
+
+    const fenceMatch = codeFenceOpen(text);
+    if (fenceMatch) {
+      this.fence = { char: fenceMatch.char, len: fenceMatch.len, line, info: fenceMatch.info.trim() };
+      return { line, text, kind: 'fence-open', inCode: true, inMath: false, fence: this.fence };
     }
 
     const open = CONTAINER_OPEN.exec(text);

@@ -1,4 +1,5 @@
 import { escapeHtml, parseAttrs } from './attrs';
+import { mapOutsideCodeSpans } from './codeSpans';
 import { closedBy, CONTAINER_CLOSE, CONTAINER_OPEN, parseContainerInfo, unknownContainerTitle, type ContainerInfo } from './containers';
 import { parseFenceInfo, sliceLines } from './fence';
 import { refDirective, type Figure, type FigureNumber } from './figures';
@@ -22,7 +23,7 @@ import { withoutHeadingAttrs } from './sections';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
-import { closesFenceLine, own, splitKbdKeys } from './util';
+import { closesFenceLine, codeFenceOpen, own, splitKbdKeys } from './util';
 import { documentVariables, substituteLine, type Variables } from './variables';
 
 export interface ToMarkdownOptions {
@@ -107,20 +108,13 @@ class MarkdownConverter {
         if (closesFenceLine(line, fence[0], fence.length)) fence = null;
         continue;
       }
-      const fenceOpen = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      const fenceOpen = codeFenceOpen(line);
       if (fenceOpen) {
-        const info = parseFenceInfo(fenceOpen[3]);
-        const marker = fenceOpen[2];
-        const markerChar = marker[0];
-        const isClose = (l: string) => {
-          const t = l.trim();
-          if (!t.startsWith(marker)) return false;
-          for (let k = marker.length; k < t.length; k++) if (t[k] !== markerChar) return false;
-          return true;
-        };
+        const info = parseFenceInfo(fenceOpen.info);
+        const marker = fenceOpen.marker;
         if (info.file) {
           let j = i + 1;
-          while (j < lines.length && !isClose(lines[j])) j++;
+          while (j < lines.length && !closesFenceLine(lines[j], fenceOpen.char, fenceOpen.len)) j++;
           const range = info.lines ? `#L${info.lines[0]}-L${info.lines[1]}` : '';
           emit(`[${TICK}${info.title ?? info.file}${TICK}](${info.file}${range})`);
           const content = options.readFile?.(info.file);
@@ -135,7 +129,7 @@ class MarkdownConverter {
         }
         fence = marker;
         if (info.title) { emit(`**${TICK}${info.title}${TICK}**`); emit(''); }
-        emit(fenceOpen[1] + marker + info.lang);
+        emit(fenceOpen.indent + marker + info.lang);
         continue;
       }
 
@@ -618,10 +612,7 @@ const STATUS_EMOJI: Record<string, string> = {
 export function convertInline(
   line: string, figures?: ReadonlyMap<string, FigureNumber>, spec: SpecVersion = 2, blocks?: ReadonlySet<string>, counts?: () => TaskCount,
 ): string {
-  return aroundInlineMath(line, (text) => text
-    .split(/(`+[^`]*`+)/)
-    .map((part, idx) => (idx % 2 === 1 ? part : convertText(part, figures, spec, blocks, counts)))
-    .join(''));
+  return aroundInlineMath(line, (text) => mapOutsideCodeSpans(text, (part) => convertText(part, figures, spec, blocks, counts)));
 }
 
 /**
@@ -700,10 +691,7 @@ function directiveText(m: string, d: { pre: string; name: string; content: strin
 
 /** Escape raw `<`, `>` and `&` outside inline code spans before putting text in an HTML `<summary>`. */
 function escapeOutsideCode(text: string): string {
-  return text
-    .split(/(`+[^`]*`+)/)
-    .map((part, idx) => (idx % 2 === 1 ? part : part.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')))
-    .join('');
+  return mapOutsideCodeSpans(text, (part) => part.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
 }
 
 /** One `:name[content]{attrs}` in plain Markdown (`m` as written), or `m` for a name kept as written. */

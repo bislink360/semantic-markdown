@@ -50,11 +50,26 @@ export function own<T>(table: Readonly<Record<string, T>>, key: string): T | und
   return Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-/** Whether `line` closes a fenced code block opened with `minLen` copies of `char` (up to 3 leading spaces). */
+/**
+ * Match a CommonMark fenced code opener (0–3 leading spaces, 3+ backticks or tildes; backtick fence info strings
+ * cannot contain backticks per CommonMark §4.5). Leading tabs expand to 4 columns and do not open a fence.
+ */
+export function codeFenceOpen(line: string): { indent: string; marker: string; char: string; len: number; info: string } | null {
+  const m = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return null;
+  const marker = m[2]!;
+  const char = marker[0]!;
+  const info = m[3]!;
+  if (char === '`' && info.includes('`')) return null;
+  return { indent: m[1]!, marker, char, len: marker.length, info };
+}
+
+/** Whether `line` closes a fenced code block opened with `minLen` copies of `char` (0–3 leading spaces, no trailing text). */
 export function closesFenceLine(line: string, char: string, minLen: number): boolean {
   let i = 0;
   const len = line.length;
-  while (i < len && i < 3 && (line[i] === ' ' || line[i] === '\t')) i++;
+  while (i < len && i < 4 && line[i] === ' ') i++;
+  if (i >= 4) return false;
   let count = 0;
   while (i < len && line[i] === char) { count++; i++; }
   if (count < minLen) return false;

@@ -4,7 +4,7 @@ import { renderedTaskLines } from './parse';
 import { withoutHeadingAttrs } from './sections';
 import { specVersion, type SpecVersion } from './specVersion';
 import { splitTaskId } from './taskId';
-import { stripTrailingHashes } from './util';
+import { closesFenceLine, codeFenceOpen, stripTrailingHashes } from './util';
 
 /**
  * The lines of a document that tasks are read from: headings (each task belongs to the one above it) and
@@ -15,8 +15,7 @@ export type TaskScanLine =
   | { kind: 'heading'; line: number; text: string }
   | { kind: 'task'; line: number; mark: string; body: string; id?: string };
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const HEADING_OPEN = /^\s{0,3}#{1,6}\s+(.*)$/;
+const HEADING_OPEN = /^ {0,3}#{1,6}\s+(.*)$/;
 /** A task-shaped line: the number of an ordered item, the mark and the text. */
 const TASK = /^\s*(?:[-*+]|(\d+)[.)])\s+\[([ xX])\]\s+(.*)$/;
 /** Four columns of indentation, or a tab: a task-shaped line there may be code or continue a paragraph. */
@@ -78,9 +77,9 @@ function needsParse(line: string, previous: string | undefined, number: string |
 
 /** The open code fence after a line, and whether the line is part of a fence (its opener, body or closer). */
 function fenceStep(line: string, fence: string | null): { fence: string | null; inFence: boolean } {
-  const f = FENCE.exec(line);
-  if (fence) return { fence: f && f[1][0] === fence[0] && f[1].length >= fence.length ? null : fence, inFence: true };
-  return f ? { fence: f[1], inFence: true } : { fence: null, inFence: false };
+  if (fence) return { fence: closesFenceLine(line, fence[0]!, fence.length) ? null : fence, inFence: true };
+  const open = codeFenceOpen(line);
+  return open ? { fence: open.marker, inFence: true } : { fence: null, inFence: false };
 }
 
 /**

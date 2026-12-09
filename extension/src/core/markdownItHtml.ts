@@ -1320,21 +1320,28 @@ interface RuleCall {
 /** ```ts file="../src/app.ts" lines="10-20" — embed (part of) a real file so docs never drift from code. */
 function framedFence(call: RuleCall, previous: RenderRule, fence: FenceInfo, line: string, ctx: SmdContext): string {
   const token = call.tokens[call.idx];
+  const savedInfo = token.info;
+  const savedContent = token.content;
   let title = fence.title;
-  if (fence.file) {
-    const loaded = ctx.options(call.env).readFile?.(fence.file, call.env);
-    const range = fence.lines ? `:${fence.lines[0]}-${fence.lines[1]}` : '';
-    title ??= fence.file + range;
-    if (loaded === undefined) {
-      return `<div class="smd-code" data-line="${line}"><div class="smd-code-title">${escapeHtml(title)}</div><div class="smd-error">${label(ctx.messages(call.env), 'code.cannotRead', { file: escapeHtml(fence.file) })}</div></div>\n`;
+  try {
+    if (fence.file) {
+      const loaded = ctx.options(call.env).readFile?.(fence.file, call.env);
+      const range = fence.lines ? `:${fence.lines[0]}-${fence.lines[1]}` : '';
+      title ??= fence.file + range;
+      if (loaded === undefined) {
+        return `<div class="smd-code" data-line="${line}"><div class="smd-code-title">${escapeHtml(title)}</div><div class="smd-error">${label(ctx.messages(call.env), 'code.cannotRead', { file: escapeHtml(fence.file) })}</div></div>\n`;
+      }
+      token.content = sliceLines(loaded, fence.lines).text;
+      if (!fence.lang) token.info = langFromPath(fence.file);
     }
-    token.content = sliceLines(loaded, fence.lines).text;
-    if (!fence.lang) token.info = langFromPath(fence.file);
+    // Highlight hljs output needs a language without the extra info words.
+    token.info = (fence.lang || token.info).trim();
+    const code = highlightLines(previous(call.tokens, call.idx, call.opts, call.env, call.self), fence);
+    return `<div class="smd-code" data-line="${line}">${codeHeader(title, fence.lang)}${code}</div>\n`;
+  } finally {
+    token.info = savedInfo;
+    token.content = savedContent;
   }
-  // Highlight hljs output needs a language without the extra info words.
-  token.info = (fence.lang || token.info).trim();
-  const code = highlightLines(previous(call.tokens, call.idx, call.opts, call.env, call.self), fence);
-  return `<div class="smd-code" data-line="${line}">${codeHeader(title, fence.lang)}${code}</div>\n`;
 }
 
 /** Absolutely positioned bands behind the code; keeps hljs markup intact across lines. */

@@ -3,10 +3,11 @@ import {
 } from './containers';
 import { parseFrontMatter } from './frontmatter';
 import { ownSupersededId } from './idTarget';
+import { htmlCommentLines } from './parse';
 import { CONTAINERS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { scanTasks } from './taskLines';
-import { own } from './util';
+import { closesFenceLine, codeFenceOpen, own } from './util';
 import { dependsOnLine } from './codeSpans';
 
 /**
@@ -61,18 +62,20 @@ function scan(text: string): TagBlock[] {
   const fm = parseFrontMatter(text);
   const spec: SpecVersion = specVersion(fm.data);
   const inMath = displayMath(lines);
+  const comments = htmlCommentLines(text);
+  const inComment = (line: number) => comments.some(([a, b]) => line >= a && line < b);
   const blocks: TagBlock[] = [];
   const open: Array<{ block: TagBlock; colons: number }> = [];
   let fence: { char: string; len: number } | null = null;
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
     const line = lines[i];
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
-      if (mark && mark[1][0] === fence.char && mark[1].length >= fence.len && !line.slice(mark[0].length).trim()) fence = null;
+      if (closesFenceLine(line, fence.char, fence.len)) fence = null;
       continue;
     }
-    if (mark) { fence = { char: mark[1][0], len: mark[1].length }; continue; }
-    if (inMath(i)) continue;
+    const fenceOpen = codeFenceOpen(line);
+    if (fenceOpen) { fence = { char: fenceOpen.char, len: fenceOpen.len }; continue; }
+    if (inMath(i) || inComment(i)) continue;
     if (CONTAINER_CLOSE.test(line)) {
       const done = closeContainers(open, closerColons(line), spec, (o) => o.colons);
       done.forEach((o, k) => { o.block.endLine = k === done.length - 1 ? i : i - 1; });
