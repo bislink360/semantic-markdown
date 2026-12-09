@@ -1,5 +1,17 @@
 # Changelog
 
+## 8.0.0 — 2026-12-09
+
+### ⚠️ Breaking changes
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Fixed
+
 ## 7.0.0 — 2026-11-29
 
 Major release removing Spec v1 (`smd: 1`) support and migration commands, tightening agent-view fidelity and validation, tiering experimental npm APIs under `semantic-markdown/experimental`, and hardening security and performance across the core engine, CLI, LSP, MCP server, VS Code extension and editor integrations. Each breaking change has its migration below and in [Upgrading to 7.0](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#upgrading-to-70).
