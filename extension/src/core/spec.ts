@@ -580,6 +580,7 @@ export const ID_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
   for: ['comment', 'suggestion'],
   affects: ['limitation'],
   decides: ['alternatives'],
+  root: ['dependency-graph'],
 };
 
 /**
@@ -602,32 +603,14 @@ export const EDGE_KINDS: Readonly<Record<string, 'navigation' | 'mandatory' | 'e
   for: 'review',
   affects: 'evidence',
   decides: 'navigation',
+  root: 'navigation',
 };
 
 /**
- * Enumerated attributes added in 4.1, by block (`:::question`) or directive (`:progress`). Before 4.1 a value written
- * there was only an unknown attribute, a warning, so an invalid value stays a warning until the next major release
- * instead of becoming an `attrs/value` error (a valid document must not become invalid in a minor release).
+ * Enumerated attributes deferred to warning severity before 8.0.0. Empty as of 8.0.0 so all invalid enumerated
+ * attribute values consistently report `'error'` severity.
  */
-export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
-  ':::question': ['status'],
-  ':::requirement': ['priority', 'status'],
-  ':::constraint': ['scope', 'level'],
-  ':::assumption': ['status'],
-  ':::evidence': ['result'],
-  ':::comment': ['kind', 'status'],
-  ':::suggestion': ['status'],
-  ':::example': ['kind'],
-  ':::limitation': ['status'],
-  ':progress': ['basis'],
-  ':::option': ['status', 'effort'],
-  ':::compare': ['mode'],
-  ':::schema': ['format'],
-  ':::milestone': ['status'],
-  ':::gate': ['kind', 'status'],
-  ':::incident': ['severity', 'status'],
-  ':flag': ['state'],
-};
+export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {};
 
 /** The severity of an invalid enumerated value: a warning on the attributes added in 4.1, an error elsewhere. */
 export function valueSeverity(block: string, key: string): 'error' | 'warning' {

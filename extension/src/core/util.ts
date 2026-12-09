@@ -93,3 +93,22 @@ export function splitKbdKeys(raw: string): string[] {
   }
   return keys.length ? keys : [trimmed];
 }
+
+/**
+ * Split a `:file[…]` reference into its file path and optional 1-based line or line range
+ * (`src/app.ts:42`, `src/app.ts:10-20`, `src/app.ts:42:10`, `src/app.ts#L42`, `src/app.ts#L10-L20`).
+ */
+export function splitFileRef(raw: string): { path: string; line: string } {
+  const trimmed = raw.trim();
+  const anchor = /^(.*?)#L(\d+)(?:-L?(\d+))?$/i.exec(trimmed);
+  if (anchor?.[1]) return { path: anchor[1], line: anchor[3] ? `${anchor[2]}-${anchor[3]}` : anchor[2]! };
+  const colon = /^(.*?):(\d+)(?:-(\d+)|:\d+)?$/.exec(trimmed);
+  if (colon?.[1]) return { path: colon[1], line: colon[3] ? `${colon[2]}-${colon[3]}` : colon[2]! };
+  return { path: trimmed, line: '' };
+}
+
+/** Whether `raw` contains at least two comma- or whitespace-separated finite numbers (`:sparkline`, `series=`). */
+export function isSparklineSeries(raw: string): boolean {
+  const parts = raw.trim().split(/[,\s]+/).filter(Boolean);
+  return parts.length >= 2 && parts.every((p) => /^-?(?:\d+\.?\d*|\.\d+)$/.test(p) && Number.isFinite(Number(p)));
+}

@@ -16,9 +16,10 @@ import { dependsOnLine } from './codeSpans';
  * here, so they agree on what a nested acceptance verifies, whether a question is answered and what supersedes what.
  */
 
-/** The semantic tags of phases 1 to 3, in the order their labels and counts are listed. */
+/** The semantic and domain tags counted in catalogs (`smd index`), in the order their labels and counts are listed. */
 export const SEMANTIC_TAGS: readonly string[] = [
   'requirement', 'constraint', 'acceptance', 'assumption', 'evidence', 'non-goals', 'example', 'limitation', 'deprecated',
+  'alternatives', 'option', 'schema', 'milestone', 'gate', 'incident',
 ];
 
 /** A container as written: its lines, id, title, attributes and the container it sits in. */
@@ -38,6 +39,7 @@ export interface TagBlock {
 export const SETTLED_REQUIREMENT: readonly string[] = ['accepted', 'implemented', 'verified'];
 /** Requirement states that unblock a task that depends on it. */
 const DONE_REQUIREMENT = new Set(['implemented', 'verified']);
+const READY_GATE = new Set(['ready', 'waived']);
 /** The question attributes of the lifecycle: a question with none of them reads as before. */
 const QUESTION_LIFECYCLE = ['status', 'owner', 'due', 'between', 'reason'];
 
@@ -55,7 +57,7 @@ export function tagBlocks(text: string): TagBlock[] {
 
 /** Whether the document may hold anything this module reads, without scanning it. */
 export const mayHoldTags = (text: string): boolean =>
-  /:{3,}\s*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation)\b|:depends\[/i.test(text);
+  /:{3,}\s*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation|alternatives|option|milestone|gate|incident)\b|:depends\[/i.test(text);
 
 function scan(text: string): TagBlock[] {
   const lines = text.split(/\r?\n/);
@@ -214,17 +216,19 @@ export function blockers(ids: readonly string[], text: string): string[] {
     const block = byId.get(id);
     if (block?.name === 'requirement') return !DONE_REQUIREMENT.has((tagValue(block, 'status') ?? '').toLowerCase());
     if (block?.name === 'question') return questionStatus(block, hasAnswer(block, blocks, answered)) === 'open';
+    if (block?.name === 'milestone') return (tagValue(block, 'status') ?? '').toLowerCase() !== 'completed';
+    if (block?.name === 'gate') return !READY_GATE.has((tagValue(block, 'status') ?? '').toLowerCase());
     return false;
   });
 }
 
 /**
- * The ids to offer while typing an id attribute (`verifies=`, `depends-on=`…): requirement ids for `verifies`, the
- * ids of containers and tasks otherwise. Empty for any other attribute.
+ * The ids to offer while typing an id attribute (`verifies=`, `depends-on=`…): requirement ids for `verifies`, decision
+ * ids for `decides`, the ids of containers and tasks otherwise. Empty for any other attribute.
  */
 export function idChoices(text: string, container: string, key: string): string[] {
   if (!own(ID_ATTRIBUTES, key)?.includes(container)) return [];
-  const only = key === 'verifies' ? 'requirement' : undefined;
+  const only = key === 'verifies' ? 'requirement' : key === 'decides' ? 'decision' : undefined;
   const ids = tagBlocks(text).filter((b) => b.id && (!only || b.name === only)).map((b) => b.id!);
   if (!only) ids.push(...scanTasks(text).flatMap((t) => (t.kind === 'task' && t.id ? [t.id] : [])));
   return [...new Set(ids)];

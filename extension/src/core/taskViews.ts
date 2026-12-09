@@ -6,6 +6,7 @@ import {
   type ClosureBlock, type DocumentRead, type GraphNode, type Unsatisfied,
 } from './graph';
 import { resolveId } from './ids';
+import { documentIdIndex, type DocumentIds, type IdSite } from './includedIds';
 import { parseSmd } from './parse';
 import { querySmd, SelectorError, parseSelector } from './query';
 import { matchesExactly, matchesHeading, sectionsOf, type Section } from './sections';
@@ -496,11 +497,16 @@ export interface TaskViewProblem {
   message: string;
 }
 
+export interface TaskViewProblemOptions {
+  readFile?: (relativePath: string) => string | undefined;
+  sites?: () => DocumentIds;
+}
+
 /**
  * Problems in the front matter `views:` key: a view or value of the wrong shape, an unknown key in a view, a section
  * that names no heading, a query that is not a selector, and mandatory or optional ids that name nothing or two blocks.
  */
-export function taskViewProblems(text: string): TaskViewProblem[] {
+export function taskViewProblems(text: string, options?: TaskViewProblemOptions): TaskViewProblem[] {
   const fm = parseFrontMatter(text);
   const views = fm.data.views;
   if (views === undefined || views === null) return [];
@@ -514,6 +520,11 @@ export function taskViewProblems(text: string): TaskViewProblem[] {
     return problems;
   }
   const sections = sectionsOf(parseSmd(text).headings, lines.length);
+  let ownersMap: ReadonlyMap<string, readonly IdSite[]> | undefined;
+  const getOwners = () => {
+    if (!options?.sites && !options?.readFile) return undefined;
+    return (ownersMap ??= (options.sites ? options.sites() : documentIdIndex(text, options.readFile)).owners);
+  };
   for (const [name, view] of Object.entries(views)) {
     if (!isMapping(view)) {
       add(where(name), 'views/value', `The view "${name}" should be a mapping with sections, query, mandatory, optional, budget, evidence or description.`);
@@ -541,10 +552,20 @@ export function taskViewProblems(text: string): TaskViewProblem[] {
       } else if (key === 'mandatory' || key === 'optional') {
         if (!isList(value)) { add(at(), 'views/value', `"${key}" in the view "${name}" should be a list of block ids.`); continue; }
         for (const id of idValues(value)) {
-          const found = resolveId(text, id);
-          if (found.status === 'missing') add(at(id), 'ref/unknown', `No block with id "${id}" in this document, so ${key} in the view "${name}" names nothing.`);
-          else if (found.status === 'ambiguous') {
-            add(at(id), 'ref/ambiguous', `"${id}" in ${key} of the view "${name}" is the id of ${found.lines.length} blocks (lines ${found.lines.map((l) => l + 1).join(', ')}), so it names none of them.`);
+          const owners = getOwners();
+          if (owners) {
+            const sites = owners.get(id);
+            if (!sites?.length) add(at(id), 'ref/unknown', `No block with id "${id}" in this document, so ${key} in the view "${name}" names nothing.`);
+            else if (sites.length > 1) {
+              const siteLabels = sites.map((s) => (s.file ? `${s.line + 1} of ${s.file}` : String(s.line + 1)));
+              add(at(id), 'ref/ambiguous', `"${id}" in ${key} of the view "${name}" is the id of ${sites.length} blocks (lines ${siteLabels.join(', ')}), so it names none of them.`);
+            }
+          } else {
+            const found = resolveId(text, id);
+            if (found.status === 'missing') add(at(id), 'ref/unknown', `No block with id "${id}" in this document, so ${key} in the view "${name}" names nothing.`);
+            else if (found.status === 'ambiguous') {
+              add(at(id), 'ref/ambiguous', `"${id}" in ${key} of the view "${name}" is the id of ${found.lines.length} blocks (lines ${found.lines.map((l) => l + 1).join(', ')}), so it names none of them.`);
+            }
           }
         }
       } else if (key === 'budget') {

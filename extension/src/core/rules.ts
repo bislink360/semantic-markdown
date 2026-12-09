@@ -62,7 +62,11 @@ export const RULE_CODES = {
   'ref/unknown': 'An id attribute (`verifies`, `applies-to`) or a task `:depends[id]` names an id no block of this document (or of the document `other.smd#R1` names) gives',
   'ref/ambiguous': 'An id attribute or `:ref[id]` names an id two or more blocks give, so it names none of them',
   'depends/cycle': 'A `depends-on` (or task `:depends`) or `supersedes` chain returns to its start',
+  'depends/outside-task': '`:depends[…]` used outside a task list item, where nothing tracks it as a dependency edge',
   'decision/depends-superseded': 'An accepted decision depends on a superseded decision',
+  'alternatives/decides-type': '`decides` on `::::alternatives` names a block that isn\'t a `:::decision`',
+  'alternatives/multiple-chosen': 'More than one `:::option` inside the same `::::alternatives` has `status=chosen`',
+  'incident/order': 'A `:::incident` has timestamps out of chronological order (`detected` ≤ `mitigated` ≤ `resolved`)',
   'requirement/id': 'A `:::requirement` has no `{#id}`; the fix adds the next free id in the document\'s pattern',
   'requirement/uncovered': 'An accepted, implemented or verified requirement that no `:::acceptance` block verifies',
   'acceptance/id': 'A `:::acceptance` block has no `{#id}`; the fix adds the next free id in the document\'s pattern',
@@ -267,7 +271,6 @@ export function applySuppressions(text: string, diagnostics: Diagnostic[], repor
     }
     const fenceOpen = codeFenceOpen(raw);
     if (fenceOpen) fence = { char: fenceOpen.char, len: fenceOpen.len };
-    let enabledHere: string[] | null = null;
     // Code spans are blanked to spaces of the same length, so columns still match `raw`.
     for (const m of maskCodeSpans(raw).matchAll(COMMENT)) {
       const patterns = m[2].split(/[\s,]+/).filter(Boolean);
@@ -287,15 +290,25 @@ export function applySuppressions(text: string, diagnostics: Diagnostic[], repor
       else if (m[1] === 'disable-line') add(i, list);
       else if (m[1] === 'disable') open = [...open, ...list];
       else {
-        // smd-enable: re-enable the listed rules (or all) from the next line on.
-        open = patterns.length ? open.filter((o) => !patterns.includes(o)) : [];
-        enabledHere = open;
+        open = patterns.length ? reenablePatterns(open, patterns) : [];
       }
     }
-    if (open.length && enabledHere === null) add(i, open);
+    if (open.length) add(i, open);
   }
 
   const kept = diagnostics.filter((d) => !(suppressed.get(d.line) ?? []).some((p) => matches(p, d.code)));
   if (!reportUnknown) return kept;
   return [...kept, ...problems.filter((d) => !(suppressed.get(d.line) ?? []).some((p) => matches(p, d.code)))];
+}
+
+function reenablePatterns(open: readonly string[], patterns: readonly string[]): string[] {
+  const allCodes = Object.keys(RULE_CODES);
+  return open.flatMap((o) => {
+    if (patterns.some((p) => matches(p, o))) return [];
+    const isWildcard = o === '*' || o.endsWith('/*');
+    if (isWildcard && patterns.some((p) => matches(o, p) || (o === '*' && p.endsWith('/*')))) {
+      return allCodes.filter((c) => matches(o, c) && !patterns.some((p) => matches(p, c)));
+    }
+    return [o];
+  });
 }

@@ -21,7 +21,7 @@ import type { SpecEnv } from './specVersion';
 import type { ComputedSourceOptions, SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
 import type { Env } from './render';
-import { splitKbdKeys } from './util';
+import { splitFileRef, splitKbdKeys } from './util';
 
 /** HTML for .smd blocks and inline directives, shared by renderSmd and the markdown-it plugin. */
 
@@ -1175,9 +1175,7 @@ function metric(d: Directive): string {
 
 function fileDirective({ content }: Directive): string {
   const raw = content.trim();
-  const m = /^(.*?):(\d+(?:-\d+)?)$/.exec(raw);
-  const path = m ? m[1] : raw;
-  const line = m ? m[2] : '';
+  const { path, line } = splitFileRef(raw);
   const safeHref = quoteCite(path);
   const href = safeHref ? `${safeHref}${line ? `#L${line.replace('-', '-L')}` : ''}` : undefined;
   const labelHtml = `<span class="smd-file-icon" aria-hidden="true">📄</span><code>${escapeHtml(raw)}</code>`;

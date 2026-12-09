@@ -1,7 +1,10 @@
 import { findAttrsEnd } from './attrs';
+import { isIsoDate } from './changelog';
 import { CONTAINER_OPEN } from './containers';
+import { splitIdRef } from './idTarget';
 import { idOwners, parseSmd } from './parse';
 import { dueState } from './markdownItHtml';
+import { revisionList } from './revision';
 import {
   answeredQuestions, blocksById, enclosing, hasAnswer, listed, mayHoldTags, questionStatus, SETTLED_REQUIREMENT, tagBlocks, tagValue,
   verifiesOf, type TagBlock,
@@ -42,6 +45,8 @@ export function checkSemanticTags(text: string, lines: readonly string[], push: 
   checkQuestions(blocks, at, push, options.today);
   checkSupersedes(blocks, at, push);
   checkNonGoals(blocks, lines, at, push);
+  checkAlternatives(blocks, text, at, push);
+  checkIncidents(blocks, at, push);
 }
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\S/;
@@ -251,10 +256,19 @@ const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
 function checkEvidence(blocks: readonly TagBlock[], at: Place, push: Push): void {
   for (const e of named(blocks, 'evidence')) {
     const [column, end] = at.line(e);
-    if (listed(e, 'supports').length || listed(e, 'contradicts').length) {
+    const targets = [...listed(e, 'supports'), ...listed(e, 'contradicts')];
+    if (targets.length) {
       if (!e.values.rev) {
         push(e.line, column, end, 'hint', 'evidence/rev',
           'This evidence has no rev=, so a later change to what it supports can\'t be detected. Record the revision (smd rev <file> <id>).');
+      } else {
+        const localTargets = targets.filter((t) => !splitIdRef(t).path);
+        const recorded = revisionList(e.values.rev, localTargets);
+        const omitted = localTargets.filter((t) => !recorded.has(t));
+        if (omitted.length) {
+          push(e.line, ...at.attr(e, 'rev'), 'hint', 'evidence/rev',
+            `This evidence's rev= omits ${omitted.join(', ')}, so a later change to ${omitted.length > 1 ? 'them' : 'it'} can't be detected.`);
+        }
       }
     } else {
       // Nothing listed, including an empty supports="" or contradicts="", which names no block (R41).
@@ -313,6 +327,71 @@ function checkSupersedes(blocks: readonly TagBlock[], at: Place, push: Push): vo
       push(old.line, column, end, 'warning', 'decision/supersedes',
         `Decision ${id} is superseded by ${d.id ?? `the decision on line ${d.line + 1}`}, but its status is ${status(old) || 'proposed'}. Set status=superseded.`,
         at.setAttr(old, 'status', 'superseded'));
+    }
+  }
+}
+
+/** `alternatives/decides-type` and `alternatives/multiple-chosen`. */
+function checkAlternatives(blocks: readonly TagBlock[], text: string, at: Place, push: Push): void {
+  const alts = named(blocks, 'alternatives');
+  if (!alts.length) return;
+  const owners = idOwners(text);
+  const options = named(blocks, 'option');
+  for (const alt of alts) {
+    for (const id of listed(alt, 'decides')) {
+      const found = owners.get(id);
+      if (found?.length !== 1) continue;
+      const target = blocks.find((b) => b.line === found[0]!.line && b.id === id);
+      if (target?.name === 'decision') continue;
+      const [column, end] = at.id(alt, 'decides', id);
+      const what = target ? `a :::${target.name}` : found[0]!.heading ? 'a heading' : 'not a decision';
+      push(alt.line, column, end, 'warning', 'alternatives/decides-type',
+        `decides names "${id}", which is ${what}. An ::::alternatives block decides a :::decision.`);
+    }
+    const chosen = options.filter((o) => o.parent === alt && status(o) === 'chosen');
+    for (const extra of chosen.slice(1)) {
+      const [column, end] = extra.values.status ? at.attr(extra, 'status') : at.line(extra);
+      push(extra.line, column, end, 'warning', 'alternatives/multiple-chosen',
+        `More than one :::option in this ::::alternatives says status=chosen (first chosen on line ${chosen[0]!.line + 1}). Mark at most one option as chosen.`);
+    }
+  }
+}
+
+const INCIDENT_TS = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+/** Parse an incident timestamp (`YYYY-MM-DD` or ISO-8601 `YYYY-MM-DD[T ]HH:MM[:SS][Z|±HH:MM]`) to epoch ms, or undefined. */
+export function parseIncidentTimestamp(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const m = INCIDENT_TS.exec(trimmed);
+  if (!m || !isIsoDate(m[1]!)) return undefined;
+  if (m[2] !== undefined) {
+    const h = Number(m[2]);
+    const min = Number(m[3]);
+    const sec = m[4] ? Number(m[4]) : 0;
+    if (h > 23 || min > 59 || sec > 59) return undefined;
+  }
+  const normalized = trimmed.replace(' ', 'T');
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/** `incident/order`: `detected` ≤ `mitigated` ≤ `resolved`. */
+function checkIncidents(blocks: readonly TagBlock[], at: Place, push: Push): void {
+  for (const inc of named(blocks, 'incident')) {
+    const det = parseIncidentTimestamp(inc.values.detected);
+    const mit = parseIncidentTimestamp(inc.values.mitigated);
+    const res = parseIncidentTimestamp(inc.values.resolved);
+    if (det !== undefined && mit !== undefined && mit < det) {
+      push(inc.line, ...at.attr(inc, 'mitigated'), 'warning', 'incident/order',
+        `mitigated="${inc.values.mitigated}" is earlier than detected="${inc.values.detected}" on this :::incident.`);
+    }
+    if (mit !== undefined && res !== undefined && res < mit) {
+      push(inc.line, ...at.attr(inc, 'resolved'), 'warning', 'incident/order',
+        `resolved="${inc.values.resolved}" is earlier than mitigated="${inc.values.mitigated}" on this :::incident.`);
+    } else if (det !== undefined && res !== undefined && res < det) {
+      push(inc.line, ...at.attr(inc, 'resolved'), 'warning', 'incident/order',
+        `resolved="${inc.values.resolved}" is earlier than detected="${inc.values.detected}" on this :::incident.`);
     }
   }
 }

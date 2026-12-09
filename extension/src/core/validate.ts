@@ -1,6 +1,6 @@
 import katex from 'katex';
 import { applyRuleSettings, applySuppressions, diagnosticClass, VIEW_FIDELITY, type RuleSettings } from './rules';
-import { attrsToStyle, isStyleKey, parseAttrs, resolveColor, type AttrProblem, type Attrs } from './attrs';
+import { attrsToStyle, findIdDefinitionColumn, isStyleKey, parseAttrs, resolveColor, type AttrProblem, type Attrs } from './attrs';
 import {
   closeContainers, closesDisplayMath, columnIndent, CONTAINER_CLOSE, CONTAINER_OPEN, displayMathOpener, parseContainerInfo, type ContainerInfo,
 } from './containers';
@@ -22,12 +22,12 @@ import { findGlossary, findTermUses, type GlossaryEntry, type GlossaryProblem } 
 import { duplicateIds } from './ids';
 import { idGrammarMessage, idProblemChar, rejectedIds } from './idGrammar';
 import { dependencyProblems } from './graph';
-import { checkSemanticTags } from './semanticCheck';
+import { checkSemanticTags, parseIncidentTimestamp } from './semanticCheck';
 import { taskViewProblems } from './taskViews';
 import {
   alertLines, codeLines, idOwners, inlineItemLines, inlineMathLines, lazyLineSet, literalLines, mathOnLine, parseSmd, withParses, type IdBlock, type InlineMathLines,
 } from './parse';
-import { openTaskLines, scanTasks } from './taskLines';
+import { scanTasks, type TaskScanLine } from './taskLines';
 import { todayOf } from './clock';
 import { dependsOnLine, maskCodeSpans } from './codeSpans';
 import { isUnknownValue, progressBasis } from './progress';
@@ -38,7 +38,7 @@ import { hasAccTitle, mermaidTitle } from './mermaid';
 import { headingAttrList, sectionsOf, withoutHeadingAttrs, type Section } from './sections';
 import { outsideCode, readOnce } from './include';
 import { findVariables, lookupVariable, substituteLine, variableNames, type Variables, type VariableUse } from './variables';
-import { closesFenceLine, codeFenceOpen, escapeRegExp, own, stripTrailingHashes, suggest } from './util';
+import { closesFenceLine, codeFenceOpen, escapeRegExp, isSparklineSeries, own, splitFileRef, stripTrailingHashes, suggest } from './util';
 import type { Push } from './validationContext';
 import {
   checkContainerHints, checkHeadingHints, checkInlineAttrLists, checkSmdVersion, removedAgentPriority, type OpenContainer,
@@ -140,15 +140,22 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   // The lines of code as rendering reads them, found on the first ask: a `$$` line there opens no math.
   let code: Set<number> | undefined;
   const inCode = (line: number) => (code ??= codeLines(text)).has(line);
+  // The ids and rendered HTML the document gives once its includes are read, shared across views, link, figure and glossary checks.
+  let index: DocumentIds | undefined;
+  const sites = () => (index ??= documentIdIndex(text, options.readFile));
+  let variableUses: VariableUse[] | undefined;
+  const getVariables = () => (variableUses ??= findVariables(lines, fm.bodyStartLine, inCode));
   if (fm.error) wholeLine(fm.error.line, 'error', 'frontmatter/invalid', fm.error.message);
   if (fm.present && !fm.error) {
-    checkFrontMatter(fm.data, lines, fm.bodyStartLine, push, options, inCode);
-    for (const p of taskViewProblems(text)) push(p.line, p.column, p.endColumn, p.severity, p.code, p.message);
+    checkFrontMatter(fm.data, lines, fm.bodyStartLine, push, options, getVariables);
+    for (const p of taskViewProblems(text, { sites })) push(p.line, p.column, p.endColumn, p.severity, p.code, p.message);
   }
   // For the checks of text: nothing in code or math is syntax, so what they find there is not reported.
   const pushText = outsideLiteral(push, literalText(text, lines, fm.bodyStartLine));
   // The rules the body is read with: display math, closing fences, headings, directives and attribute escapes differ in spec v2.
   const spec = specVersion(fm.data);
+  let scannedTasks: TaskScanLine[] | undefined;
+  const getTasks = () => (scannedTasks ??= scanTasks(text, undefined, spec));
 
   const stack: OpenContainer[] = [];
   let fence: { char: string; len: number; lang: string; info: string; line: number; content: string[] } | null = null;
@@ -156,7 +163,8 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   let mathLines: string[] = [];
   const unclosedMath = unclosedMathLines(lines, fm.bodyStartLine, spec, inCode);
   let firstH1: { text: string; line: number } | null = null;
-  const isOpenTask = lazyLineSet(() => new Set(openTaskLines(text)));
+  const isOpenTask = lazyLineSet(() => new Set(getTasks().flatMap((t) => (t.kind === 'task' && t.mark === ' ' ? [t.line] : []))));
+  const isTaskLine = lazyLineSet(() => new Set(getTasks().flatMap((t) => (t.kind === 'task' ? [t.line] : []))));
   // Directives whose text runs over several lines are checked whole, at the line their attributes end on.
   const multiLine = multiLineDirectives(text, lines, spec);
   const multiLineEnds = new Map(multiLine.map((d) => [d.line, [d.col, d.end] as [number, number]]));
@@ -246,7 +254,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
       pushText(i, due.index, due.index + due[0].length, 'info', 'task/overdue', `Open task is overdue (due ${due[1]}).`);
     }
 
-    checkInline(raw, i, pushText, { variables: fm.data, spec, fileExists: options.fileExists }, multiLineEnds.get(i));
+    checkInline(raw, i, pushText, { variables: fm.data, spec, fileExists: options.fileExists, isTaskLine }, multiLineEnds.get(i));
   }
 
   if (fence) {
@@ -264,11 +272,8 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
       'The front matter title is already rendered as the document heading; this "# heading" duplicates it.');
   }
 
-  for (const d of multiLine) checkDirective({ line: d.line, text: withoutCode(lines[d.line]), push: pushText, spec, fileExists: options.fileExists }, d, fm.data);
+  for (const d of multiLine) checkDirective({ line: d.line, text: withoutCode(lines[d.line]), push: pushText, spec, fileExists: options.fileExists, isTaskLine }, d, fm.data);
   checkTablePipes(text, lines, push);
-  // The ids and rendered HTML the document gives once its includes are read, shared across link, figure and glossary checks.
-  let index: DocumentIds | undefined;
-  const sites = () => (index ??= documentIdIndex(text, options.readFile));
   let rendered: RenderResult | undefined;
   const getRendered = () => (rendered ??= renderSmd(text, { readFile: options.readFile }));
   checkLinks(text, pushText, options, { index: sites, rendered: getRendered });
@@ -277,9 +282,9 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   const others = otherDocuments(options);
   checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile, getRendered), others, sites });
   checkDuplicateIds(text, lines, pushText);
-  checkTaskIds(text, lines, pushText);
-  checkIdAttributes(text, idAttrBlocks, pushText, others, sites);
-  if (spec >= 2) checkTaskDepends(text, lines, pushText, sites);
+  checkTaskIds(getTasks(), lines, pushText);
+  checkIdAttributes(idAttrBlocks, pushText, others, sites);
+  if (spec >= 2) checkTaskDepends(text, getTasks(), lines, pushText, sites);
   checkDependencies(text, lines, idAttrBlocks, pushText, options.today);
   if (hasReviewBlocks(text)) checkReview(text, lines, fm.data, push);
   checkSemanticTags(text, lines, pushText, { today: options.today, fileExists: options.fileExists, spec });
@@ -291,7 +296,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   checkTermIds(terms, text, lines, fm.bodyStartLine, push);
   for (const block of findChangelogs(expanded, fm.bodyStartLine, spec)) checkChangelog(block.entries, lines, push);
   for (const quote of findQuotes(lines, fm.bodyStartLine, spec)) checkQuote(quote, lines[quote.line], push);
-  checkVariables(lines, fm.bodyStartLine, fm.data, pushText, inCode);
+  checkVariables(lines, fm.data, pushText, getVariables);
   checkAgentInSkipped(text, lines, fm.bodyStartLine, push);
   checkCautionAlerts(text, lines, push);
   checkRulesForPeople(text, lines, fm.bodyStartLine, push);
@@ -349,7 +354,7 @@ const RETIRED_STATUS = ['archived', 'deprecated'];
 
 /** Front matter checks, driven by FRONTMATTER_SCHEMA. Keys outside the schema are custom metadata. */
 function checkFrontMatter(
-  data: Record<string, unknown>, lines: string[], end: number, push: Push, options: ValidateOptions, isCode: (line: number) => boolean,
+  data: Record<string, unknown>, lines: string[], end: number, push: Push, options: ValidateOptions, getVariables: () => readonly VariableUse[],
 ): void {
   // The line that starts with `key:`, or 0 (the opening `---`) when YAML wrote it differently,
   // e.g. `"quoted":` or `[a]:`. Keys are escaped, since any text can be a YAML key.
@@ -368,7 +373,7 @@ function checkFrontMatter(
   }
 
   // Custom keys the body shows with `{{key}}` are meant: no unknown-key hint for them.
-  const shown = new Set(findVariables(lines, end, isCode).map((v) => v.name.split('.')[0]));
+  const shown = new Set(getVariables().map((v) => v.name.split('.')[0]));
   for (const [key, value] of Object.entries(data)) {
     const prop = frontMatterProperty(key);
     if (!prop) {
@@ -604,10 +609,7 @@ function checkContainer(
       push(line, nameStart, nameEnd, 'error', 'attrs/required', `":::${info.name}" needs a ${key} attribute, e.g. ${example}.`);
     }
   }
-  if (info.attrs.values.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(info.attrs.values.date)) {
-    push(line, nameStart, nameEnd, 'warning', 'attrs/value', '"date" should look like 2026-09-26.',
-      attrValueFix(line, raw, nameEnd, raw.length, 'date', info.attrs.values.date, normalizeDate(info.attrs.values.date)));
-  }
+  checkContainerDatesAndFormats(info, line, nameStart, nameEnd, push, raw);
   const width = info.attrs.values.width;
   if (info.name === 'column' && width && !/^\d+(\.\d+)?%?$/.test(width)) {
     push(line, nameStart, nameEnd, 'error', 'attrs/value', `Invalid column width "${width}". Use a percentage (30%) or a ratio (2).`);
@@ -618,6 +620,43 @@ function checkContainer(
   }
 }
 
+const CONTAINER_DATE_KEYS: Readonly<Record<string, readonly string[]>> = {
+  decision: ['date'],
+  evidence: ['date'],
+  comment: ['date', 'on'],
+  suggestion: ['date', 'on'],
+  question: ['due', 'on'],
+  assumption: ['review-by'],
+  milestone: ['target'],
+};
+
+function checkContainerDatesAndFormats(
+  info: ContainerInfo, line: number, nameStart: number, nameEnd: number, push: Push, raw: string,
+): void {
+  for (const key of own(CONTAINER_DATE_KEYS, info.name) ?? []) {
+    const val = info.attrs.values[key];
+    if (val !== undefined && !isIsoDate(val)) {
+      const norm = normalizeDate(val);
+      const fixed = norm && isIsoDate(norm) ? norm : undefined;
+      push(line, nameStart, nameEnd, 'warning', 'attrs/value', `"${key}" should look like 2026-09-26.`,
+        attrValueFix(line, raw, nameEnd, raw.length, key, val, fixed));
+    }
+  }
+  if (info.name === 'metrics' && info.attrs.values.columns !== undefined && !/^[1-6]$/.test(info.attrs.values.columns.trim())) {
+    push(line, nameStart, nameEnd, 'error', 'attrs/value',
+      `Invalid columns "${info.attrs.values.columns}" on ":::metrics". Use a whole number from 1 to 6.`);
+  }
+  if (info.name === 'incident') {
+    for (const key of ['detected', 'mitigated', 'resolved'] as const) {
+      const val = info.attrs.values[key];
+      if (val !== undefined && parseIncidentTimestamp(val) === undefined) {
+        push(line, nameStart, nameEnd, 'warning', 'attrs/value',
+          `"${key}" on ":::incident" should be an ISO timestamp like 2026-11-20T00:05Z.`);
+      }
+    }
+  }
+}
+
 /** A line with inline code blanked out, so its contents are never treated as syntax. */
 const withoutCode = maskCodeSpans;
 
@@ -625,11 +664,15 @@ const withoutCode = maskCodeSpans;
  * The inline checks of one line. `ending` is the part of a directive that runs on from the lines above and ends here
  * (see multiLineDirectives): it is checked whole, so its `]{…}` is not a styled span.
  */
-function checkInline(raw: string, line: number, push: Push, read: { variables: Variables; spec: SpecVersion; fileExists?: (p: string) => boolean }, ending?: [number, number]): void {
+function checkInline(
+  raw: string, line: number, push: Push,
+  read: { variables: Variables; spec: SpecVersion; fileExists?: (p: string) => boolean; isTaskLine?: (line: number) => boolean },
+  ending?: [number, number],
+): void {
   const text = withoutCode(raw);
-  const { spec, fileExists } = read;
+  const { spec, fileExists, isTaskLine } = read;
 
-  const at: InlineAt = { line, text, push, spec, fileExists };
+  const at: InlineAt = { line, text, push, spec, fileExists, isTaskLine };
 
   // :directive[content]{attrs}; any case in spec v2, where `:Badge[x]` is `:badge[x]` (RFC proposal 11)
   const directiveSpans: Array<[number, number]> = ending ? [[ending[0] - 1, ending[1]]] : [];
@@ -675,7 +718,14 @@ function multiLineDirectives(text: string, lines: string[], spec: SpecVersion): 
 }
 
 /** Where an inline check reports: the line, its text with inline code blanked out, the push, and the spec version. */
-interface InlineAt { line: number; text: string; push: Push; spec: SpecVersion; fileExists?: (relativePath: string) => boolean }
+interface InlineAt {
+  line: number;
+  text: string;
+  push: Push;
+  spec: SpecVersion;
+  fileExists?: (relativePath: string) => boolean;
+  isTaskLine?: (line: number) => boolean;
+}
 
 /** One `:name[content]{attrs}` on the line: `content` and `attrList` keep their brackets. */
 interface DirectiveUse { name: string; col: number; end: number; content?: string; attrList?: string }
@@ -685,11 +735,18 @@ function checkDirective(at: InlineAt, d: DirectiveUse, variables: Variables): vo
   // Spec v1 knows only its frozen names (D5); a directive added later is text there.
   const spec = isKnownDirective(d.name, at.spec) ? own(INLINE_DIRECTIVES, d.name) : undefined;
   if (!spec) { unknownDirective(at, d); return; }
-  if (spec.content && !d.content) push(line, d.col, d.end, 'error', 'directive/content', `":${d.name}" needs content in brackets, e.g. ${spec.example}.`);
   const attrs = d.attrList ? parseAttrs(d.attrList.slice(1, -1)) : null;
   if (d.attrList && !attrs) { attrSyntax(push, { line, column: d.col, end: d.end }, d.attrList, `:${d.name}`, 'Malformed attribute list.'); return; }
   // Checked with front matter variables replaced: :due[{{deadline}}] is the date in "deadline".
   const content = substituteLine(d.content?.slice(1, -1) ?? '', variables).trim();
+  const statusDot = d.name === 'status' && Boolean(attrs?.values.color);
+  if (spec.content && !content && !statusDot) {
+    push(line, d.col, d.end, 'error', 'directive/content', `":${d.name}" needs content in brackets, e.g. ${spec.example}.`);
+  }
+  if (at.spec >= 2 && d.name === 'depends' && at.isTaskLine && !at.isTaskLine(line)) {
+    push(line, d.col, d.end, 'info', 'depends/outside-task',
+      '":depends" outside a task list item is shown as text only; put it on a "- [ ] …" task or use depends-on= on the container.');
+  }
   checkDirectiveContent(at, d, content, attrs);
   if (attrs) checkDirectiveAttrs(at, d, spec, attrs);
 }
@@ -729,10 +786,16 @@ function checkDirectiveContent({ line, text, push, fileExists }: InlineAt, { nam
     push(line, col, end, 'warning', 'attrs/required', `":metric" should have a label, e.g. :metric[${content || '42%'}]{label="Activation"}.`);
   }
   if (name === 'file' && content && fileExists) {
-    const filePath = content.replace(/:\d+(?:-\d+)?$/, '');
-    if (filePath && !/^[a-z][a-z0-9+.-]*:/i.test(filePath) && !fileExists(filePath)) {
+    const filePath = splitFileRef(content).path;
+    if (filePath && !/^[a-z][a-z0-9+.-]+:/i.test(filePath) && !fileExists(filePath)) {
       push(line, col, end, 'warning', 'link/missing-file', `File "${filePath}" does not exist.`);
     }
+  }
+  if (name === 'http' && content && !/^[1-5]\d\d(?:\s+\S[\s\S]*)?$/.test(content)) {
+    push(line, col, end, 'warning', 'attrs/value', '":http" should start with a 3-digit HTTP status code (100–599), e.g. :http[201 Created].');
+  }
+  if (name === 'sparkline' && content && !isSparklineSeries(content)) {
+    push(line, col, end, 'warning', 'attrs/value', '":sparkline" needs at least two comma-separated numbers, e.g. :sparkline[12,15,14,19,24].');
   }
 }
 
@@ -778,6 +841,8 @@ function checkDirectiveAttr(
   } else if (key === 'value' && !(name === 'progress' && isUnknownValue(value))) {
     const n = Number(value);
     if (!Number.isFinite(n) || n < 0 || n > 100) push(line, col, end, 'error', 'attrs/value', `Progress value must be a number from 0 to 100 or unknown, got "${value}".`);
+  } else if (name === 'metric' && key === 'series' && !isSparklineSeries(value)) {
+    push(line, col, end, 'warning', 'attrs/value', `Invalid series "${value}" for ":metric". Write at least two comma-separated numbers, e.g. series="12,15,19".`);
   }
 }
 
@@ -975,8 +1040,8 @@ function trailingIdList(line: string): { written: string; column: number; end: n
  * A task whose trailing `{#…}` holds an id the grammar rejects: the line keeps it as text (splitTaskId), so the task
  * has no id and references to it name nothing.
  */
-function checkTaskIds(text: string, lines: string[], push: Push): void {
-  for (const task of scanTasks(text)) {
+function checkTaskIds(tasks: readonly TaskScanLine[], lines: string[], push: Push): void {
+  for (const task of tasks) {
     if (task.kind !== 'task' || task.id) continue;
     const list = trailingIdList(lines[task.line] ?? '');
     const char = list ? idProblemChar(list.written) : undefined;
@@ -999,8 +1064,10 @@ function checkDuplicateIds(text: string, lines: string[], push: Push): void {
     owners.forEach((owner, i) => {
       if (i === 0 || (figureLines.has(owner.line) && owners.slice(0, i).every((o) => figureLines.has(o.line)))) return;
       const raw = lines[owner.line] ?? '';
-      const at = raw.indexOf(`#${id}`);
-      const [column, end] = at < 0 ? [raw.length - raw.trimStart().length, raw.length] : [at, at + id.length + 1];
+      const defCol = findIdDefinitionColumn(raw, id);
+      const at = defCol !== undefined && raw[defCol - 1] === '#' ? defCol - 1 : defCol ?? raw.indexOf(`#${id}`);
+      const spanLen = defCol !== undefined && raw[defCol - 1] !== '#' ? id.length : id.length + 1;
+      const [column, end] = at < 0 ? [raw.length - raw.trimStart().length, raw.length] : [at, at + spanLen];
       const subject = owner.heading && !owner.stable ? `This heading's id "${id}", from its text,` : `The id "${id}"`;
       push(owner.line, column, end, 'warning', 'id/duplicate',
         `${subject} is also given on line ${owners[0].line + 1}, so links and feedback naming #${id} resolve to neither. Give each its own id.`);
@@ -1093,11 +1160,9 @@ interface IdAttrBlock { line: number; raw: string; info: ContainerInfo }
  * `ref/unknown` when it names nothing (R16), with a fix to the closest id, and `ref/ambiguous` when two blocks give it
  * (R17). An id in another document (`other.smd#R1`) is checked in that document, as links are (R19).
  */
-function checkIdAttributes(text: string, blocks: readonly IdAttrBlock[], push: Push, others: OtherDocuments, sites: () => DocumentIds): void {
+function checkIdAttributes(blocks: readonly IdAttrBlock[], push: Push, others: OtherDocuments, sites: () => DocumentIds): void {
   if (!blocks.length) return;
-  const owners = idOwners(text);
-  // A read resolves applies-to and depends-on through what the includes show (t-59), so these do too.
-  const shared = blocks.some((b) => SHARED_KEYS.some((k) => b.info.attrs.values[k] !== undefined)) ? sites().owners : owners;
+  const owners = sites().owners;
   const known = [...owners.keys()];
   for (const { line, raw, info } of blocks) {
     for (const [key, names] of Object.entries(ID_ATTRIBUTES)) {
@@ -1110,9 +1175,9 @@ function checkIdAttributes(text: string, blocks: readonly IdAttrBlock[], push: P
           otherDocumentAttr({ target, written: id, key, name: info.name, at: { line, column, end }, others, push });
           continue;
         }
-        const found = (SHARED_KEYS.includes(key) ? shared : owners).get(id);
+        const found = owners.get(id);
         if (found && found.length > 1) ambiguousRef(id, found, key, { line, column, end }, push);
-        else if (!found) unknownIdAttr(id, key, info.name, SHARED_KEYS.includes(key) ? [...shared.keys()] : known, { line, column, end }, push);
+        else if (!found) unknownIdAttr(id, key, info.name, known, { line, column, end }, push);
       }
     }
   }
@@ -1123,10 +1188,10 @@ function checkIdAttributes(text: string, blocks: readonly IdAttrBlock[], push: P
  * when it names nothing, with a fix to the closest id, and `ref/ambiguous` when two blocks give it. Ids resolve through
  * included content, as a read resolves them. An id in another document is left to the reads that follow it.
  */
-function checkTaskDepends(text: string, lines: string[], push: Push, sites: () => DocumentIds): void {
+function checkTaskDepends(text: string, tasks: readonly TaskScanLine[], lines: string[], push: Push, sites: () => DocumentIds): void {
   if (!/:depends\[/i.test(text)) return;
   const owners = sites().owners;
-  for (const task of scanTasks(text, undefined, 2)) {
+  for (const task of tasks) {
     if (task.kind !== 'task') continue;
     const raw = lines[task.line] ?? '';
     for (const id of dependsOnLine(raw).filter((written) => !splitIdRef(written).path)) {
@@ -1144,9 +1209,6 @@ function unknownDepends(id: string, known: string[], at: Place, push: Push): voi
     `No block with id "${id}" in this document, so :depends on this task names nothing${hint ? ` — did you mean "${hint}"?` : '.'}`,
     hint ? { line: at.line, column: at.column, endColumn: at.end, replacement: hint, title: `Change to "${hint}"` } : undefined);
 }
-
-/** Id attributes a read resolves through included content, as the mandatory edges of a view (applicability.ts). */
-const SHARED_KEYS: readonly string[] = ['applies-to', 'depends-on'];
 
 /**
  * `depends-on` and `supersedes` chains that return to their start (`depends/cycle`), and accepted decisions that depend
@@ -1200,7 +1262,9 @@ function unverifiedReason(records: readonly EvidenceRecord[], id: string): strin
   if (!mine.length) return `no evidence supports ${id}`;
   return mine.map((r) => {
     const name = recordName(r);
-    if (supportFor(r, id)?.freshness === 'outdated') return `${name} is outdated`;
+    const target = supportFor(r, id);
+    if (target?.freshness === 'outdated') return `${name} is outdated`;
+    if (r.hasRev && target?.recorded === undefined) return `${name} records no rev for ${id}`;
     if (isAcceptance(r)) return `${name} is a person's acceptance, not verification`;
     return r.result ? `${name} says result=${r.result}` : `${name} records no result`;
   }).join('; ');
@@ -1306,11 +1370,18 @@ function otherDocumentAttr(ref: Omit<OtherDocumentId, 'where'> & { key: string; 
       `No block with id "${target.id}" in "${target.path}", so ${key} on ":::${name}" names nothing${hint ? ` — did you mean "${hint}"?` : '.'}`,
       hint ? { line: idAt.line, column: idAt.column, endColumn: idAt.end, replacement: hint, title: `Change to "${target.path}#${hint}"` } : undefined);
   });
-  if (!resolved || key !== 'verifies' || name !== 'acceptance') return;
-  const block = tagBlocks(resolved.text).find((b) => b.line === resolved.line && b.id === target.id);
-  if (block?.name === 'requirement') return;
-  const what = block ? `a :::${block.name}` : 'not a requirement';
-  push(at.line, at.column, at.end, 'warning', 'acceptance/verifies-type', `verifies names "${ref.written}", which is ${what}. An acceptance block verifies requirements.`);
+  if (!resolved) return;
+  if (key === 'verifies' && name === 'acceptance') {
+    const block = tagBlocks(resolved.text).find((b) => b.line === resolved.line && b.id === target.id);
+    if (block?.name === 'requirement') return;
+    const what = block ? `a :::${block.name}` : 'not a requirement';
+    push(at.line, at.column, at.end, 'warning', 'acceptance/verifies-type', `verifies names "${ref.written}", which is ${what}. An acceptance block verifies requirements.`);
+  } else if (key === 'decides' && name === 'alternatives') {
+    const block = tagBlocks(resolved.text).find((b) => b.line === resolved.line && b.id === target.id);
+    if (block?.name === 'decision') return;
+    const what = block ? `a :::${block.name}` : 'not a decision';
+    push(at.line, at.column, at.end, 'warning', 'alternatives/decides-type', `decides names "${ref.written}", which is ${what}. An ::::alternatives block decides a :::decision.`);
+  }
 }
 
 /** `:ref[other.smd#id]` (R19): see checkOtherDocumentId. An unknown id keeps the code of `:ref`, `figure/unknown-ref`. */
@@ -1335,8 +1406,8 @@ function ambiguousRef(id: string, owners: ReadonlyArray<{ line: number; file?: s
  * `{{name}}` in the body names a front matter key with a text value. Undefined names are only `info`: until
  * 1.6, `{{…}}` was plain text (templates, Handlebars or Jinja examples), so it must not start failing checks.
  */
-function checkVariables(lines: string[], bodyStart: number, data: Variables, push: Push, isCode: (line: number) => boolean): void {
-  const uses = findVariables(lines, bodyStart, isCode);
+function checkVariables(lines: string[], data: Variables, push: Push, getVariables: () => readonly VariableUse[]): void {
+  const uses = getVariables();
   if (!uses.length) return;
   const names = [...new Set([...Object.keys(data), ...variableNames(data).map((v) => v.name)])];
   for (const use of uses) {
@@ -1364,7 +1435,8 @@ function undefinedVariable(use: VariableUse, raw: string, names: string[], push:
 }
 
 function duplicateFigure(figure: Figure, first: Figure, raw: string, push: Push): void {
-  const at = raw.indexOf(`#${figure.id}`);
+  const defCol = figure.id ? findIdDefinitionColumn(raw, figure.id) : undefined;
+  const at = defCol !== undefined && raw[defCol - 1] === '#' ? defCol - 1 : defCol ?? raw.indexOf(`#${figure.id}`);
   const [column, end] = at < 0 ? [0, raw.length] : [at, at + figure.id!.length + 1];
   push(figure.line, column, end, 'warning', 'figure/duplicate-id',
     `The figure on line ${first.line + 1} already has the id "${figure.id}"; :ref[${figure.id}] refers to that one. Give this figure its own id.`);
