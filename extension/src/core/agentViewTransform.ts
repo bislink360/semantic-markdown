@@ -194,9 +194,9 @@ function withId(head: ContainerHead, id: string | undefined): ContainerHead {
 /** What the view reads included files with: nothing when includes are only pointers. */
 export const viewReader = (options: AgentViewOptions) => (options.includes === false ? undefined : options.readFile);
 
-/** Blocks a section view carries into its head from elsewhere, which say where they are. */
+/** Blocks a section view unconditionally carries into its head from elsewhere, which say where they are. */
 const CARRIED_HEADS: ReadonlySet<string> = new Set(
-  Object.entries(CONTAINERS).filter(([, def]) => def.carriedIntoSections).map(([name]) => name),
+  Object.entries(CONTAINERS).filter(([, def]) => def.carriedIntoSections && !def.attrs?.includes('applies-to')).map(([name]) => name),
 );
 
 export interface TransformOptions extends AgentViewOptions {

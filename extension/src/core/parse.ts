@@ -876,6 +876,7 @@ function commentsIn(tokens: Token[], from: number): Array<[number, number]> {
  * or in code, is not one.
  */
 export function htmlCommentLines(text: string): ReadonlyArray<readonly [number, number]> {
+  if (!text.includes('<!--')) return [];
   return internalsOf(text)?.comments ?? [];
 }
 

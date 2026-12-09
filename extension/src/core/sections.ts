@@ -13,7 +13,7 @@ export interface Heading {
 /** Heading ids and sections: a heading up to the next heading of the same or a higher level. */
 
 /** `## Title {#custom-id .class agent=skip}` — trailing attribute list on a heading. */
-export const HEADING_ATTRS = /\s+\{([^{}]*)\}\s*$/; // NOSONAR(typescript:S5852): matched against one heading line
+export const HEADING_ATTRS = /(?<!\s)\s+\{([^{}]*)\}\s*$/; // NOSONAR(typescript:S5852): (?<!\s) anchors to one whitespace run per `{`
 
 /** A heading's trailing attribute list: the HEADING_ATTRS match (`index` is where its spaces start) and what it says. */
 export interface HeadingAttrList {
@@ -26,8 +26,9 @@ export interface HeadingAttrList {
  * `key=value` (an empty `{}` or bare word `{ok}` is heading text). Undefined when the heading has none.
  */
 export function headingAttrList(text: string): HeadingAttrList | undefined {
+  if (!/\}\s*$/.test(text)) return undefined;
   let match = HEADING_ATTRS.exec(text);
-  if (!match && /\}\s*$/.test(text)) {
+  if (!match) {
     const trimmed = text.trimEnd();
     for (let i = trimmed.lastIndexOf('{'); i > 0; i = trimmed.lastIndexOf('{', i - 1)) {
       if (!/\s/.test(trimmed[i - 1] ?? '')) continue;

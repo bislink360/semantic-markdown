@@ -53,9 +53,28 @@ await esbuild.build({
   outExtension: { '.js': '.mjs' },
 });
 
-// The markdown-it plugin (`semantic-markdown/markdown-it`). The host provides markdown-it; the plugin
-// only imports its types, and `external` keeps it out of the bundle should that ever change.
-const plugin = { ...common, entryPoints: [join(root, 'src', 'core', 'markdownIt.ts')], external: ['markdown-it'] };
+// The markdown-it plugin (`semantic-markdown/markdown-it`). The host provides its own markdown-it instance to
+// `md.use(markdownItSmd)`; a virtual shim captures `md.constructor` so internal parser helpers reuse the host's
+// MarkdownIt class without bundling markdown-it or emitting `require("markdown-it")`.
+const hostMarkdownItPlugin = {
+  name: 'host-markdown-it',
+  setup(build) {
+    build.onResolve({ filter: /^markdown-it$/ }, () => ({ path: 'markdown-it', namespace: 'host-md' }));
+    build.onLoad({ filter: /.*/, namespace: 'host-md' }, () => ({
+      contents: [
+        'let HostCtor;',
+        'function MarkdownIt(...args) {',
+        '  if (!HostCtor) throw new Error("markdown-it host instance not registered");',
+        '  return new HostCtor(...args);',
+        '}',
+        'MarkdownIt.__setHost = (md) => { if (md && typeof md.constructor === "function") HostCtor = md.constructor; };',
+        'export default MarkdownIt;',
+      ].join('\n'),
+      loader: 'js',
+    }));
+  },
+};
+const plugin = { ...common, entryPoints: [join(root, 'src', 'core', 'markdownIt.ts')], plugins: [hostMarkdownItPlugin] };
 await esbuild.build({
   ...plugin,
   platform: 'node',

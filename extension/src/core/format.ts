@@ -336,9 +336,8 @@ function isOddEscaped(text: string, index: number): boolean {
 
 /** Mask Pandoc `$inline math$` spans (non-space inside, non-digit after closer) so `$5 … $10` currency is not masked. */
 function maskInlineMath(text: string): string {
-  const chars = [...text];
+  if (!text.includes('$')) return text;
   let out = text;
-  void chars;
   let i = 0;
   while (i < out.length) {
     const open = out.indexOf('$', i);
@@ -360,10 +359,8 @@ function maskInlineMath(text: string): string {
       }
       close++;
     }
-    if (found === -1) {
-      i = open + 1;
-      continue;
-    }
+    // No valid closer exists anywhere after `open` on this line, so no later `$` can close either.
+    if (found === -1) break;
     out = out.slice(0, open) + '\0'.repeat(found + 1 - open) + out.slice(found + 1);
     i = found + 1;
   }

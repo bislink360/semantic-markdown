@@ -1,5 +1,6 @@
 import type MarkdownIt from 'markdown-it';
 import type { Token } from 'markdown-it';
+import hljs from 'highlight.js/lib/common';
 import { blockActiveContent, contentPolicyMeta, withPageNonce } from './activeContent';
 import { cdnNeeds, katexStylesheetTag, mermaidScriptTag } from './cdnAssets';
 import { todayOf } from './clock';
@@ -43,8 +44,32 @@ const SMD_CONTEXT = baseSmdContext({
   reviewItems,
 });
 
+const MAX_HLJS_CACHE = 256;
+const hljsCache = new Map<string, string>();
+
+function highlightCode(code: string, lang: string): string {
+  if (!lang || !hljs.getLanguage(lang)) return '';
+  const key = `${lang}\0${code}`;
+  const cached = hljsCache.get(key);
+  if (cached !== undefined) {
+    hljsCache.delete(key);
+    hljsCache.set(key, cached);
+    return cached;
+  }
+  let out = '';
+  try {
+    out = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+  } catch { /* fall through to default escaping */ }
+  if (hljsCache.size >= MAX_HLJS_CACHE) {
+    const oldest = hljsCache.keys().next().value;
+    if (oldest !== undefined) hljsCache.delete(oldest);
+  }
+  hljsCache.set(key, out);
+  return out;
+}
+
 export function createMarkdownIt(options: RenderOptions = {}): MarkdownIt {
-  return createMarkdownItWithContext(options, SMD_CONTEXT);
+  return createMarkdownItWithContext(options, SMD_CONTEXT, highlightCode);
 }
 
 // Two shared instances (raw HTML on/off): construction depends only on allowHtml; every other option reads from env.

@@ -76,7 +76,7 @@ export interface ContainerSpec {
   readonly category?: ContainerCategory;
   /** Declarative token-budget tier for agent views (`r-10`). */
   readonly budgetTier?: ContainerBudgetTier;
-  /** Whether this container is unconditionally carried into section reads from outside the section. */
+  /** Whether this container can be carried into section reads from outside the section. */
   readonly carriedIntoSections?: boolean;
   /** Attribute keys accepted on the opening line, beyond the shared style keys. */
   readonly attrs?: readonly string[];
@@ -153,6 +153,7 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     description: 'Decision record (ADR-style): what was decided, by whom, when. Title = the decision.',
     category: 'project',
     budgetTier: 'key',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title', 'status', 'date', 'owner', 'supersedes', 'depends-on', 'applies-to'],
     values: { status: DECISION_STATUS },
@@ -223,6 +224,7 @@ export const CONTAINERS: Readonly<Record<string, ContainerSpec>> = {
     description: 'A restriction work must respect. scope=document keeps it in every agent view, applies-to=… names the blocks it binds.',
     category: 'semantic',
     budgetTier: 'mandatory',
+    carriedIntoSections: true,
     title: true,
     attrs: ['title', 'scope', 'applies-to', 'level', 'owner', 'depends-on'],
     values: { scope: CONSTRAINT_SCOPES, level: CONSTRAINT_LEVELS },

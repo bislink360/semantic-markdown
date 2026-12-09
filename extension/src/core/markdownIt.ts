@@ -1,3 +1,4 @@
+import MarkdownItCtor from 'markdown-it';
 import type MarkdownIt from 'markdown-it';
 import { documentDependencyGraphHtml, documentHealthHtml, documentTraceMatrixHtml } from './computedHtml';
 import { addTableRules, applySmd, hasSmd, hostContext, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
@@ -104,6 +105,7 @@ function presetOptions(options: MarkdownItSmdOptions): MarkdownItSmdOptions {
 
 /** Add Semantic Markdown syntax to a markdown-it instance. Using it twice on one instance has no further effect. */
 export function markdownItSmd(md: MarkdownIt, options: MarkdownItSmdOptions = {}): void {
+  (MarkdownItCtor as unknown as { __setHost?: (instance: MarkdownIt) => void }).__setHost?.(md);
   if (hasSmd(md)) return;
   const resolved = presetOptions(options);
   if (resolved.preset === 'smd') {

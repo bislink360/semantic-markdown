@@ -103,7 +103,9 @@ function mandatoryLines(text: string): number[] {
   const out: number[] = [];
   for (const b of tagBlocks(text)) {
     const spec = own(CONTAINERS, b.name);
-    if (spec?.budgetTier === 'mandatory' && spec.carriedIntoSections && !hidden(b.line)) out.push(b.line);
+    if (spec?.budgetTier === 'mandatory' && spec.carriedIntoSections && !spec.attrs?.includes('applies-to') && !hidden(b.line)) {
+      out.push(b.line);
+    }
   }
   for (const a of alertLines(text)) {
     if (a.callout === 'danger' && !hidden(a.marker)) out.push(a.marker);

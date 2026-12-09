@@ -124,10 +124,11 @@ function inlineMathSpans(text: string): Array<[number, number]> {
     if (isBackslashEscaped(text, open)) { i = open + 1; continue; }
     const afterOpen = text[open + 1]!;
     if (afterOpen === '$' || /\s/.test(afterOpen)) { i = open + 1; continue; }
+    const nl = text.indexOf('\n', open + 1);
+    const lineEnd = nl >= 0 ? nl : text.length;
     let close = text.indexOf('$', open + 1);
     let matched = false;
-    while (close >= 0) {
-      if (text.slice(open + 1, close).includes('\n')) break;
+    while (close >= 0 && close < lineEnd) {
       const beforeClose = text[close - 1]!;
       const afterClose = text[close + 1] ?? '';
       if (!isBackslashEscaped(text, close) && !/\s/.test(beforeClose) && !/\d/.test(afterClose)) {
@@ -138,7 +139,8 @@ function inlineMathSpans(text: string): Array<[number, number]> {
       }
       close = text.indexOf('$', close + 1);
     }
-    if (!matched) i = open + 1;
+    // Closer validity depends only on `close`, so if no closer exists before `lineEnd`, no opener on this line can match.
+    if (!matched) i = lineEnd + 1;
   }
   return spans;
 }
