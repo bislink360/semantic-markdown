@@ -249,7 +249,8 @@ export class SmdLanguageServer {
     const to = params.range.end.line;
     return this.currentDiagnostics(document).filter((d) => d.fix && d.line >= from && d.line <= to).map((d) => {
       const fix = d.fix!;
-      const edit = { range: document.range(fix.line, fix.column, fix.endColumn), newText: fix.replacement };
+      const newText = document.text.includes('\r\n') ? fix.replacement.replace(/\r?\n/g, '\r\n') : fix.replacement;
+      const edit = { range: document.range(fix.line, fix.column, fix.endColumn), newText };
       return {
         title: fix.title, kind: 'quickfix', diagnostics: [toLspDiagnostic(document, d)], isPreferred: true,
         edit: { changes: { [document.uri]: [edit] } },

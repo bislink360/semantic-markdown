@@ -1,24 +1,60 @@
 import { alertCallout } from './alerts';
 import { todayOf } from './clock';
 import { maskCodeSpans } from './codeSpans';
+import { displayMath } from './containers';
+import { parseFrontMatter } from './frontmatter';
 import { parseSmd } from './parse';
 import { INLINE_DIRECTIVES, SMD_VERSION } from './spec';
-import { own } from './util';
+import { closesFenceLine, codeFenceOpen, own, stripTrailingHashes } from './util';
 
-/** Escape unknown `:name[…]` patterns in plain Markdown outside code fences/spans so spec v2 keeps them literal. */
-function escapeUnknownDirectives(text: string): string {
-  const lines = text.split('\n');
-  let fence = '';
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
-    if (fence) {
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && raw.slice(m[0].length).trim() === '') fence = '';
+function maskInlineMathSpans(text: string): string {
+  let out = text;
+  let i = 0;
+  const isOddEsc = (s: string, idx: number) => {
+    let n = 0;
+    for (let k = idx - 1; k >= 0 && s[k] === '\\'; k--) n++;
+    return n % 2 === 1;
+  };
+  while (i < out.length) {
+    const open = out.indexOf('$', i);
+    if (open === -1) break;
+    if (out[open + 1] === '$' || isOddEsc(out, open) || /\s/.test(out[open + 1] ?? ' ')) {
+      i = open + (out[open + 1] === '$' ? 2 : 1);
       continue;
     }
-    if (m) { fence = m[1]; continue; }
-    if (!raw.includes(':')) continue;
-    const masked = maskCodeSpans(raw);
+    let close = open + 1;
+    let found = -1;
+    while ((close = out.indexOf('$', close)) !== -1) {
+      if (!isOddEsc(out, close) && !/\s/.test(out[close - 1] ?? ' ') && !/\d/.test(out[close + 1] ?? '')) {
+        found = close;
+        break;
+      }
+      close++;
+    }
+    if (found === -1) { i = open + 1; continue; }
+    out = out.slice(0, open) + ' '.repeat(found + 1 - open) + out.slice(found + 1);
+    i = found + 1;
+  }
+  return out;
+}
+
+/** Escape unknown `:name[…]` patterns in plain Markdown outside front matter, code, and math so spec v2 keeps them literal. */
+function escapeUnknownDirectives(text: string): string {
+  const lines = text.split('\n');
+  const fm = parseFrontMatter(text);
+  const startLine = fm.present && fm.bodyStartLine > 0 ? fm.bodyStartLine : 0;
+  const inMath = displayMath(lines);
+  let fence: { char: string; len: number } | null = null;
+  for (let i = startLine; i < lines.length; i++) {
+    const raw = lines[i];
+    if (fence) {
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
+      continue;
+    }
+    const open = codeFenceOpen(raw);
+    if (open) { fence = { char: open.char, len: open.len }; continue; }
+    if (inMath(i) || !raw.includes(':')) continue;
+    const masked = maskInlineMathSpans(maskCodeSpans(raw));
     const cols: number[] = [];
     const re = /(^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)\[/g;
     for (const hit of masked.matchAll(re)) {
@@ -34,6 +70,28 @@ function escapeUnknownDirectives(text: string): string {
   return lines.join('\n');
 }
 
+function extractFirstH1(body: string): { title?: string; body: string } {
+  const lines = body.split('\n');
+  let fence: { char: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (fence) {
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
+      continue;
+    }
+    const open = codeFenceOpen(raw);
+    if (open) { fence = { char: open.char, len: open.len }; continue; }
+    const m = /^ {0,3}#\s+(.+)$/.exec(raw);
+    if (m) {
+      const title = stripTrailingHashes(m[1]!).trim();
+      lines.splice(i, 1);
+      while (i < lines.length && lines[i]!.trim() === '') lines.splice(i, 1);
+      return { title: title || undefined, body: lines.join('\n') };
+    }
+  }
+  return { body };
+}
+
 /**
  * Upgrade plain Markdown: add front matter with `smd: 2` (SMD_VERSION) and turn GitHub alerts into callouts.
  */
@@ -44,9 +102,9 @@ export function markdownToSmd(md: string, fallbackTitle: string): string {
     return withoutHeadingAnchors(escapeUnknownDirectives(body).replace(/^---\r?\n/, `---\nsmd: ${SMD_VERSION}\n`));
   }
   body = escapeUnknownDirectives(body);
-  const h1 = /^#\s+(.+)$/m.exec(body);
-  const title = h1 ? h1[1].trim() : fallbackTitle;
-  if (h1) body = body.replace(h1[0] + '\n', '').replace(/^\s*\n/, '');
+  const extracted = extractFirstH1(body);
+  const title = extracted.title ?? fallbackTitle;
+  body = extracted.body;
   const today = todayOf();
   return withoutHeadingAnchors(`---\nsmd: ${SMD_VERSION}\ntitle: ${JSON.stringify(title)}\nstatus: draft\nupdated: ${today}\n---\n\n${body}`);
 }
@@ -55,11 +113,24 @@ export function markdownToSmd(md: string, fallbackTitle: string): string {
 function alertsToCallouts(md: string): string {
   const lines = md.split(/\r?\n/);
   const out: string[] = [];
+  let fence: { char: string; len: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
-    const callout = lines[i].startsWith('>') ? alertCallout(lines[i].slice(1).trim()) : undefined;
-    if (!callout) { out.push(lines[i]); continue; }
+    const raw = lines[i]!;
+    if (fence) {
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
+      out.push(raw);
+      continue;
+    }
+    const open = codeFenceOpen(raw);
+    if (open) {
+      fence = { char: open.char, len: open.len };
+      out.push(raw);
+      continue;
+    }
+    const callout = /^ {0,3}>/.test(raw) ? alertCallout(raw.replace(/^ {0,3}>/, '').trim()) : undefined;
+    if (!callout) { out.push(raw); continue; }
     out.push(`:::${callout}`);
-    while (i + 1 < lines.length && /^>/.test(lines[i + 1])) out.push(lines[++i].replace(/^>\s?/, ''));
+    while (i + 1 < lines.length && /^ {0,3}>/.test(lines[i + 1]!)) out.push(lines[++i]!.replace(/^ {0,3}>\s?/, ''));
     out.push(':::');
   }
   return out.join('\n');
@@ -97,5 +168,6 @@ export function withoutHeadingAnchors(smd: string): string {
 
 /** Fill a template's {{title}} and {{today}} placeholders. */
 export function fillTemplate(text: string, title: string, today = todayOf()): string {
-  return text.replace(/\{\{title\}\}/g, title.replace(/"/g, "'")).replace(/\{\{today\}\}/g, today);
+  const safeTitle = title.replace(/"/g, "'");
+  return text.replace(/\{\{title\}\}/g, () => safeTitle).replace(/\{\{today\}\}/g, () => today);
 }

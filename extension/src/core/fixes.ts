@@ -1,3 +1,4 @@
+import { findAttrsEnd, lexAttrItems } from './attrs';
 import { own, suggest } from './util';
 import type { Fix } from './validate';
 
@@ -86,9 +87,19 @@ export function attrKeyFix(
 function findAttr(text: string, start: number, end: number, key: string): number {
   const open = text.indexOf('{', start);
   if (open < 0 || open >= end) return -1;
+  const close = findAttrsEnd(text, open);
+  const bound = close > open && close < end ? close : end - 1;
+  const inner = text.slice(open + 1, bound);
+  const items = lexAttrItems(inner);
+  if (items) {
+    const hits = items.filter(({ match }) => match[3] === key);
+    if (hits.length !== 1) return -1;
+    const hit = hits[0]!;
+    return open + 1 + hit.pos + hit.match[0].indexOf(key);
+  }
   const re = new RegExp(`(?<=[{\\s])${escapeRe(key)}(?=\\s*=|[\\s}])`, 'g');
-  const found = [...text.slice(open, end).matchAll(re)];
-  return found.length === 1 ? open + found[0].index : -1;
+  const found = [...text.slice(open, Math.min(end, bound + 1)).matchAll(re)];
+  return found.length === 1 ? open + found[0]!.index : -1;
 }
 
 /**

@@ -1,11 +1,15 @@
 /** `s` with every regular expression metacharacter escaped, to match it as written. */
 export const escapeRegExp = (s: string): string => s.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
-/** Strip optional trailing whitespace and ATX closing `#` sequence in linear O(n) time (no ReDoS backtracking). */
+/** Strip optional trailing whitespace and ATX closing `#` sequence (requiring preceding whitespace per CommonMark §4.2). */
 export function stripTrailingHashes(text: string): string {
   let end = text.length;
   while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--;
+  const hashEnd = end;
   while (end > 0 && text[end - 1] === '#') end--;
+  if (end === hashEnd) return text.slice(0, end);
+  if (end === 0) return '';
+  if (text[end - 1] !== ' ' && text[end - 1] !== '\t') return text.slice(0, hashEnd);
   while (end > 0 && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--;
   return text.slice(0, end);
 }

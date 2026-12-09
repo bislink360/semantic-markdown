@@ -287,7 +287,12 @@ function entryLines(entry: FrontMatterEntry, lines: readonly string[], value: Fr
   const line = lines[entry.line];
   const types = valueTypes(entry.key);
   if (typeof value === 'string') {
-    if (entry.style !== 'plain' && entry.style !== 'empty') return [`${line.slice(0, KEY_LINE.exec(line)![0].length)} ${yamlText(value, 'plain', types)}`];
+    if (entry.style === 'flow' && entry.span) return [spliceSpan(line, entry, yamlText(value, 'plain', types))];
+    if (entry.style !== 'plain' && entry.style !== 'empty') {
+      const headLen = KEY_LINE.exec(line)![0].length;
+      const tail = line.slice(headLen);
+      return [`${line.slice(0, headLen)} ${yamlText(value, 'plain', types)}${tail.trim() ? tail : ''}`];
+    }
     return [spliceSpan(line, entry, yamlText(value, entry.quote ?? 'plain', types))];
   }
   if (entry.style === 'block') return [line, ...blockLines(entry, lines, value)];

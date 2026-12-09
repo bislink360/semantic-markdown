@@ -1,4 +1,4 @@
-import { isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
+import { findAttrsEnd, isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
 import type { Heading } from './render';
 
 /** Heading ids and sections: a heading up to the next heading of the same or a higher level. */
@@ -17,7 +17,22 @@ export interface HeadingAttrList {
  * `key=value` (an empty `{}` or bare word `{ok}` is heading text). Undefined when the heading has none.
  */
 export function headingAttrList(text: string): HeadingAttrList | undefined {
-  const match = HEADING_ATTRS.exec(text);
+  let match = HEADING_ATTRS.exec(text);
+  if (!match && /\}\s*$/.test(text)) {
+    const trimmed = text.trimEnd();
+    for (let i = trimmed.lastIndexOf('{'); i > 0; i = trimmed.lastIndexOf('{', i - 1)) {
+      if (!/\s/.test(trimmed[i - 1] ?? '')) continue;
+      if (findAttrsEnd(trimmed, i) === trimmed.length - 1) {
+        let wsStart = i - 1;
+        while (wsStart > 0 && /\s/.test(trimmed[wsStart - 1]!)) wsStart--;
+        const inner = trimmed.slice(i + 1, -1);
+        const full = text.slice(wsStart);
+        const fake = Object.assign([full, inner], { index: wsStart, input: text, groups: undefined }) as RegExpExecArray;
+        match = fake;
+        break;
+      }
+    }
+  }
   const attrs = match ? parseAttrs(match[1]) : null;
   if (!match || !attrs || !recognisableItems(match[1])) return undefined;
   return { match, attrs };

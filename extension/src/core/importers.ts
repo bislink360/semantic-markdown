@@ -64,7 +64,9 @@ function madrStatus(raw: string): MadrStatus {
 
 /** A list of people from a front matter value (`Alice, Bob` or a YAML list), as written. */
 function people(value: unknown): string[] {
-  const items = Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(',') : [];
+  const items = Array.isArray(value)
+    ? value.filter((x) => typeof x === 'string' || typeof x === 'number').map(String)
+    : typeof value === 'string' ? value.split(',') : [];
   return items.map((s) => s.trim()).filter(Boolean);
 }
 
@@ -319,7 +321,7 @@ export function specKitTasksToSmd(md: string, fallbackTitle: string, options: Im
 function taskDepends(id: string, text: string, tasks: ReadonlyMap<string, number>, warnings: string[]): string[] | undefined {
   const m = dependsNote(text);
   if (!m) return undefined;
-  const ids = m.ids;
+  const ids = m.ids.map((d) => (!tasks.has(d) && tasks.has(d.toUpperCase()) ? d.toUpperCase() : d));
   // A list ends the note: a range (T012-T015) or more words after it leave what it means open.
   if (m.next && !/[).;]/.test(m.next)) {
     const note = text.slice(m.index).trim();
@@ -388,9 +390,10 @@ function keptFrontMatter(lines: readonly string[], drop: ReadonlySet<string>): s
   const kept: string[] = [];
   let skipping = false;
   for (const line of lines) {
-    const key = /^([^\s#:][^:]*):(?:\s|$)/.exec(line)?.[1]?.trimEnd();
-    if (key !== undefined) skipping = drop.has(key.replace(/^["']|["']$/g, ''));
-    // Indented lines and list items at the left edge (`key:` then `- a`) belong to the key above; a comment doesn't.
+    const m = /^(?:"([^"]+)"|'([^']+)'|([^\s#:][^:]*)):(?:\s|$)/.exec(line);
+    const key = (m?.[1] ?? m?.[2] ?? m?.[3])?.trimEnd();
+    if (key !== undefined) skipping = drop.has(key);
+    // Indented lines and list items at the left edge (`key:` then `- a`) belong to the key above; a top-level comment doesn't.
     else if (!/^\s|^-(?:\s|$)/.test(line) && line.trim()) skipping = false;
     if (!skipping) kept.push(line);
   }
