@@ -3,14 +3,18 @@
 ## 8.0.0 — 2026-12-09
 
 ### ⚠️ Breaking changes
+- **Removed deprecated `--include-human` CLI option and MCP `agent` tool `includeHuman` parameter.** Both have been no-ops since 6.0.0 because `:::human` blocks never reach agents through CLI or MCP commands. Passing `--include-human` to `smd agent` or `smd read` now warns as an unknown option, and the legacy MCP `agent` tool rejects `includeHuman` under `additionalProperties: false`. The TypeScript library option `AgentViewOptions.includeHuman` remains available for human-facing renderers such as static site search indices. *Migration:* remove `--include-human` from CLI scripts and `includeHuman` from MCP `agent` tool calls.
 
 ### Added
+- **Exported `agentText` and `peopleOnly` from `semantic-markdown`** so library callers can strip `{agent=skip}` sections and `:::human` blocks while preserving source line numbers.
 
 ### Changed
 
 ### Deprecated
 
 ### Fixed
+- **Closed `{agent=skip}` and `:::human` leaks across range views, graph content, evidence views, outlines, and diffs.** `sectionViews` and `agentViewRanges` now exclude `{agent=skip}` subsections inside visible parent sections (closing leaks in `DocumentGraph.content`/`tokens` and `outline` section token counts); `evidenceFollower` filters out `:::evidence` blocks in `{agent=skip}` sections and `:::human` blocks while tracing carried evidence lines back to their source spans; and `diffSmd` filters skipped sections before section matching so removing `{agent=skip}` reports the newly exposed section as `added` and adding `{agent=skip}` reports it as `removed`.
+- **Aligned protected-block handling across `:::non-goals`, `includedInstructions: 'off'`, `[!CAUTION]` alerts, and audience validation.** Nested `:::danger` and `:::constraint` blocks inside `:::non-goals` are no longer emitted twice in section views; `includedInstructions: 'off'` pointers no longer prevent `--max-tokens` from omitting their section; `protectedMatrix` classifies only `[!CAUTION]` GitHub alerts (not `[!NOTE]`/`[!TIP]`/`[!WARNING]`) as protected; `outline` no longer marks settled lifecycle questions as `"open question"`; `readSmd` `follow` marks carried `non-goals`, `[!CAUTION]` alerts, and `applies-to` decisions as already shown; and `validateSmd` warns on `:::agent` inside `:::human` (`container/agent-in-skip`) and on `:::non-goals` and `:::option{status=rejected}` inside hidden regions (`audience/rule-in-skip`).
 
 ## 7.0.0 — 2026-11-29
 

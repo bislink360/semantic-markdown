@@ -1470,23 +1470,25 @@ function checkCautionAlerts(text: string, lines: string[], push: Push): void {
 }
 
 /**
- * `:::agent` instructions inside a section whose heading has `{agent=skip}`: the agent view leaves the whole section
- * out, so agents never read them. A warning only; rendering is not affected.
+ * `:::agent` instructions inside a section whose heading has `{agent=skip}` or a `:::human` block: the agent view leaves
+ * that region out, so agents never read them. A warning only; rendering is not affected.
  */
 function checkAgentInSkipped(text: string, lines: string[], bodyStart: number, push: Push): void {
   const skipped = sectionsOf(parseSmd(text).headings, lines.length).filter((s) => s.heading.agent === 'skip');
-  if (!skipped.length) return;
+  const humans = tagBlocks(text).filter((b) => b.name === 'human');
+  if (!skipped.length && !humans.length) return;
   for (const [i, fence] of outsideCode(lines, bodyStart, lines.length - 1)) {
-    const section = fence ? undefined : skippedSection(lines[i], i, skipped);
-    if (section) agentInSkipped(lines[i], i, section, push);
+    if (fence) continue;
+    const open = CONTAINER_OPEN.exec(lines[i]);
+    if (!open || parseContainerInfo(open[3] + open[4])?.name !== 'agent') continue;
+    const section = skipped.find((s) => i > s.start && i <= s.end);
+    if (section) {
+      agentInSkipped(lines[i], i, section, push);
+      continue;
+    }
+    const human = humans.find((h) => i > h.line && i <= h.endLine);
+    if (human) agentInHuman(lines[i], i, human.line, push);
   }
-}
-
-/** The outermost skipped section that the `:::agent` opening on `line` is in, if it opens one. */
-function skippedSection(raw: string, line: number, skipped: Section[]): Section | undefined {
-  const open = CONTAINER_OPEN.exec(raw);
-  if (!open || parseContainerInfo(open[3] + open[4])?.name !== 'agent') return undefined;
-  return skipped.find((s) => line > s.start && line <= s.end);
 }
 
 function agentInSkipped(raw: string, line: number, section: Section, push: Push): void {
@@ -1495,16 +1497,22 @@ function agentInSkipped(raw: string, line: number, section: Section, push: Push)
     `This :::agent block is in the section "${section.heading.text}" (line ${section.start + 1}), whose heading has {agent=skip}, so agent views leave it out and agents never receive these instructions, even when a read names the section. If agents need them, move the instructions into visible content and keep the background in the section, or remove agent=skip from the heading. Nothing is moved for you.`);
 }
 
+function agentInHuman(raw: string, line: number, humanLine: number, push: Push): void {
+  const column = raw.indexOf('agent');
+  push(line, column, column + 'agent'.length, 'warning', 'container/agent-in-skip',
+    `This :::agent block is in the :::human block at line ${humanLine + 1}, so agent views leave it out and agents never receive these instructions. If agents need them, move the instructions outside the :::human block. Nothing is moved for you.`);
+}
+
 /** A part of the document that agent views leave out: a section marked {agent=skip} or a :::human block (zero-based). */
 interface PeopleOnly { start: number; end: number; what: string }
 
-const RULE_BLOCKS = new Set(['constraint', 'danger', 'requirement']);
+const RULE_BLOCKS = new Set(['constraint', 'danger', 'requirement', 'non-goals']);
 /** Prose that reads like a rule. Kept narrow on purpose: an info, not a judgement of every sentence. */
 const NORMATIVE = /\b(must not|never|do not|should not be used|at most \d+)\b/i;
 
 /**
  * Rules that agents never see because they sit where agent views leave text out (4.1.0): a constraint, danger,
- * requirement or accepted decision there is a warning (`audience/rule-in-skip`), and prose that reads like a rule is an
+ * requirement, non-goals, accepted decision or rejected option there is a warning (`audience/rule-in-skip`), and prose that reads like a rule is an
  * info, once per section or block (`audience/normative-in-skip`). An :::agent block there has its own warning
  * (container/agent-in-skip), so its lines are not looked at again. Rendering is not affected.
  */
@@ -1517,7 +1525,10 @@ function checkRulesForPeople(text: string, lines: string[], bodyStart: number, p
   ];
   if (!regions.length) return;
   const regionOf = (line: number) => regions.find((r) => line > r.start && line <= r.end);
-  const isRule = (b: TagBlock) => RULE_BLOCKS.has(b.name) || (b.name === 'decision' && (b.values.status ?? '').trim().toLowerCase() === 'accepted');
+  const isRule = (b: TagBlock) =>
+    RULE_BLOCKS.has(b.name)
+    || (b.name === 'decision' && (b.values.status ?? '').trim().toLowerCase() === 'accepted')
+    || (b.name === 'option' && (b.values.status ?? '').trim().toLowerCase() === 'rejected');
   const flagged = new Set<PeopleOnly>();
   for (const b of blocks.filter(isRule)) {
     const region = regionOf(b.line);
