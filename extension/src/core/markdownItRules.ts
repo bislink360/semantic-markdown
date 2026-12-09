@@ -177,6 +177,8 @@ export function annotateContainers(state: StateCore): void {
   annotateTokens(state.tokens, state.src);
 }
 
+const COMPUTED_CONTAINERS = new Set(['risk-matrix', 'trace-matrix', 'dependency-graph', 'doc-health']);
+
 /** Parse the opening line of every container in `tokens` (parsed from `src`) into its meta. */
 export function annotateTokens(tokens: Token[], src: string): void {
   const stack: Token[] = [];
@@ -184,7 +186,7 @@ export function annotateTokens(tokens: Token[], src: string): void {
     if (token.type === 'container_smd_open') {
       const info = parseContainerInfo(token.info) ?? { name: 'box', attrs: emptyAttrs(), title: '' };
       const meta: ContainerMeta = { ...info, close: '</div>' };
-      if (info.name === 'risk-matrix') meta.source = src;
+      if (COMPUTED_CONTAINERS.has(info.name)) meta.source = src;
       token.meta = meta;
       stack.push(token);
     } else if (token.type === 'container_smd_close') {

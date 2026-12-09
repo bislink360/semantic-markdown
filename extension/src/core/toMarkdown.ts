@@ -1,4 +1,4 @@
-import { parseAttrs } from './attrs';
+import { escapeHtml, parseAttrs } from './attrs';
 import { closedBy, CONTAINER_CLOSE, CONTAINER_OPEN, parseContainerInfo, unknownContainerTitle, type ContainerInfo } from './containers';
 import { parseFenceInfo, sliceLines } from './fence';
 import { refDirective, type Figure, type FigureNumber } from './figures';
@@ -15,13 +15,14 @@ import { sectionTaskCounts } from './progressCounts';
 import { quoteCite } from './quote';
 import { renderSmd } from './render';
 import { riskMatrixMarkdown } from './risks';
-import { dependencyGraphMarkdown, docHealthMarkdown, traceMatrixMarkdown } from './computedHtml';
+import { dependencyGraphMarkdown, docHealthMarkdown, effectiveSource, traceMatrixMarkdown } from './computedHtml';
+import type { ComputedSourceOptions } from './markdownItSetup';
 import { REVIEW_CONTAINERS } from './revision';
 import { withoutHeadingAttrs } from './sections';
 import { idList, INLINE_DIRECTIVES, isKnownDirective } from './spec';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext, type TagContext } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
-import { closesFenceLine, own } from './util';
+import { closesFenceLine, own, splitKbdKeys } from './util';
 import { documentVariables, substituteLine, type Variables } from './variables';
 
 export interface ToMarkdownOptions {
@@ -34,6 +35,8 @@ export interface ToMarkdownOptions {
   comments?: boolean;
   /** The document's path, so that `supersedes=this.smd#D1` counts like `supersedes=D1` (semantic tags R19, R53). */
   file?: string;
+  /** "Today" as YYYY-MM-DD for overdue checks in computed blocks (default: the current date). */
+  today?: string;
 }
 
 const TICK = '`';
@@ -157,11 +160,14 @@ class MarkdownConverter {
           continue;
         }
         current = i;
-        const title = info.title ? convertInline(substituteLine(info.title, variables), figures.byId, spec, figures.blocks, counts) : '';
+        const rawTitle = info.title ? substituteLine(info.title, variables) : '';
+        const safeRawTitle = info.name === 'details' ? escapeOutsideCode(rawTitle) : rawTitle;
+        const title = safeRawTitle ? convertInline(safeRawTitle, figures.byId, spec, figures.blocks, counts) : '';
         const requirement = info.name === 'acceptance' ? [...stack].reverse().find((f) => f.name === 'requirement')?.id : undefined;
         const head = containerMarkdown({
           name: info.name, title, values: info.attrs.values, id: info.attrs.id, figure: figures.own.get(i + numbering.offset), text, spec,
           line: i, requirement, tags: tagsHere,
+          computed: { today: options.today, readFile: options.readFile, reviewBlocks: options.comments ? 'shown' : 'hidden' },
         });
         for (const l of head.before ?? []) emit(l);
         stack.push({
@@ -188,7 +194,7 @@ class MarkdownConverter {
       const inc = result.include;
       const { numbering } = at;
       const childConverter = new MarkdownConverter(
-        { readFile: options.readFile, comments: options.comments },
+        { readFile: options.readFile, comments: options.comments, today: options.today },
         {
           scope: innerScope(scope, inc),
           variables: at.variables,
@@ -316,7 +322,9 @@ function closeFrames(stack: Frame[], at: number, emit: (line: string) => void): 
   while (stack.length > Math.max(at, 0)) {
     stack.at(-1)!.end?.forEach((l) => emit(l));
     const frame = stack.pop()!;
-    if (frame.close !== undefined) emit(frame.close);
+    if (frame.close !== undefined) {
+      for (const l of frame.close.split('\n')) emit(l);
+    }
     if (frame.prefix) emit(''); // end the blockquote so the next one doesn't merge into it
   }
 }
@@ -358,6 +366,8 @@ interface ContainerSource {
   requirement?: string;
   /** What the document's blocks say about each other, read on the first ask. */
   tags?: () => TagContext | undefined;
+  /** Options forwarded to computed block synthesizers (`today`, `readFile`, `reviewBlocks`). */
+  computed?: ComputedSourceOptions;
 }
 
 /**
@@ -541,10 +551,10 @@ const CONTAINER_MARKDOWN = new Map<string, (c: ContainerSource) => ContainerMark
     before: [`<details${values.open === undefined ? '' : ' open'}><summary>${title || 'Details'}</summary>`, ''], prefix: '', close: '\n</details>',
   })],
   ['card', ({ title }) => ({ prefix: '> ', inside: title ? [`**${title}**`, ''] : [] })],
-  ['risk-matrix', ({ title, text }) => ({ before: riskMatrixMarkdown(text, title), prefix: '' })],
-  ['trace-matrix', ({ title, text }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...traceMatrixMarkdown(text), ''], prefix: '' })],
-  ['dependency-graph', ({ title, text, values }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...dependencyGraphMarkdown(text, values.root), ''], prefix: '' })],
-  ['doc-health', ({ title, text }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...docHealthMarkdown(text), ''], prefix: '' })],
+  ['risk-matrix', ({ title, text, computed }) => ({ before: riskMatrixMarkdown(effectiveSource(text, computed), title), prefix: '' })],
+  ['trace-matrix', ({ title, text, computed }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...traceMatrixMarkdown(text, computed?.today, computed), ''], prefix: '' })],
+  ['dependency-graph', ({ title, text, values, computed }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...dependencyGraphMarkdown(text, values.root, computed?.today, computed), ''], prefix: '' })],
+  ['doc-health', ({ title, text, computed }) => ({ before: [...(title ? [`**${title}**`, ''] : []), ...docHealthMarkdown(text, computed?.today, computed), ''], prefix: '' })],
   ['alternatives', ({ title, values }) => ({ before: [withTitle(`Alternatives${values.decides ? ` (for ${values.decides})` : ''}`, title), ''], prefix: '' })],
   ['option', ({ title, values, id }) => {
     const status = (values.status ?? 'considered').toLowerCase();
@@ -688,11 +698,19 @@ function directiveText(m: string, d: { pre: string; name: string; content: strin
   return directiveMarkdown(m, d.pre, name, d.content, attrs?.values ?? {}, counts);
 }
 
+/** Escape raw `<`, `>` and `&` outside inline code spans before putting text in an HTML `<summary>`. */
+function escapeOutsideCode(text: string): string {
+  return text
+    .split(/(`+[^`]*`+)/)
+    .map((part, idx) => (idx % 2 === 1 ? part : part.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')))
+    .join('');
+}
+
 /** One `:name[content]{attrs}` in plain Markdown (`m` as written), or `m` for a name kept as written. */
 function directiveMarkdown(m: string, pre: string, name: string, content: string, v: Record<string, string>, counts?: () => TaskCount): string {
   switch (name) {
     case 'badge': return `${pre}\`${content}\``;
-    case 'kbd': return `${pre}${content.split('+').map((k: string) => `<kbd>${k.trim()}</kbd>`).join('+')}`;
+    case 'kbd': return `${pre}${splitKbdKeys(content).map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join('+')}`;
     case 'mention': return `${pre}${content}`;
     case 'depends': return `${pre}(depends on ${idList(content).join(', ')})`;
     case 'since': return `${pre}(since ${content.trim()})`;

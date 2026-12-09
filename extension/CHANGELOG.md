@@ -7,14 +7,17 @@
 
 ### Added
 - **Exported `agentText` and `peopleOnly` from `semantic-markdown`** so library callers can strip `{agent=skip}` sections and `:::human` blocks while preserving source line numbers.
+- **Workspace symbol support (`documentSymbols`, VS Code `Ctrl+T`, and LSP `workspace/symbol`) for `::::alternatives`, `:::option`, `:::schema`, `:::milestone`, `:::gate`, and `:::incident`.**
 
 ### Changed
+- **Registry-driven token budgeting and section carrying.** `budget.ts` and `agentViewTransform.ts` now read `budgetTier` and `carriedIntoSections` directly from `CONTAINERS` in `spec.ts` instead of hardcoded regex lists, honoring all `key` containers (`risk`, `acceptance`, `deprecated`, `api`, `option`, `schema`, `milestone`, `gate`, `incident`) with lifecycle active-state checks while ignoring spoofed title text, `:::human` blocks, and HTML comments.
 
 ### Deprecated
 
 ### Fixed
 - **Closed `{agent=skip}` and `:::human` leaks across range views, graph content, evidence views, outlines, and diffs.** `sectionViews` and `agentViewRanges` now exclude `{agent=skip}` subsections inside visible parent sections (closing leaks in `DocumentGraph.content`/`tokens` and `outline` section token counts); `evidenceFollower` filters out `:::evidence` blocks in `{agent=skip}` sections and `:::human` blocks while tracing carried evidence lines back to their source spans; and `diffSmd` filters skipped sections before section matching so removing `{agent=skip}` reports the newly exposed section as `added` and adding `{agent=skip}` reports it as `removed`.
 - **Aligned protected-block handling across `:::non-goals`, `includedInstructions: 'off'`, `[!CAUTION]` alerts, and audience validation.** Nested `:::danger` and `:::constraint` blocks inside `:::non-goals` are no longer emitted twice in section views; `includedInstructions: 'off'` pointers no longer prevent `--max-tokens` from omitting their section; `protectedMatrix` classifies only `[!CAUTION]` GitHub alerts (not `[!NOTE]`/`[!TIP]`/`[!WARNING]`) as protected; `outline` no longer marks settled lifecycle questions as `"open question"`; `readSmd` `follow` marks carried `non-goals`, `[!CAUTION]` alerts, and `applies-to` decisions as already shown; and `validateSmd` warns on `:::agent` inside `:::human` (`container/agent-in-skip`) and on `:::non-goals` and `:::option{status=rejected}` inside hidden regions (`audience/rule-in-skip`).
+- **Completed computed blocks, exporters, Markdown conversion, and static-site handling for Phase 2–5 tags and directives.** Wired `:::risk-matrix`, `:::trace-matrix`, `:::dependency-graph`, and `:::doc-health` in the standalone `semantic-markdown/markdown-it` plugin; expanded resolved `:::include` blocks and excluded HTML comments, `:::suggestion` replacement bodies, and `kind=answer` comments from computed metrics and review backlinks; synthesized tables/lists for computed blocks, full `tagPanel` metadata for new structural tags, `{#id}` anchors/bookmarks for containers and tasks, `:depends`, `:metric{target,series}`, `:file`, and multi-style spans in `exportTree`/Pandoc/Confluence/Word exports; fixed `:kbd[+]`/`:kbd[Ctrl++]`, `<summary>` HTML escaping, nested blockquote closes, and cross-file `:depends[other.smd#id]`; and prevented `:file[...]` references from being copied as static site assets while indexing included sections in site search.
 
 ## 7.0.0 — 2026-11-29
 

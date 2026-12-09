@@ -1,8 +1,8 @@
 import { FigureCounter, type Figure } from './figures';
 import { parseFrontMatter } from './frontmatter';
 import {
-  containerEnd, dirOf, findIncludes, includeRequest, innerScope, loadInclude, outsideCode, rebaseFenceFile, rebaseUrl, rootScope, shiftedLevel,
-  type IncludeBlock, type IncludeScope, type IncludeSource, type LoadedInclude,
+  containerEnd, dirOf, findIncludes, hasIncludes, includeRequest, innerScope, loadInclude, outsideCode, pairedClose, rebaseFenceFile, rebaseUrl, rootScope,
+  shiftedLevel, type IncludeBlock, type IncludeScope, type IncludeSource, type LoadedInclude,
 } from './include';
 import { findLinks } from './links';
 import {
@@ -189,4 +189,43 @@ function expandFigures(block: IncludeBlock, doc: FigureDocument, walk: FigureWal
   const figures = parseSmd(text).figures.map((f) => ({ ...f, line: f.line + offset }));
   numberDocument({ key: includeKey(doc.key, block.line), lines: inc.lines, figures, from: inc.start, to: inc.end, scope: innerScope(scope, inc) }, walk);
   return containerEnd(doc.lines, block.line, walk.spec, doc.from);
+}
+
+/**
+ * Expand resolved `:::include` blocks in `text` into a single flat source string (replacing fallback bodies when
+ * loaded, keeping fallback bodies when missing or unavailable). Used by computed summary blocks and site search.
+ */
+export function expandIncludedSource(
+  text: string,
+  readFile: ((relativePath: string) => string | undefined) | undefined,
+  scope?: IncludeScope,
+): string {
+  if (!readFile || !hasIncludes(text)) return text;
+  const fm = parseFrontMatter(text);
+  const lines = text.split(/\r?\n/);
+  const found = findIncludes(lines, fm.bodyStartLine);
+  if (!found.length) return text;
+  const activeScope = scope ?? rootScope(text);
+  const src = includeSource(readFile);
+  const out: string[] = lines.slice(0, fm.bodyStartLine);
+  let cursor = fm.bodyStartLine;
+  for (const incBlock of found) {
+    if (incBlock.line < cursor) continue;
+    out.push(...lines.slice(cursor, incBlock.line));
+    const close = pairedClose(lines, incBlock.line, fm.bodyStartLine);
+    const request = includeRequest(incBlock.info.attrs.values);
+    const loaded = request ? loadInclude(request, activeScope, src) : undefined;
+    if (loaded?.ok) {
+      const slice = includedLines(loaded.include).slice(loaded.include.start, loaded.include.end + 1);
+      const childText = ['', ...slice].join('\n');
+      const expandedChild = expandIncludedSource(childText, readFile, innerScope(activeScope, loaded.include));
+      out.push(...expandedChild.split('\n').slice(1));
+    } else {
+      const bodyEnd = close.own ? close.end - 1 : close.end;
+      out.push(...lines.slice(incBlock.line + 1, bodyEnd + 1));
+    }
+    cursor = close.end + 1;
+  }
+  out.push(...lines.slice(cursor));
+  return out.join('\n');
 }

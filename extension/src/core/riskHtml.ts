@@ -1,5 +1,7 @@
 import { escapeHtml } from './attrs';
+import { effectiveSource } from './computedHtml';
 import { EN, label, messagesFor, term, type Messages } from './i18n';
+import type { ComputedSourceOptions } from './markdownItSetup';
 import { riskMatrix, riskRegister, type RiskEntry, type RiskMatrix, type RiskRegister } from './risks';
 import { RISK_LEVELS } from './spec';
 
@@ -119,7 +121,7 @@ function riskRowHtml(r: RiskEntry, i: number): string {
  * The matrix of one document's risks for `:::risk-matrix` (closed ones left out); risks with an `{#id}` link to it.
  * `m` gives the labels in the document's language.
  */
-export function documentRiskMatrixHtml(text: string, m: Messages = EN): string {
-  const risks = riskRegister([{ path: '', text }]).risks;
+export function documentRiskMatrixHtml(text: string, m: Messages = EN, options?: ComputedSourceOptions): string {
+  const risks = riskRegister([{ path: '', text: effectiveSource(text, options) }]).risks;
   return riskMatrixTable(riskMatrix(risks), risks, { href: (r) => (r.id ? `#${r.id}` : undefined) }, m);
 }

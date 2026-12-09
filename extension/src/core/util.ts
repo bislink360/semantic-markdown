@@ -61,3 +61,20 @@ export function closesFenceLine(line: string, char: string, minLen: number): boo
   while (i < len && (line[i] === ' ' || line[i] === '\t' || line[i] === '\r')) i++;
   return i === len;
 }
+
+/**
+ * Split a `:kbd[…]` chord into individual key labels, preserving literal `+` keys
+ * (`+` → `['+']`, `Ctrl++` → `['Ctrl', '+']`, `Ctrl+Shift+P` → `['Ctrl', 'Shift', 'P']`).
+ */
+export function splitKbdKeys(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed === '+') return ['+'];
+  const parts = trimmed.split('+').map((p) => p.trim());
+  const keys: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i]) keys.push(parts[i]!);
+    else if (i + 1 < parts.length && parts[i + 1] === '') { keys.push('+'); i++; }
+  }
+  return keys.length ? keys : [trimmed];
+}

@@ -194,8 +194,10 @@ function withId(head: ContainerHead, id: string | undefined): ContainerHead {
 /** What the view reads included files with: nothing when includes are only pointers. */
 export const viewReader = (options: AgentViewOptions) => (options.includes === false ? undefined : options.readFile);
 
-/** Blocks a section view carries into its head from elsewhere, which say where they are (t-71). */
-const CARRIED_HEADS: ReadonlySet<string> = new Set(['agent', 'non-goals', 'danger']);
+/** Blocks a section view carries into its head from elsewhere, which say where they are. */
+const CARRIED_HEADS: ReadonlySet<string> = new Set(
+  Object.entries(CONTAINERS).filter(([, def]) => def.carriedIntoSections).map(([name]) => name),
+);
 
 export interface TransformOptions extends AgentViewOptions {
   onlyAgentBlocks?: boolean;
@@ -326,11 +328,12 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   let named: ReadonlySet<string> | undefined;
   const namedInView = (id: string) => (named ??= namedIds(lines, inScope)).has(id);
   const inKept = () => stack.some((f) => (f.name === 'agent' && !f.instructionsOff) || f.name === 'non-goals');
+  const inHeadCarry = () => inKept() || stack.some((f) => f.instructionsOff);
   const inDanger = () => stack.some((f) => f.name === 'danger') || alertView.callout() === 'danger';
   const condensedHere = () => {
     if (alertView.callout() === 'danger') return false;
     for (let k = stack.length - 1; k >= 0; k--) {
-      if ((stack[k].name === 'agent' && !stack[k].instructionsOff) || stack[k].name === 'non-goals' || stack[k].name === 'danger') return false;
+      if (stack[k].name === 'agent' || stack[k].name === 'non-goals' || stack[k].name === 'danger') return false;
       if (stack[k].condensed) return true;
     }
     return false;
@@ -339,9 +342,9 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   const modeAllows = (at: number): boolean => {
     switch (mode.kind) {
       case 'all': return true;
-      case 'agent-blocks': return inKept();
+      case 'agent-blocks': return inHeadCarry();
       case 'dangers': return inDanger() && !inKept();
-      case 'mandatory': return inKept() || inDanger();
+      case 'mandatory': return inHeadCarry() || inDanger();
       case 'constraints': return inDanger() && !inKept();
       case 'pick': return mode.pick.lines(options.docPath ?? ROOT_DOC, at);
     }
@@ -476,10 +479,10 @@ export function transform(lines: string[], from: number, inScope: (line: number)
       }
       const frame: Frame = { name: info.name, colons: open[2].length, drop: false, start: i, visible: inScope(i) && !dropping() };
       if (info.name === 'agent' && options.includedInstructions === 'off' && options.docPath !== undefined) {
-        emit(`[agent instructions in ${options.docPath} L${i + 1} not shown: this host keeps instructions from included files out]`, i);
-        frame.drop = true;
         frame.instructionsOff = true;
         stack.push(frame);
+        emit(`[agent instructions in ${options.docPath} L${i + 1} not shown: this host keeps instructions from included files out]`, i);
+        frame.drop = true;
         continue;
       }
       stack.push(frame);

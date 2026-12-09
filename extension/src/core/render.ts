@@ -11,6 +11,7 @@ import {
   baseSmdContext, createMarkdownItWithContext, type Env, type Heading, type RenderOptions, type ResolvedOptions,
 } from './markdownItFactory';
 import { renderFrontMatterError, renderHeader } from './markdownItHtml';
+import { withParses } from './parse';
 import { reviewItems } from './review';
 import { documentDependencyGraphHtml, documentHealthHtml, documentTraceMatrixHtml } from './computedHtml';
 import { documentRiskMatrixHtml } from './riskHtml';
@@ -35,10 +36,10 @@ export interface RenderResult {
 
 /** Every .smd rule, reading its options from the env (renderSmd and parseSmd put them there). */
 const SMD_CONTEXT = baseSmdContext({
-  riskMatrix: (source, messages) => documentRiskMatrixHtml(source, messages),
-  traceMatrix: (source, messages, today) => documentTraceMatrixHtml(source, messages, today),
-  dependencyGraph: (source, messages, root, today) => documentDependencyGraphHtml(source, messages, root, today),
-  docHealth: (source, messages, today) => documentHealthHtml(source, messages, today),
+  riskMatrix: (source, messages, opts) => documentRiskMatrixHtml(source, messages, opts),
+  traceMatrix: (source, messages, today, opts) => documentTraceMatrixHtml(source, messages, today, opts),
+  dependencyGraph: (source, messages, root, today, opts) => documentDependencyGraphHtml(source, messages, root, today, opts),
+  docHealth: (source, messages, today, opts) => documentHealthHtml(source, messages, today, opts),
   reviewItems,
 });
 
@@ -68,12 +69,14 @@ export type ParsedDocument = Pick<FrontMatter, 'data' | 'body' | 'bodyStartLine'
  * remark/rehype plugins run (see unified.ts). `header: false` leaves out the title/status header.
  */
 export function renderParsed(text: string, fm: ParsedDocument, options: RenderOptions = {}, header = true): RenderResult {
-  const parsed = parseTokens(text, fm, options);
-  const { md, tokens, env, lang } = parsed;
-  const body = md.renderer.render(tokens, md.options, env);
-  const frame = documentFrame(parsed, header);
-  const html = `${frame.open}${frame.header}${frame.toc}${body}</article>`;
-  return { html, frontMatter: fm.data, headings: env.headings, lang, spec: parsed.spec };
+  return withParses(() => {
+    const parsed = parseTokens(text, fm, options);
+    const { md, tokens, env, lang } = parsed;
+    const body = md.renderer.render(tokens, md.options, env);
+    const frame = documentFrame(parsed, header);
+    const html = `${frame.open}${frame.header}${frame.toc}${body}</article>`;
+    return { html, frontMatter: fm.data, headings: env.headings, lang, spec: parsed.spec };
+  });
 }
 
 /** What renderSmd puts around the body: the `<article>` opening tag, the title header and the table of contents. */

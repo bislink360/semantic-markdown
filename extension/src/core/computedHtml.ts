@@ -1,9 +1,14 @@
 import { escapeHtml } from './attrs';
 import { todayOf } from './clock';
-import { documentBlocks } from './documentBlocks';
+import { CONTAINER_CLOSE } from './containers';
+import { documentBlocks, questionState } from './documentBlocks';
 import { DocumentGraph, type GraphNode } from './graph';
 import { EN, label, term, type Messages } from './i18n';
+import { expandIncludedSource } from './includeText';
+import type { ComputedSourceOptions } from './markdownItSetup';
+import { htmlCommentLines } from './parse';
 import { reviewItems } from './review';
+import { tagBlocks } from './semanticTags';
 import { extractTasks } from './tasks';
 import { traceRequirements, type TraceRequirement } from './trace';
 
@@ -16,6 +21,37 @@ import { traceRequirements, type TraceRequirement } from './trace';
 
 const DOC_PATH = 'document.smd';
 const GRAPH_EDGE_TYPES = new Set(['depends-on', 'applies-to', 'verifies', 'supersedes', 'supports', 'contradicts', 'affects', 'decides']);
+
+/**
+ * Prepare a document's source for computed blocks (`:::risk-matrix`, `:::trace-matrix`, `:::dependency-graph`,
+ * `:::doc-health`): expand resolved `:::include` blocks (omitting fallback bodies), blank block-level HTML comments,
+ * and blank proposed replacement/remark bodies inside `:::suggestion` and `:::comment` containers (removing non-answer
+ * review blocks altogether when `reviewBlocks === 'hidden'`).
+ */
+export function effectiveSource(source: string, options?: ComputedSourceOptions): string {
+  const expanded = expandIncludedSource(source, options?.readFile);
+  const comments = htmlCommentLines(expanded);
+  const blocks = tagBlocks(expanded);
+  const reviews = blocks.filter((b) => b.name === 'comment' || b.name === 'suggestion');
+  if (!comments.length && !reviews.length) return expanded;
+  const eol = expanded.includes('\r\n') ? '\r\n' : '\n';
+  const lines = expanded.split(/\r?\n/);
+  for (const [start, end] of comments) {
+    for (let i = start; i < end && i < lines.length; i++) lines[i] = '';
+  }
+  const hideReviews = options?.reviewBlocks === 'hidden';
+  for (const b of reviews) {
+    const isAnswer = b.name === 'comment' && (b.values.kind ?? '').toLowerCase() === 'answer';
+    if (hideReviews && !isAnswer) {
+      for (let i = b.line; i <= b.endLine && i < lines.length; i++) lines[i] = '';
+      continue;
+    }
+    const closed = b.endLine > b.line && CONTAINER_CLOSE.test(lines[b.endLine] ?? '');
+    const to = closed ? b.endLine - 1 : b.endLine;
+    for (let i = b.line + 1; i <= to && i < lines.length; i++) lines[i] = '';
+  }
+  return lines.join(eol);
+}
 
 function pct(n: number, total: number): number {
   return total > 0 ? Math.round((n / total) * 100) : 0;
@@ -54,8 +90,9 @@ function requirementRowHtml(r: TraceRequirement, m: Messages): string {
   return `<tr${uncovered ? ' class="smd-trace-row-warn"' : ''}><td>${idCell}</td><td>${escapeHtml(r.title)}</td><td>${statusPill}</td><td>${covCell}</td><td>${evCell}</td><td>${accCell}</td></tr>`;
 }
 
-export function documentTraceMatrixHtml(source: string, m: Messages = EN, today?: string): string {
-  const result = traceRequirements([{ path: DOC_PATH, text: source }], { today: todayOf({ today }) });
+export function documentTraceMatrixHtml(source: string, m: Messages = EN, today?: string, options?: ComputedSourceOptions): string {
+  const text = effectiveSource(source, options);
+  const result = traceRequirements([{ path: DOC_PATH, text }], { today: todayOf({ today: today ?? options?.today }) });
   const { requirements, summary } = result;
   if (!requirements.length) {
     return `<div class="smd-computed-empty">${escapeHtml(m['traceMatrix.empty'])}</div>`;
@@ -74,9 +111,11 @@ export function documentTraceMatrixHtml(source: string, m: Messages = EN, today?
   return `${bars}<div class="smd-table-wrap"><table class="smd-trace-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-export function traceMatrixMarkdown(source: string, today?: string): string[] {
-  const { requirements, summary } = traceRequirements([{ path: DOC_PATH, text: source }], { today: todayOf({ today }) });
+export function traceMatrixMarkdown(source: string, today?: string, options?: ComputedSourceOptions): string[] {
+  const text = effectiveSource(source, options);
+  const { requirements, summary } = traceRequirements([{ path: DOC_PATH, text }], { today: todayOf({ today: today ?? options?.today }) });
   if (!requirements.length) return ['*No requirements found.*'];
+  const escCell = (s: string) => s.replaceAll('|', '\\|');
   const lines = [
     `> **Traceability:** ${summary.covered}/${summary.requirements} covered by acceptance · ${summary.withPassingEvidence}/${summary.requirements} with passing evidence · ${summary.accepted}/${summary.requirements} accepted`,
     '',
@@ -84,14 +123,14 @@ export function traceMatrixMarkdown(source: string, today?: string): string[] {
     '| --- | --- | --- | --- | --- |',
   ];
   for (const r of requirements) {
-    const id = r.id ? `[${r.id}](#${r.id})` : `L${r.line + 1}`;
-    const cov = r.coverage.map((c) => c.id ?? c.title).join(', ') || '—';
+    const id = r.id ? `[${escCell(r.id)}](#${r.id})` : `L${r.line + 1}`;
+    const cov = escCell(r.coverage.map((c) => c.id ?? c.title).join(', ') || '—');
     const ev = [
       r.evidence.passing ? `${r.evidence.passing} pass` : '',
       r.evidence.failing ? `${r.evidence.failing} fail` : '',
       r.evidence.outdated ? `${r.evidence.outdated} outdated` : '',
     ].filter(Boolean).join(', ') || '—';
-    lines.push(`| ${id} | ${r.title.replaceAll('|', '\\|')} | ${r.status} | ${cov} | ${ev} |`);
+    lines.push(`| ${id} | ${escCell(r.title)} | ${escCell(r.status)} | ${cov} | ${ev} |`);
   }
   return lines;
 }
@@ -104,7 +143,7 @@ interface DagNode {
   title: string;
 }
 
-interface DagEdge {
+export interface DagEdge {
   from: string;
   to: string;
   type: string;
@@ -113,6 +152,16 @@ interface DagEdge {
 
 function nodeLabel(n: GraphNode): string | undefined {
   return n.id || undefined;
+}
+
+export function dependencyGraphEdges(
+  source: string,
+  rootId?: string,
+  today?: string,
+  options?: ComputedSourceOptions,
+): { edges: DagEdge[]; cycleCount: number } {
+  const { edges, cycleEdges } = collectGraph(effectiveSource(source, options), rootId, today ?? options?.today);
+  return { edges, cycleCount: cycleEdges.size };
 }
 
 function collectGraph(source: string, rootId?: string, today?: string): { nodes: DagNode[]; edges: DagEdge[]; cycleEdges: Set<string> } {
@@ -177,8 +226,14 @@ function truncateText(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-export function documentDependencyGraphHtml(source: string, m: Messages = EN, rootId?: string, today?: string): string {
-  const { nodes, edges, cycleEdges } = collectGraph(source, rootId, today);
+export function documentDependencyGraphHtml(
+  source: string,
+  m: Messages = EN,
+  rootId?: string,
+  today?: string,
+  options?: ComputedSourceOptions,
+): string {
+  const { nodes, edges, cycleEdges } = collectGraph(effectiveSource(source, options), rootId, today ?? options?.today);
   if (!nodes.length || !edges.length) {
     return `<div class="smd-computed-empty">${escapeHtml(m['depGraph.empty'])}</div>`;
   }
@@ -276,8 +331,8 @@ export function documentDependencyGraphHtml(source: string, m: Messages = EN, ro
     `<title>${escapeHtml(summary)}</title>${edgeSvg}${nodeSvg}</svg></div>${cycleWarn}`;
 }
 
-export function dependencyGraphMarkdown(source: string, rootId?: string, today?: string): string[] {
-  const { edges } = collectGraph(source, rootId, today);
+export function dependencyGraphMarkdown(source: string, rootId?: string, today?: string, options?: ComputedSourceOptions): string[] {
+  const { edges } = collectGraph(effectiveSource(source, options), rootId, today ?? options?.today);
   if (!edges.length) return ['*No block dependencies found.*'];
   return edges.map((e) => `- [${e.from}](#${e.from}) — \`${e.type}\` → [${e.to}](#${e.to})`);
 }
@@ -296,18 +351,21 @@ export interface DocHealthCounts {
   blockedGates: number;
 }
 
-export function computeDocHealth(source: string, today?: string): DocHealthCounts {
-  const date = todayOf({ today });
-  const tasks = extractTasks(source, date);
+export function computeDocHealth(source: string, today?: string, options?: ComputedSourceOptions): DocHealthCounts {
+  const text = effectiveSource(source, options);
+  const date = todayOf({ today: today ?? options?.today });
+  const tasks = extractTasks(text, date);
   const openTasks = tasks.filter((t) => !t.done);
   const overdueTasks = openTasks.filter((t) => t.overdue === true);
-  const blocks = documentBlocks(source, date);
-  const openQuestions = blocks.filter((b) => b.type === 'question' && !['answered', 'incorporated', 'withdrawn'].includes(String(b.attrs.status ?? 'open').toLowerCase())).length;
+  const blocks = documentBlocks(text, date);
+  const openQuestions = blocks.filter((b) =>
+    b.type === 'question'
+    && !['answered', 'incorporated', 'withdrawn'].includes(String(questionState.get(b) ?? b.attrs.status ?? 'open').toLowerCase())).length;
   const unvalidatedAssumptions = blocks.filter((b) => b.type === 'assumption' && String(b.attrs.status ?? 'unvalidated').toLowerCase() === 'unvalidated').length;
   const openRisksList = blocks.filter((b) => b.type === 'risk' && String(b.attrs.status ?? 'open').toLowerCase() !== 'closed');
   const highRisks = openRisksList.filter((b) => ['high', 'critical'].includes(String(b.attrs.impact ?? 'medium').toLowerCase())).length;
-  const reviews = reviewItems(source);
-  const openReviewsList = reviews.filter((r) => r.open);
+  const reviews = reviewItems(text);
+  const openReviewsList = reviews.filter((r) => r.open && !r.answer);
   const staleReviews = openReviewsList.filter((r) => r.stale).length;
   const blockedGates = blocks.filter((b) => b.type === 'gate' && String(b.attrs.status ?? 'open').toLowerCase() === 'blocked').length;
   return {
@@ -331,8 +389,8 @@ function healthTile(value: number, tileLabel: string, tone: 'ok' | 'warn' | 'bad
     `</div>`;
 }
 
-export function documentHealthHtml(source: string, m: Messages = EN, today?: string): string {
-  const h = computeDocHealth(source, today);
+export function documentHealthHtml(source: string, m: Messages = EN, today?: string, options?: ComputedSourceOptions): string {
+  const h = computeDocHealth(source, today, options);
   const tiles = [
     healthTile(
       h.openTasks, m['docHealth.tasks'],
@@ -358,8 +416,8 @@ export function documentHealthHtml(source: string, m: Messages = EN, today?: str
   return `<div class="smd-health-grid" role="region" aria-label="${escapeHtml(m['docHealth.label'])}">${tiles.join('')}</div>`;
 }
 
-export function docHealthMarkdown(source: string, today?: string): string[] {
-  const h = computeDocHealth(source, today);
+export function docHealthMarkdown(source: string, today?: string, options?: ComputedSourceOptions): string[] {
+  const h = computeDocHealth(source, today, options);
   const parts = [
     `${h.openTasks} open task(s)${h.overdueTasks ? ` (${h.overdueTasks} overdue)` : ''}`,
     `${h.openQuestions} open question(s)`,

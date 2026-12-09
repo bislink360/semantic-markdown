@@ -85,7 +85,13 @@ const URL_ATTR = /(\s(?:href|src)=")([^"]*)"/g;
  */
 export function rewriteLinks(html: string, source: string, page: string, context: LinkContext): RewriteResult {
   const assets = new Set<string>();
-  const out = html.replace(URL_ATTR, (match: string, attr: string, value: string) => {
+  const out = html.replace(URL_ATTR, (match: string, attr: string, value: string, offset: number) => {
+    const open = html.lastIndexOf('<', offset);
+    if (open < 0 || html.lastIndexOf('>', offset) > open) return match;
+    const close = html.indexOf('>', offset);
+    const tag = html.slice(open, close < 0 ? html.length : close);
+    // `:file[src/app.ts:42]` workspace code references are editor links, not site assets to copy.
+    if (/\bdata-file-path="/.test(tag)) return match;
     const target = resolveLink(unescapeAttr(value), source, page, context, assets);
     return target === undefined ? match : `${attr}${escapeHtml(target)}"`;
   });

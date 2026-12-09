@@ -18,9 +18,10 @@ import { CALLOUT_TYPES, idList, STATUS_VALUES } from './spec';
 import type { ReviewItem } from './review';
 import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 import type { SpecEnv } from './specVersion';
-import type { SmdContext } from './markdownItSetup';
+import type { ComputedSourceOptions, SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
 import type { Env } from './render';
+import { splitKbdKeys } from './util';
 
 /** HTML for .smd blocks and inline directives, shared by renderSmd and the markdown-it plugin. */
 
@@ -394,7 +395,8 @@ function tagsOf(part: Token[]): TokenTags {
         if (target) pushUnique(backlinkEntry(tags.backlinks, target).limitedBy, ownId);
       }
     }
-    if ((meta.name === 'comment' || meta.name === 'suggestion') && (v.status ?? 'open').toLowerCase() === 'open') {
+    const isAnswerComment = meta.name === 'comment' && (v.kind ?? '').toLowerCase() === 'answer';
+    if (!isAnswerComment && (meta.name === 'comment' || meta.name === 'suggestion') && (v.status ?? 'open').toLowerCase() === 'open') {
       for (const written of idList(v.for ?? '')) {
         const target = localTargetId(written);
         if (target) backlinkEntry(tags.backlinks, target).openReviews++;
@@ -638,11 +640,21 @@ function apiOpen(c: ContainerView): string {
     `<div class="smd-api-body">\n`;
 }
 
+function computedOptions(c: ContainerView): ComputedSourceOptions {
+  const opts = c.ctx.options(c.env);
+  const readFile = opts.readFile;
+  return {
+    today: opts.today,
+    readFile: readFile ? (p) => readFile(p, c.env) : undefined,
+    reviewBlocks: opts.reviewBlocks,
+  };
+}
+
 function riskMatrixOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = c.meta.title ? `<div class="smd-risk-matrix-title">${c.inline(c.meta.title)}</div>` : '';
   const source = c.env?.source ?? c.meta.source ?? '';
-  const grid = c.ctx.riskMatrix?.(source, c.m) ?? '';
+  const grid = c.ctx.riskMatrix?.(source, c.m, computedOptions(c)) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-risk-matrix'], c.style)}${c.dataLine}>${title}${grid}<div class="smd-risk-matrix-body">\n`;
 }
 
@@ -652,7 +664,8 @@ function traceMatrixOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['traceMatrix.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.traceMatrix?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.traceMatrix?.(source, c.m, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-trace-matrix'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -660,7 +673,8 @@ function dependencyGraphOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['depGraph.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.dependencyGraph?.(source, c.m, c.attrs.values.root, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.dependencyGraph?.(source, c.m, c.attrs.values.root, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-dependency-graph'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -668,7 +682,8 @@ function docHealthOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['docHealth.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.docHealth?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.docHealth?.(source, c.m, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-doc-health'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -1027,9 +1042,8 @@ function badge(d: Directive): string {
 }
 
 function kbd({ content }: Directive): string {
-  return content
-    .split('+')
-    .map((k) => `<kbd>${escapeHtml(k.trim())}</kbd>`)
+  return splitKbdKeys(content)
+    .map((k) => `<kbd>${escapeHtml(k)}</kbd>`)
     .join('<span class="smd-kbd-plus">+</span>');
 }
 
@@ -1225,7 +1239,12 @@ const DIRECTIVES = new Map<string, (d: Directive) => string>([
 
 /** `:depends[R1,R2]` (spec v2): "depends on R1, R2", each id linked to its block. */
 function depends({ content, m }: Directive): string {
-  const ids = idList(content).map((id) => `<a class="smd-ref" href="#${escapeHtml(id)}">${escapeHtml(id)}</a>`).join(', ');
+  const ids = idList(content).map((id) => {
+    const other = splitIdRef(id);
+    const href = other.path ? idHref(other) : `#${id}`;
+    const cls = other.path ? 'smd-ref smd-ref-document' : 'smd-ref';
+    return `<a class="${cls}" href="${escapeHtml(href)}">${escapeHtml(id)}</a>`;
+  }).join(', ');
   return `<span class="smd-depends">${htmlLabel(m, 'tag.dependsOn', { ids })}</span>`;
 }
 

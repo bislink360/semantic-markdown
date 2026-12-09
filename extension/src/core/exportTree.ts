@@ -1,6 +1,7 @@
 import type { Token } from 'markdown-it';
 import { resolveColor } from './attrs';
 import { alertOf } from './alerts';
+import { computeDocHealth, dependencyGraphEdges, effectiveSource } from './computedHtml';
 import { isKnownContainer } from './containers';
 import { langFromPath, parseFenceInfo, sliceLines } from './fence';
 import { FigureCounter } from './figures';
@@ -8,6 +9,7 @@ import { idHref, splitIdRef } from './idTarget';
 import { label, term, type MessageKey, type Messages } from './i18n';
 import { includeHref, includeLabel, includeProblemText, includeRequest } from './include';
 import { figureLabel, parentRequirementOf, PRIORITY_COLORS, progressLabel, questionStateOf, supersedersOf } from './markdownItHtml';
+import type { ComputedSourceOptions } from './markdownItSetup';
 import { progressState } from './progress';
 import {
   envBlockIds, envFigures, type ContainerMeta, type DirectiveMeta, type FootnoteMeta, type SpanMeta, type TaskBoxMeta,
@@ -17,6 +19,7 @@ import { parseSmdTokens, type ParsedTokens } from './render';
 import { riskMatrix, riskRegister } from './risks';
 import { CALLOUT_TYPES, idList } from './spec';
 import { specEnv } from './specVersion';
+import { traceRequirements } from './trace';
 
 /**
  * The document tree the exporters (confluence.ts, notion.ts) write. It is built from the very tokens renderSmd
@@ -38,6 +41,8 @@ export interface ExportOptions {
   comments?: boolean;
   /** The document's path, so that `supersedes=this.smd#D1` counts like `supersedes=D1` (semantic tags R19, R53). */
   file?: string;
+  /** "Today" as YYYY-MM-DD for overdue checks in computed blocks (default: `'1970-01-01'` for deterministic exports). */
+  today?: string;
 }
 
 /** exportTree's options: the public ones, and those only smd's own writers use. */
@@ -121,7 +126,7 @@ export interface ExportDocument {
 /** The export tree of a .smd document. */
 export function exportTree(text: string, options: TreeOptions = {}): ExportDocument {
   const parsed = parseSmdTokens(text, {
-    readFile: options.readFile, agentBlocks: options.agentBlocks, lang: options.lang, today: '1970-01-01', reviewBlocks: options.comments ? 'shown' : 'hidden',
+    readFile: options.readFile, agentBlocks: options.agentBlocks, lang: options.lang, today: options.today ?? '1970-01-01', reviewBlocks: options.comments ? 'shown' : 'hidden',
   });
   const builder = new TreeBuilder(parsed, options);
   const header = options.header === false ? [] : builder.header();
@@ -308,7 +313,9 @@ class TreeBuilder {
       if (item.type === 'list_item_open') {
         const cls = item.attrGet('class') ?? '';
         const task = /\bsmd-task\b/.test(cls) ? { checked: /\bsmd-task-done\b/.test(cls) } : undefined;
-        items.push({ task, blocks: this.blocks(j + 1, end) });
+        const id = item.attrGet('id') ?? undefined;
+        const anchor: Block[] = id ? [{ kind: 'anchor', id }] : [];
+        items.push({ task, blocks: [...anchor, ...this.blocks(j + 1, end)] });
       }
       j = end + 1;
     }
@@ -377,7 +384,11 @@ class TreeBuilder {
   private container(open: number, close: number): Step {
     const meta = this.tokens[open].meta as ContainerMeta;
     const call: ContainerCall = { b: this, messages: this.m, meta, title: meta.title ? this.plain(meta.title) : '', body: () => this.blocks(open + 1, close), open };
-    return { blocks: containerRule(meta.name)(call), next: close + 1 };
+    const blocks = containerRule(meta.name)(call);
+    if (!blocks.length) return { blocks, next: close + 1 };
+    const id = meta.attrs.id;
+    const anchor: Block[] = id && meta.name !== 'figure' ? [{ kind: 'anchor', id }] : [];
+    return { blocks: [...anchor, ...blocks], next: close + 1 };
   }
 
   /** Front matter that could not be read: its lines as written, in a danger callout, as renderSmd's error block. */
@@ -446,6 +457,10 @@ const SEMANTIC_COLORS = new Map([
   ['proposed', 'amber'], ['accepted', 'green'], ['implemented', 'green'], ['verified', 'teal'], ['deprecated', 'gray'],
   ['unvalidated', 'amber'], ['validated', 'green'], ['invalid', 'red'], ['must', 'red'], ['should', 'orange'],
   ['pass', 'green'], ['fail', 'red'], ['inconclusive', 'gray'], ['open', 'amber'], ['mitigated', 'teal'], ['resolved', 'green'],
+  ['chosen', 'green'], ['considered', 'blue'], ['deferred', 'gray'], ['rejected', 'red'],
+  ['planned', 'blue'], ['in-progress', 'teal'], ['completed', 'green'], ['at-risk', 'amber'], ['delayed', 'red'],
+  ['ready', 'green'], ['blocked', 'red'], ['waived', 'gray'], ['active', 'red'],
+  ['sev1', 'red'], ['sev2', 'orange'], ['sev3', 'amber'], ['sev4', 'blue'],
 ]);
 
 /** A coloured status label with its value as text. */
@@ -624,10 +639,20 @@ function api(c: ContainerCall): Block[] {
   return [{ kind: 'panel', type: 'api', title: c.title ? `${head} — ${c.title}` : head, blocks: [...auth, ...c.body()] }];
 }
 
+function computedSourceOf(c: ContainerCall): { source: string; today: string; opts: ComputedSourceOptions } {
+  const today = c.b.options.today ?? '1970-01-01';
+  const opts: ComputedSourceOptions = {
+    today,
+    readFile: c.b.options.readFile,
+    reviewBlocks: c.b.options.comments ? 'shown' : 'hidden',
+  };
+  return { source: effectiveSource(c.b.parsed.env.source ?? c.meta.source ?? '', opts), today, opts };
+}
+
 /** `:::risk-matrix`: a table of the document's risks (closed ones left out) by impact and likelihood, as rendered. */
 function riskMatrixBlocks(c: ContainerCall): Block[] {
   const { m } = c.b;
-  const risks = riskRegister([{ path: '', text: c.b.parsed.env.source ?? c.meta.source ?? '' }]).risks;
+  const risks = riskRegister([{ path: '', text: computedSourceOf(c).source }]).risks;
   const matrix = riskMatrix(risks);
   const head = [[text(m['riskMatrix.corner'])], ...matrix.likelihood.map((l) => [text(capitalize(term(m, 'likelihood', l)))])];
   const rows = matrix.impact.map((impact) => [
@@ -637,6 +662,163 @@ function riskMatrixBlocks(c: ContainerCall): Block[] {
       .flatMap((r, n): Inline[] => (n ? [{ kind: 'break' }, text(r.title)] : [text(r.title)]))),
   ]);
   return titled({ ...c, body: () => [{ kind: 'table', header: true, rows: [head, ...rows] }, ...c.body()] });
+}
+
+function traceMatrixBlocks(c: ContainerCall): Block[] {
+  const { m } = c.b;
+  const { source, today } = computedSourceOf(c);
+  const { requirements, summary } = traceRequirements([{ path: 'document.smd', text: source }], { today });
+  const title = c.title || m['traceMatrix.label'];
+  if (!requirements.length) {
+    return [{ kind: 'panel', type: 'card', title, blocks: [paragraph([text(m['traceMatrix.empty'], { italic: true })]), ...c.body()] }];
+  }
+  const counts = paragraph(joinFacts([
+    [text(`${m['traceMatrix.covered']}: `, { bold: true }), text(`${summary.covered}/${summary.requirements}`)],
+    [text(`${m['traceMatrix.verified']}: `, { bold: true }), text(`${summary.withPassingEvidence}/${summary.requirements}`)],
+    [text(`${m['traceMatrix.humanAccepted']}: `, { bold: true }), text(`${summary.accepted}/${summary.requirements}`)],
+  ]));
+  const head = [
+    m['traceMatrix.colId'], m['traceMatrix.colRequirement'], m['traceMatrix.colStatus'],
+    m['traceMatrix.colAcceptance'], m['traceMatrix.colEvidence'], m['traceMatrix.colSignoff'],
+  ].map((col) => [text(col)]);
+  const rows = requirements.map((r): Inline[][] => {
+    const idCell: Inline[] = r.id ? [text(r.id, { href: `#${r.id}` })] : [text(`L${r.line + 1}`)];
+    const covCell: Inline[] = r.coverage.length
+      ? r.coverage.flatMap((cov, i): Inline[] => [
+        ...(i ? [text(', ')] : []),
+        cov.id ? text(cov.id, { href: `#${cov.id}` }) : text(cov.title || 'AC'),
+      ])
+      : [text(['accepted', 'implemented', 'verified'].includes(r.status.toLowerCase()) ? m['traceMatrix.uncovered'] : m['traceMatrix.none'], { italic: true })];
+    const evFacts: Inline[][] = [
+      r.evidence.passing > 0 ? [statusOf(`${r.evidence.passing} ${term(m, 'evidenceResult', 'pass')}`, 'pass')] : [],
+      r.evidence.failing > 0 ? [statusOf(`${r.evidence.failing} ${term(m, 'evidenceResult', 'fail')}`, 'fail')] : [],
+      r.evidence.outdated > 0 ? [text(`${r.evidence.outdated} ${m['traceMatrix.outdated']}`)] : [],
+      r.unsupportedVerified ? [text(m['traceMatrix.unsupported'], { italic: true })] : [],
+    ].filter((f) => f.length > 0);
+    const evCell: Inline[] = evFacts.length ? joinFacts(evFacts) : [text(m['traceMatrix.none'], { italic: true })];
+    const signCell: Inline[] = r.acceptance.accepted ? [statusOf(m['traceMatrix.accepted'], 'pass')] : [text('—')];
+    return [
+      idCell,
+      [text(r.title)],
+      [statusOf(term(m, 'requirementStatus', r.status), r.status)],
+      covCell,
+      evCell,
+      signCell,
+    ];
+  });
+  return [{ kind: 'panel', type: 'card', title, blocks: [counts, { kind: 'table', header: true, rows: [head, ...rows] }, ...c.body()] }];
+}
+
+function dependencyGraphBlocks(c: ContainerCall): Block[] {
+  const { m } = c.b;
+  const { today, opts } = computedSourceOf(c);
+  const raw = c.b.parsed.env.source ?? c.meta.source ?? '';
+  const { edges, cycleCount } = dependencyGraphEdges(raw, c.meta.attrs.values.root, today, opts);
+  const title = c.title || m['depGraph.label'];
+  if (!edges.length) {
+    return [{ kind: 'panel', type: 'card', title, blocks: [paragraph([text(m['depGraph.empty'], { italic: true })]), ...c.body()] }];
+  }
+  const items: ListItem[] = edges.map((e) => ({
+    blocks: [paragraph([
+      text(e.from, { href: `#${e.from}` }),
+      text(' — '),
+      text(e.type, { code: true }),
+      text(' → '),
+      text(e.to, { href: `#${e.to}` }),
+    ])],
+  }));
+  const cycles = cycleCount > 0 ? [paragraph([text(label(m, 'depGraph.cycles', { count: cycleCount }), { italic: true })])] : [];
+  return [{ kind: 'panel', type: 'card', title, blocks: [{ kind: 'list', ordered: false, items }, ...cycles, ...c.body()] }];
+}
+
+function docHealthBlocks(c: ContainerCall): Block[] {
+  const { m } = c.b;
+  const { today, opts } = computedSourceOf(c);
+  const raw = c.b.parsed.env.source ?? c.meta.source ?? '';
+  const h = computeDocHealth(raw, today, opts);
+  const title = c.title || m['docHealth.label'];
+  const row = (name: string, count: number, sub?: string): Inline[][] => [
+    [text(name)],
+    [text(String(count), { bold: true }), ...(sub ? [text(` (${sub})`)] : [])],
+  ];
+  const rows: Inline[][][] = [
+    [[text(m['docHealth.label'])], [text(m['column.status'])]],
+    row(m['docHealth.tasks'], h.openTasks, h.overdueTasks > 0 ? label(m, 'docHealth.overdue', { count: h.overdueTasks }) : undefined),
+    row(m['docHealth.questions'], h.openQuestions),
+    row(m['docHealth.assumptions'], h.unvalidatedAssumptions),
+    row(m['docHealth.risks'], h.openRisks, h.highRisks > 0 ? label(m, 'docHealth.high', { count: h.highRisks }) : undefined),
+    row(m['docHealth.reviews'], h.openReviews, h.staleReviews > 0 ? label(m, 'docHealth.stale', { count: h.staleReviews }) : undefined),
+    ...(h.blockedGates > 0 ? [row(m['docHealth.blockedGates'], h.blockedGates)] : []),
+  ];
+  return [{ kind: 'panel', type: 'card', title, blocks: [{ kind: 'table', header: true, rows }, ...c.body()] }];
+}
+
+function alternativesBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  return tagPanel(c, 'card', m['alternatives.label'], [
+    factIf(values.decides, (v) => [text(label(m, 'alternatives.decides', { ids: idText(v) }))]),
+  ]);
+}
+
+function optionBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  const status = (values.status ?? 'considered').toLowerCase();
+  return tagPanel(c, 'decision', m['option.label'], [
+    [statusOf(term(m, 'optionStatus', status), status)],
+    factIf(values.effort, (e) => [text(label(m, 'option.effort', { effort: term(m, 'effort', e.toLowerCase()) }))]),
+    factIf(values.owner, (o) => [text(o)]),
+  ]);
+}
+
+function schemaBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  const format = (values.format ?? 'json').toUpperCase();
+  return tagPanel(c, 'api', m['schema.label'], [
+    [text(format, { code: true })],
+    factIf(values.version, (v) => [text(`v${v}`)]),
+  ]);
+}
+
+function milestoneBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  const status = (values.status ?? 'planned').toLowerCase();
+  return tagPanel(c, 'card', m['milestone.label'], [
+    [statusOf(term(m, 'milestoneStatus', status), status)],
+    factIf(values.target, (d) => [text(label(m, 'milestone.target', { date: d }))]),
+    factIf(values.owner, (o) => [text(o)]),
+    dependsFacts(c),
+  ]);
+}
+
+function gateBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  const status = (values.status ?? 'open').toLowerCase();
+  return tagPanel(c, 'card', m['gate.label'], [
+    factIf(values.kind, (k) => [text(k, { code: true })]),
+    [statusOf(term(m, 'gateStatus', status), status)],
+    factIf(values.owner, (o) => [text(o)]),
+    dependsFacts(c),
+  ]);
+}
+
+function incidentBlocks(c: ContainerCall): Block[] {
+  const { values } = c.meta.attrs;
+  const { m } = c.b;
+  const sev = values.severity?.toLowerCase();
+  const status = (values.status ?? 'active').toLowerCase();
+  return tagPanel(c, 'risk', m['incident.label'], [
+    sev ? [statusOf(sev.toUpperCase(), sev)] : [],
+    [statusOf(term(m, 'incidentStatus', status), status)],
+    factIf(values.commander, (v) => [text(label(m, 'incident.commander', { name: v }))]),
+    factIf(values.detected, (v) => [text(label(m, 'incident.detected', { time: v }))]),
+    factIf(values.mitigated, (v) => [text(label(m, 'incident.mitigated', { time: v }))]),
+    factIf(values.resolved, (v) => [text(label(m, 'incident.resolved', { time: v }))]),
+  ]);
 }
 
 /** `:::include`: the included blocks (spliced in by markdownItInclude.ts), or a note and the fallback body. */
@@ -705,19 +887,19 @@ const CONTAINERS = new Map<string, (c: ContainerCall) => Block[]>([
   ['deprecated', deprecated],
   ['api', api],
   ['risk-matrix', riskMatrixBlocks],
-  ['trace-matrix', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['traceMatrix.label'], blocks: c.body() }]],
-  ['dependency-graph', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['depGraph.label'], blocks: c.body() }]],
-  ['doc-health', (c) => [{ kind: 'panel', type: 'card', title: c.title || c.messages['docHealth.label'], blocks: c.body() }]],
-  ['alternatives', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['alternatives.label'], c.title), blocks: c.body() }]],
-  ['option', (c) => [{ kind: 'panel', type: 'decision', title: withTitle(c.messages['option.label'], c.title), blocks: c.body() }]],
+  ['trace-matrix', traceMatrixBlocks],
+  ['dependency-graph', dependencyGraphBlocks],
+  ['doc-health', docHealthBlocks],
+  ['alternatives', alternativesBlocks],
+  ['option', optionBlocks],
   ['compare', titled],
   ['before', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['compare.before'], c.meta.attrs.values.label || c.title), blocks: c.body() }]],
   ['after', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['compare.after'], c.meta.attrs.values.label || c.title), blocks: c.body() }]],
   ['metrics', titled],
-  ['schema', (c) => [{ kind: 'panel', type: 'api', title: withTitle(c.messages['schema.label'], c.title), blocks: c.body() }]],
-  ['milestone', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['milestone.label'], c.title), blocks: c.body() }]],
-  ['gate', (c) => [{ kind: 'panel', type: 'card', title: withTitle(c.messages['gate.label'], c.title), blocks: c.body() }]],
-  ['incident', (c) => [{ kind: 'panel', type: 'risk', title: withTitle(c.messages['incident.label'], c.title), blocks: c.body() }]],
+  ['schema', schemaBlocks],
+  ['milestone', milestoneBlocks],
+  ['gate', gateBlocks],
+  ['incident', incidentBlocks],
   ['include', include],
   ['figure', figure],
   ['quote', quote],
@@ -750,7 +932,11 @@ const SPAN_STYLES = new Map<string, Marks>([['italic', { italic: true }], ['unde
 
 /** `[text]{color=red weight=bold}`: the styles a page can keep (colours, weight, style, monospace); size, border and alignment are dropped. */
 function spanMarks(values: Record<string, string>): Marks {
-  const marks: Marks = { ...SPAN_STYLES.get(values.style ?? '') };
+  const marks: Marks = {};
+  for (const word of (values.style ?? '').trim().split(/\s+/)) {
+    const styleMark = SPAN_STYLES.get(word);
+    if (styleMark) Object.assign(marks, styleMark);
+  }
   if (values.weight === 'bold') marks.bold = true;
   if (values.font === 'mono') marks.code = true;
   if (exportColor(values.color)) marks.color = values.color.trim();
@@ -874,7 +1060,24 @@ const DIRECTIVES = new Map<string, DirectiveExport>([
   ['progress', (d, b, marks) => [text(progressText(d, b.m), marks)]],
   ['metric', metric],
   ['since', (d, b, marks) => [text(label(b.m, 'tag.since', { version: d.content.trim() }), marks)]],
-  ['file', (d, _b, marks) => [text(d.content.trim(), { ...marks, code: true })]],
+  ['depends', (d, b, marks) => {
+    const [before, after] = b.m['tag.dependsOn'].split('{ids}');
+    const ids = idList(d.content).flatMap((rawId, i): Inline[] => {
+      const other = splitIdRef(rawId);
+      const ambiguous = !other.path && (envBlockIds(b.parsed.env).get(rawId)?.count ?? 0) > 1;
+      const href = other.path ? idHref(other) : ambiguous ? undefined : `#${rawId}`;
+      return [...(i ? [text(', ', marks)] : []), text(rawId, { ...marks, ...(href ? { href } : {}) })];
+    });
+    return [...(before ? [text(before, marks)] : []), ...ids, ...(after ? [text(after, marks)] : [])];
+  }],
+  ['file', (d, _b, marks) => {
+    const raw = d.content.trim();
+    const fm = /^(.*?):(\d+(?:-\d+)?)$/.exec(raw);
+    const path = fm ? fm[1] : raw;
+    const line = fm ? `#L${fm[2].replace('-', '-L')}` : '';
+    const safe = quoteCite(path);
+    return [text(raw, { ...marks, code: true, ...(safe ? { href: `${safe}${line}` } : {}) })];
+  }],
   ['http', (d, _b, marks) => [text(d.content.trim(), { ...marks, code: true, bold: true })]],
   ['sparkline', (d, _b, marks) => {
     const nums = d.content.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n));
@@ -907,7 +1110,10 @@ function metric(d: DirectiveMeta, b: TreeBuilder, marks: Marks): Inline[] {
   const { values } = d;
   const trend = values.trend?.toLowerCase() ?? (values.delta?.trim().startsWith('-') ? 'down' : 'up');
   const delta = values.delta ? [TREND_ARROWS.get(trend), values.delta] : [];
-  const rest = [values.label, ...delta].filter(Boolean).join(' ');
+  const target = values.target ? [label(b.m, 'metric.target', { target: values.target })] : [];
+  const nums = values.series ? values.series.split(/[,\s]+/).map((s) => Number.parseFloat(s.trim())).filter((n) => Number.isFinite(n)) : [];
+  const series = nums.length >= 2 ? [`(${nums[0]} → ${nums.at(-1)})`] : [];
+  const rest = [values.label, ...delta, ...target, ...series].filter(Boolean).join(' ');
   return [text(b.plain(d.content), { ...marks, bold: true }), ...(rest ? [text(` ${rest}`, marks)] : [])];
 }
 
