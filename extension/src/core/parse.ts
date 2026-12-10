@@ -570,11 +570,13 @@ function numberFigures(blocks: Block[], bodyStart: number): Figure[] {
   return blocks.flatMap((b) => b.figures).map((f) => ({ ...counter.next(f.kind), ...(f.id ? { id: f.id } : {}), line: f.line + bodyStart }));
 }
 
+const cmpAlpha = (a: string, b: string) => a.localeCompare(b);
+
 const labelsOf = (state: Pick<State, 'blocks' | 'trailing'>): string[] =>
-  [...new Set([...state.blocks.flatMap((b) => b.definitions), ...state.trailing].map((d) => d.label))].sort();
+  [...new Set([...state.blocks.flatMap((b) => b.definitions), ...state.trailing].map((d) => d.label))].sort(cmpAlpha);
 
 const noteLabelsOf = (state: Pick<State, 'blocks'>): string[] =>
-  [...new Set(state.blocks.flatMap((b) => b.notes.map((n) => n.label)))].sort();
+  [...new Set(state.blocks.flatMap((b) => b.notes.map((n) => n.label)))].sort(cmpAlpha);
 
 function isSameDocument(oldLines: readonly string[], newLines: readonly string[], shared: number): boolean {
   if (shared <= 0) return false;

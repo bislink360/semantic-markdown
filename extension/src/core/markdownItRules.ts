@@ -14,6 +14,7 @@ import { typographyOf } from './typography';
 import type { IncludeResult, IncludeScope } from './include';
 import type { SmdContext } from './markdownItSetup';
 import type { Env, Heading } from './render';
+import { codeFenceOpen } from './util';
 import { shownValues, substituteLine, variableAt, lookupVariable, type Variables } from './variables';
 
 export { HEADING_ATTRS, slugify } from './sections';
@@ -122,9 +123,9 @@ function closesContainer(state: StateBlock, l: number, text: string, scan: Conta
   }
   // Indented code, and the lines of display math, are opaque.
   if (state.sCount[l] - state.blkIndent >= 4 || l <= scan.mathEnd) return null;
-  const fence = /^(`{3,}|~{3,})(.*)$/.exec(text);
-  if (fence && (fence[1][0] !== '`' || !fence[2].includes('`'))) {
-    scan.fence = fence[1];
+  const fence = codeFenceOpen(text);
+  if (fence && !fence.indent) {
+    scan.fence = fence.marker;
     return null;
   }
   if (opensDisplayMath(state, l, text, scan)) return null;

@@ -59,13 +59,19 @@ export function own<T>(table: Readonly<Record<string, T>>, key: string): T | und
  * cannot contain backticks per CommonMark §4.5). Leading tabs expand to 4 columns and do not open a fence.
  */
 export function codeFenceOpen(line: string): { indent: string; marker: string; char: string; len: number; info: string } | null {
-  const m = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-  if (!m) return null;
-  const marker = m[2]!;
-  const char = marker[0]!;
-  const info = m[3]!;
+  let i = 0;
+  const n = line.length;
+  while (i < n && i < 4 && line[i] === ' ') i++;
+  if (i >= 4 || i >= n) return null;
+  const char = line[i]!;
+  if (char !== '`' && char !== '~') return null;
+  const start = i;
+  while (i < n && line[i] === char) i++;
+  const len = i - start;
+  if (len < 3) return null;
+  const info = line.slice(i).replace(/\r$/, '');
   if (char === '`' && info.includes('`')) return null;
-  return { indent: m[1]!, marker, char, len: marker.length, info };
+  return { indent: line.slice(0, start), marker: line.slice(start, i), char, len, info };
 }
 
 /** Whether `line` closes a fenced code block opened with `minLen` copies of `char` (0–3 leading spaces, no trailing text). */
@@ -91,9 +97,17 @@ export function splitKbdKeys(raw: string): string[] {
   if (trimmed === '+') return ['+'];
   const parts = trimmed.split('+').map((p) => p.trim());
   const keys: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    if (parts[i]) keys.push(parts[i]!);
-    else if (i + 1 < parts.length && parts[i + 1] === '') { keys.push('+'); i++; }
+  let idx = 0;
+  while (idx < parts.length) {
+    if (parts[idx]) {
+      keys.push(parts[idx]!);
+      idx++;
+    } else if (idx + 1 < parts.length && parts[idx + 1] === '') {
+      keys.push('+');
+      idx += 2;
+    } else {
+      idx++;
+    }
   }
   return keys.length ? keys : [trimmed];
 }
@@ -114,5 +128,5 @@ export function splitFileRef(raw: string): { path: string; line: string } {
 /** Whether `raw` contains at least two comma- or whitespace-separated finite numbers (`:sparkline`, `series=`). */
 export function isSparklineSeries(raw: string): boolean {
   const parts = raw.trim().split(/[,\s]+/).filter(Boolean);
-  return parts.length >= 2 && parts.every((p) => /^-?(?:\d+\.?\d*|\.\d+)$/.test(p) && Number.isFinite(Number(p)));
+  return parts.length >= 2 && parts.every((p) => /^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(p) && Number.isFinite(Number(p)));
 }

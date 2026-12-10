@@ -57,7 +57,7 @@ export function tagBlocks(text: string): TagBlock[] {
 
 /** Whether the document may hold anything this module reads, without scanning it. */
 export const mayHoldTags = (text: string): boolean =>
-  /:{3,}\s*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation|alternatives|option|milestone|gate|incident)\b|:depends\[/i.test(text);
+  /:::[ \t]*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation|alternatives|option|milestone|gate|incident)\b|:depends\[/i.test(text);
 
 function scan(text: string): TagBlock[] {
   const lines = text.split(/\r?\n/);

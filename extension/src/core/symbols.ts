@@ -5,7 +5,7 @@ import { aliasedHeading } from './headingAliases';
 import { anchorLine } from './links';
 import { htmlCommentLines, parseSmd } from './parse';
 import type { Heading } from './render';
-import { closesFenceLine, own } from './util';
+import { closesFenceLine, codeFenceOpen, own } from './util';
 
 /** Something worth jumping to from anywhere in a workspace. */
 export interface SmdSymbol {
@@ -187,9 +187,9 @@ export interface EmbedPreview {
 
 /** For a code fence opening line with `file="…"`, the embedded code (at most `maxLines` lines). */
 export function embedPreview(line: string, readFile: ((path: string) => string | undefined) | undefined, maxLines = 30): EmbedPreview | undefined {
-  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-  if (!open || (open[1][0] === '`' && open[2].includes('`'))) return undefined;
-  const info = parseFenceInfo(open[2]);
+  const open = codeFenceOpen(line);
+  if (!open) return undefined;
+  const info = parseFenceInfo(open.info);
   if (!info.file) return undefined;
   const preview: EmbedPreview = { file: info.file, lang: info.lang, lines: info.lines, truncated: false };
   const source = readFile?.(info.file);

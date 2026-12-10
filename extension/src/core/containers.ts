@@ -21,7 +21,7 @@ export const isKnownContainer = (name: string): boolean => Object.hasOwn(CONTAIN
 /** An unknown container's title, which it keeps when it degrades (spec §3); empty for known containers. */
 export const unknownContainerTitle = (name: string, title: string): string => (isKnownContainer(name) ? '' : title);
 
-export const CONTAINER_OPEN = /^( {0,3})(:{3,})\s*([a-zA-Z][\w-]*)(.*)$/;
+export const CONTAINER_OPEN = /^( {0,3})(:{3,})[ \t]*([a-zA-Z][\w-]*)((?:[^\w-\r\n][^\r\n]*)?)$/;
 export const CONTAINER_CLOSE = /^( {0,3})(:{3,})[ \t\r]*$/;
 
 /**
@@ -85,10 +85,12 @@ export function closesDisplayMath(text: string, maxIndent = Infinity): boolean {
 export function displayMath(lines: readonly string[], isCode?: (line: number) => boolean): (line: number) => boolean {
   const mathLines = new Set<number>();
   let fence: { char: string; len: number } | null = null;
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  while (i < lines.length) {
     const raw = lines[i]!;
     if (fence) {
       if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
+      i++;
       continue;
     }
     const canOpen = isCode ? !isCode(i) && /^[ \t]*\$\$/.test(raw) : /^ {0,3}\$\$/.test(raw);
@@ -96,6 +98,7 @@ export function displayMath(lines: readonly string[], isCode?: (line: number) =>
       const opener = displayMathOpener(raw.trimStart());
       if (opener === 'line') {
         mathLines.add(i);
+        i++;
         continue;
       }
       if (opener === 'block') {
@@ -106,13 +109,14 @@ export function displayMath(lines: readonly string[], isCode?: (line: number) =>
         }
         if (close >= 0) {
           for (let l = i; l <= close; l++) mathLines.add(l);
-          i = close;
+          i = close + 1;
           continue;
         }
       }
     }
     const open = codeFenceOpen(raw);
     if (open) fence = { char: open.char, len: open.len };
+    i++;
   }
   return (line) => mathLines.has(line);
 }

@@ -47,7 +47,7 @@ export { REVIEW_CONTAINERS } from './reviewKinds';
 const RESPONSE_CONTAINERS: readonly string[] = [...REVIEW_CONTAINERS, 'evidence'];
 
 const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(.*)$/;
-const HEADING = /^ {0,3}#{1,6}\s+(.*)$/;
+const HEADING = /^ {0,3}#{1,6}[ \t]+((?:[^\s\r\n][^\r\n]*)?)$/;
 
 /** The revision of a text: the first 12 hex digits of its SHA-256 (as `revisionOf` for documents). */
 export function revisionOfText(text: string): string {

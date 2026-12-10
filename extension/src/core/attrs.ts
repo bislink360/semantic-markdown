@@ -243,12 +243,15 @@ export function htmlAttrs(attrs: Attrs, baseClasses: string[], style: string): s
 export function findIdDefinitionColumn(raw: string, id: string): number | undefined {
   const masked = maskCodeSpans(raw);
   const spans: Array<[number, number]> = [];
-  for (let i = 0; i < masked.length; i++) {
-    if (masked[i] !== '{') continue;
-    const close = findAttrsEnd(raw, i);
-    if (close > i) {
-      spans.push([i, close]);
-      i = close;
+  let idx = 0;
+  while (idx < masked.length) {
+    if (masked[idx] !== '{') { idx++; continue; }
+    const close = findAttrsEnd(raw, idx);
+    if (close > idx) {
+      spans.push([idx, close]);
+      idx = close + 1;
+    } else {
+      idx++;
     }
   }
   const opener = /^ {0,3}:{3,}\s*[A-Za-z][\w-]*\{/.exec(masked);

@@ -15,7 +15,7 @@ export type TaskScanLine =
   | { kind: 'heading'; line: number; text: string }
   | { kind: 'task'; line: number; mark: string; body: string; id?: string };
 
-const HEADING_OPEN = /^ {0,3}#{1,6}\s+(.*)$/;
+const HEADING_OPEN = /^ {0,3}#{1,6}[ \t]+((?:[^\s\r\n][^\r\n]*)?)$/;
 /** A task-shaped line: the number of an ordered item, the mark and the text. */
 const TASK = /^\s*(?:[-*+]|(\d+)[.)])\s+\[([ xX])\]\s+(.*)$/;
 /** Four columns of indentation, or a tab: a task-shaped line there may be code or continue a paragraph. */

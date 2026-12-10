@@ -81,7 +81,7 @@ function extractFirstH1(body: string): { title?: string; body: string } {
     }
     const open = codeFenceOpen(raw);
     if (open) { fence = { char: open.char, len: open.len }; continue; }
-    const m = /^ {0,3}#\s+(.+)$/.exec(raw);
+    const m = /^ {0,3}#[ \t]+(\S[^\r\n]*)$/.exec(raw);
     if (m) {
       const title = stripTrailingHashes(m[1]!).trim();
       lines.splice(i, 1);
