@@ -2,7 +2,7 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "f6e8fc51c10d5e98425ed2c619c55fbfa7a8d69c",
+  "commit": "16aa8b28d2597ab318be52ae6f86759379fc6185",
   "dirty": false,
   "cli": "smd 8.0.0 (Semantic Markdown spec v2)"
  },
