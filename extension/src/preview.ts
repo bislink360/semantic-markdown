@@ -1,10 +1,12 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { renderSemanticGraphView, renderSmd, type RenderOptions } from './core';
+import { renderSmd, type RenderOptions } from './core';
+import { renderSemanticGraphView } from './core/graphVisualizer';
 import { blockActiveContent } from './core/activeContent';
 import { escapeHtml } from './core/attrs';
 import { hasIncludes } from './core/include';
 import { readerFor } from './files';
+import { tryLoadVisualWeights } from './services/adaptiveGraphStore';
 import { PreviewSync, readPosition } from './previewSync';
 import { openLink, revealLine, toggleTask } from './webviewActions';
 import { webviewShell } from './webviewShell';
@@ -198,8 +200,12 @@ class Preview {
   private renderGraph(text: string) {
     const readFile = readerFor(this.document);
     const file = path.basename(this.document.fileName);
+    const edgeWeights = this.document.uri.scheme === 'file'
+      ? tryLoadVisualWeights(this.document.uri.fsPath, text)
+      : undefined;
     return renderSemanticGraphView(text, {
       file,
+      edgeWeights: edgeWeights && edgeWeights.size > 0 ? edgeWeights : undefined,
       readDocument: readFile
         ? (targetPath) => {
             const content = readFile(targetPath);
@@ -271,39 +277,39 @@ class Preview {
     const base = webview.asWebviewUri(vscode.Uri.file(path.dirname(this.document.uri.fsPath))).toString().replace(/\/$/, '');
     const text = this.document.getText();
     const graph = this.renderGraph(text);
-    if (this.panelKind === 'graph') {
+    if (this.panelKind === 'preview') {
+      const result = renderSmd(text, renderOptions(this.document));
+      const isGraphStart = this.initialTab === 'graph';
+      const viewBar =
+        `<div class="smd-preview-viewbar smd-u-no-print" role="tablist" aria-label="Preview views">` +
+          `<button type="button" role="tab" id="smd-view-tab-preview" class="smd-preview-viewtab" data-view-tab="preview" aria-controls="smd-root" aria-selected="${String(!isGraphStart)}" tabindex="${isGraphStart ? '-1' : '0'}">Preview</button>` +
+          `<button type="button" role="tab" id="smd-view-tab-graph" class="smd-preview-viewtab" data-view-tab="graph" aria-controls="smd-graph-root" aria-selected="${String(isGraphStart)}" tabindex="${isGraphStart ? '0' : '-1'}">Graph <span id="smd-view-graph-count" class="smd-preview-viewcount">${graph.stats.nodes}·${graph.stats.edges}</span></button>` +
+        `</div>`;
+      const body =
+        `${viewBar}` +
+        `<main id="smd-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-preview"${isGraphStart ? ' hidden' : ''} data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${blockActiveContent(result.html)}</main>` +
+        `<section id="smd-graph-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-graph"${isGraphStart ? '' : ' hidden'}>${graph.html}</section>`;
       return webviewShell({
         cspSource: webview.cspSource,
-        lang: graph.lang,
-        htmlAttributes: { 'data-smd-theme-pref': themePreference({ theme: graph.theme }) },
+        lang: result.lang ?? 'en',
+        htmlAttributes: { 'data-smd-theme-pref': themePreference(result.frontMatter) },
         baseHref: `${base}/`,
-        styles: [media('smd.css')],
+        styles: [media('vendor', 'katex', 'katex.min.css'), media('smd.css')],
         bodyClass: 'smd-body',
-        body: `<main id="smd-root" data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${graph.html}</main>`,
-        scripts: [media('runtime.js')],
+        bodyAttributes: isGraphStart ? { 'data-smd-initial-tab': 'graph' } : undefined,
+        body,
+        scripts: [media('vendor', 'mermaid.min.js'), media('runtime.js')],
       });
     }
-    const result = renderSmd(text, renderOptions(this.document));
-    const isGraphStart = this.initialTab === 'graph';
-    const viewBar =
-      `<div class="smd-preview-viewbar smd-u-no-print" role="tablist" aria-label="Preview views">` +
-        `<button type="button" role="tab" id="smd-view-tab-preview" class="smd-preview-viewtab" data-view-tab="preview" aria-controls="smd-root" aria-selected="${String(!isGraphStart)}" tabindex="${isGraphStart ? '-1' : '0'}">Preview</button>` +
-        `<button type="button" role="tab" id="smd-view-tab-graph" class="smd-preview-viewtab" data-view-tab="graph" aria-controls="smd-graph-root" aria-selected="${String(isGraphStart)}" tabindex="${isGraphStart ? '0' : '-1'}">Graph <span id="smd-view-graph-count" class="smd-preview-viewcount">${graph.stats.nodes}·${graph.stats.edges}</span></button>` +
-      `</div>`;
-    const body =
-      `${viewBar}` +
-      `<main id="smd-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-preview"${isGraphStart ? ' hidden' : ''} data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${blockActiveContent(result.html)}</main>` +
-      `<section id="smd-graph-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-graph"${isGraphStart ? '' : ' hidden'}>${graph.html}</section>`;
     return webviewShell({
       cspSource: webview.cspSource,
-      lang: result.lang ?? 'en',
-      htmlAttributes: { 'data-smd-theme-pref': themePreference(result.frontMatter) },
+      lang: graph.lang,
+      htmlAttributes: { 'data-smd-theme-pref': themePreference({ theme: graph.theme }) },
       baseHref: `${base}/`,
-      styles: [media('vendor', 'katex', 'katex.min.css'), media('smd.css')],
+      styles: [media('smd.css')],
       bodyClass: 'smd-body',
-      bodyAttributes: isGraphStart ? { 'data-smd-initial-tab': 'graph' } : undefined,
-      body,
-      scripts: [media('vendor', 'mermaid.min.js'), media('runtime.js')],
+      body: `<main id="smd-root" data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${graph.html}</main>`,
+      scripts: [media('runtime.js')],
     });
   }
 

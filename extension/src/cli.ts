@@ -24,6 +24,9 @@ import { loadTokenizer, TokenizerError, TOKENIZERS } from './tokenizer';
 import { EXPORT_HELP, runExport } from './exportCommand';
 import { type Args, parseArgs, reads } from './cliOptions';
 import { parseIncludedInstructions, parseLang, parseMaxTokens, parseProvenanceTarget, parseStaleAfter } from './cli/options';
+import {
+  GRAPH_HELP, runGraphFeedback, runGraphIndex, runGraphInit, runGraphInspect, runGraphQuery, runGraphSubcommand,
+} from './cli/graphCommand';
 import { CommandRegistry, type CliContext } from './cli/registry';
 import { fail, reportCrash, requireFile, write } from './cliIo';
 import { loadRuleConfig, readConfigFile, type LoadedConfig } from './config';
@@ -292,7 +295,8 @@ Agent skills:
         cursor    .cursor/rules/semantic-markdown.mdc (applies to **/*.smd)
         copilot   .github/instructions/semantic-markdown.instructions.md (applies to **/*.smd)
         agents    a semantic-markdown section in AGENTS.md (created, or replaced between its markers)
-`;
+
+${GRAPH_HELP}`;
 
 const SKILLS_USAGE = 'Usage: smd skills install [--dir <dir>] [--global] [--only reader|writer] [--target claude|cursor|copilot|agents]';
 
@@ -319,6 +323,7 @@ function metaCommand({ positional, flags, value, today, staleAfterDays }: CliCon
 }
 
 function initCommand({ positional, args, value, today }: CliContext): number {
+  if (args.flags.has('--graph')) return runGraphInit(args);
   if (args.values.has('--agent')) return initAgents(args);
   const file = positional[0];
   if (!file) return fail('init needs a file name, e.g. smd init docs/plan.smd');
@@ -343,6 +348,9 @@ const COMMAND_REGISTRY = new CommandRegistry([
   {
     name: 'query',
     run: ({ positional, flags, value, args, today }) => {
+      if (flags.has('--graph') || args.values.has('--hops') || args.values.has('--top-k') || args.values.has('--min-weight')) {
+        return runGraphQuery(positional[0], args);
+      }
       const included = parseIncludedInstructions(args);
       if (included.kind === 'invalid') return fail(included.message);
       return query(positional[0], positional.slice(1), {
@@ -375,7 +383,18 @@ const COMMAND_REGISTRY = new CommandRegistry([
   { name: 'decisions', run: ({ positional, args }) => decisions(positional, args) },
   { name: 'report', run: ({ positional, args }) => report(positional, args) },
   { name: 'issues', run: ({ positional, args }) => issues(positional, args) },
-  { name: 'index', run: ({ positional, flags, value, today }) => index(positional, value('-o'), flags.has('--compact'), today) },
+  {
+    name: 'index',
+    run: ({ positional, flags, value, args, today }) => {
+      if (flags.has('--graph') || flags.has('--force') || flags.has('--reset-weights')) {
+        return runGraphIndex(args);
+      }
+      return index(positional, value('-o'), flags.has('--compact'), today);
+    },
+  },
+  { name: 'graph', run: ({ args }) => runGraphSubcommand(args) },
+  { name: 'feedback', run: ({ args }) => runGraphFeedback(args) },
+  { name: 'inspect', run: ({ positional, args }) => runGraphInspect(positional[0], args) },
   { name: 'validate', run: ({ positional, args, today, staleAfterDays }) => validate(positional.length ? positional : ['.'], args, today, staleAfterDays) },
   { name: 'fmt', run: ({ positional, flags }) => fmt(positional.length ? positional : ['.'], flags.has('--check'), flags.has('--stdout')) },
   { name: 'merge', run: ({ positional, args }) => runMerge(positional, args) },

@@ -87,8 +87,3 @@ export { diffSmd } from './diff';
 export type { DiffOptions, DiffResult, FrontMatterChange, SectionChange } from './diff';
 export { remarkSmd, rehypeSmd, renderSmdFile } from './unified';
 export type { SmdPluginOptions, SmdFileData, SmdVFile, SmdTree, SmdNode } from './unified';
-export { buildSemanticGraphModel, renderSemanticGraphView } from './graphVisualizer';
-export type {
-  VisualNodeCategory, VisualEdgeFamily, VisualGraphNode, VisualGraphEdge,
-  SemanticGraphStats, SemanticGraphModel, SemanticGraphViewOptions, SemanticGraphViewResult,
-} from './graphVisualizer';
