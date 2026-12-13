@@ -1,6 +1,7 @@
 // Tests for the release workflow's scripts (extension/scripts/release).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -140,6 +141,20 @@ test('the MkDocs plugin has the extension version', () => {
   const root = join(__dirname, '..', '..');
   const python = pyprojectVersion(readFileSync(join(root, 'integrations', 'mkdocs', 'pyproject.toml'), 'utf8'));
   assert.equal(python, JSON.parse(readFileSync(join(root, 'extension', 'package.json'), 'utf8')).version);
+});
+
+test('committed CLI and MkDocs bridge bundles report the extension version', () => {
+  const root = join(__dirname, '..', '..');
+  const version = JSON.parse(readFileSync(join(root, 'extension', 'package.json'), 'utf8')).version;
+  const cli = spawnSync(process.execPath, [join(root, 'skills', 'semantic-markdown-reader', 'scripts', 'smd.cjs'), '--version'], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.ok(cli.stdout.trim().startsWith(`smd ${version} `), `skills/semantic-markdown-reader/scripts/smd.cjs reported "${cli.stdout.trim()}", expected smd ${version}`);
+  const bridge = spawnSync(process.execPath, [join(root, 'integrations', 'mkdocs', 'mkdocs_semantic_markdown', 'bridge.cjs')], {
+    input: `${JSON.stringify({ id: 1, method: 'hello' })}\n`,
+    encoding: 'utf8',
+  });
+  assert.equal(bridge.status, 0, bridge.stderr);
+  assert.equal(JSON.parse(bridge.stdout.trim()).result.version, version, 'integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs version mismatch');
 });
 
 test('the Claude Code plugin and the MCP registry entry have the extension version', () => {

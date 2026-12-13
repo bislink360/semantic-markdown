@@ -17,7 +17,7 @@
 // Your current checkout is never modified.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -92,14 +92,31 @@ if (flag('--no-bump')) {
 } else {
   act(`bump ${RELEASE} to ${version} (commit "chore(release): start ${version}") and push`, () => {
     const wt = mkdtempSync(join(tmpdir(), 'smd-plan-'));
+    const rootModules = join(ROOT, 'extension', 'node_modules');
+    const wtModules = join(wt, 'extension', 'node_modules');
+    let linkedModules = false;
+    const unlinkModules = () => {
+      if (!linkedModules) return;
+      linkedModules = false;
+      try { if (process.platform === 'win32') rmdirSync(wtModules); else unlinkSync(wtModules); } catch { /* already gone */ }
+    };
     try {
       git(['worktree', 'add', '--quiet', '-B', `plan-tmp-${version}`, wt, `origin/${RELEASE}`]);
+      if (existsSync(rootModules)) {
+        symlinkSync(rootModules, wtModules, 'junction');
+        linkedModules = true;
+      } else {
+        const ci = spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: join(wt, 'extension'), encoding: 'utf8', shell: process.platform === 'win32' }); // NOSONAR(javascript:S4036): the maintainer's npm on their PATH, local tool
+        if (ci.status !== 0) throw new Error(ci.stderr || ci.stdout);
+      }
       const r = spawnSync(process.execPath, [bumpScript, version], { cwd: wt, encoding: 'utf8' });
       if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+      unlinkModules();
       git(['add', '-A'], wt);
       git(['commit', '--quiet', '-m', `chore(release): start ${version}`, '-m', `Open ${RELEASE}: bump the extension, npm package and lockfile to ${version} and add the ${version} CHANGELOG heading. Feature PRs into ${RELEASE} add their entries under it.`], wt);
       git(['push', '--quiet', 'origin', `HEAD:refs/heads/${RELEASE}`], wt);
     } finally {
+      unlinkModules();
       tryGit(['worktree', 'remove', '--force', wt]);
       tryGit(['worktree', 'prune']);
       tryGit(['branch', '-D', `plan-tmp-${version}`]);
