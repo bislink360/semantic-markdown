@@ -1,9 +1,10 @@
 import MarkdownIt from 'markdown-it';
-import hljs from 'highlight.js/lib/common';
 import { EN, type Messages } from './i18n';
 import { addTableRules, applySmd, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
 import type { FigureEnv, VariableEnv } from './markdownItRules';
 import { specEnv, type SpecEnv } from './specVersion';
+import type { Heading } from './sections';
+export type { Heading } from './sections';
 
 /**
  * Leaf markdown-it factory and shared render types, kept free of `riskHtml` and `review`
@@ -37,16 +38,6 @@ export interface RenderOptions {
   file?: string;
 }
 
-export interface Heading {
-  level: number;
-  text: string;
-  slug: string;
-  /** Zero-based line in the full .smd file. */
-  line: number;
-  /** `agent=skip` from a heading attribute list: the section is omitted from agent views. */
-  agent?: string;
-}
-
 export type ResolvedOptions = Required<Omit<RenderOptions, 'readFile' | 'lang' | 'spec' | 'file'>> & Pick<RenderOptions, 'readFile' | 'file'>;
 
 export interface Env extends FigureEnv, VariableEnv, SpecEnv {
@@ -65,30 +56,6 @@ export interface Env extends FigureEnv, VariableEnv, SpecEnv {
 
 const ALL_SYNTAX = smdFeatures({ codeFrames: true, headingIds: true, sourceLines: true });
 
-const MAX_HLJS_CACHE = 256;
-const hljsCache = new Map<string, string>();
-
-export function highlightCode(code: string, lang: string): string {
-  if (!lang || !hljs.getLanguage(lang)) return '';
-  const key = `${lang}\0${code}`;
-  const cached = hljsCache.get(key);
-  if (cached !== undefined) {
-    hljsCache.delete(key);
-    hljsCache.set(key, cached);
-    return cached;
-  }
-  let out = '';
-  try {
-    out = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-  } catch { /* fall through to default escaping */ }
-  if (hljsCache.size >= MAX_HLJS_CACHE) {
-    const oldest = hljsCache.keys().next().value;
-    if (oldest !== undefined) hljsCache.delete(oldest);
-  }
-  hljsCache.set(key, out);
-  return out;
-}
-
 export function baseSmdContext(overrides: Partial<SmdContext> = {}): SmdContext {
   return {
     options: (env) => (env as Env | undefined)?.options ?? {},
@@ -105,12 +72,16 @@ export function baseSmdContext(overrides: Partial<SmdContext> = {}): SmdContext 
   };
 }
 
-export function createMarkdownItWithContext(options: RenderOptions = {}, context: SmdContext = baseSmdContext()): MarkdownIt {
+export function createMarkdownItWithContext(
+  options: RenderOptions = {},
+  context: SmdContext = baseSmdContext(),
+  highlight?: (code: string, lang: string) => string,
+): MarkdownIt {
   const md = new MarkdownIt({
     html: options.allowHtml ?? true,
     linkify: true,
     typographer: true,
-    highlight: highlightCode,
+    ...(highlight ? { highlight } : {}),
   });
   applySmd(md, ALL_SYNTAX, context);
   // Tables scroll on narrow previews, and their header cells head their columns.

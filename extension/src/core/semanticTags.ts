@@ -3,10 +3,11 @@ import {
 } from './containers';
 import { parseFrontMatter } from './frontmatter';
 import { ownSupersededId } from './idTarget';
+import { htmlCommentLines } from './parse';
 import { CONTAINERS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { scanTasks } from './taskLines';
-import { own } from './util';
+import { closesFenceLine, codeFenceOpen, own } from './util';
 import { dependsOnLine } from './codeSpans';
 
 /**
@@ -15,9 +16,10 @@ import { dependsOnLine } from './codeSpans';
  * here, so they agree on what a nested acceptance verifies, whether a question is answered and what supersedes what.
  */
 
-/** The semantic tags of phases 1 to 3, in the order their labels and counts are listed. */
+/** The semantic and domain tags counted in catalogs (`smd index`), in the order their labels and counts are listed. */
 export const SEMANTIC_TAGS: readonly string[] = [
   'requirement', 'constraint', 'acceptance', 'assumption', 'evidence', 'non-goals', 'example', 'limitation', 'deprecated',
+  'alternatives', 'option', 'schema', 'milestone', 'gate', 'incident',
 ];
 
 /** A container as written: its lines, id, title, attributes and the container it sits in. */
@@ -37,6 +39,7 @@ export interface TagBlock {
 export const SETTLED_REQUIREMENT: readonly string[] = ['accepted', 'implemented', 'verified'];
 /** Requirement states that unblock a task that depends on it. */
 const DONE_REQUIREMENT = new Set(['implemented', 'verified']);
+const READY_GATE = new Set(['ready', 'waived']);
 /** The question attributes of the lifecycle: a question with none of them reads as before. */
 const QUESTION_LIFECYCLE = ['status', 'owner', 'due', 'between', 'reason'];
 
@@ -54,25 +57,27 @@ export function tagBlocks(text: string): TagBlock[] {
 
 /** Whether the document may hold anything this module reads, without scanning it. */
 export const mayHoldTags = (text: string): boolean =>
-  /:{3,}\s*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation)\b|:depends\[/i.test(text);
+  /:::[ \t]*(?:requirement|constraint|acceptance|assumption|evidence|question|decision|comment|non-goals|limitation|alternatives|option|milestone|gate|incident)\b|:depends\[/i.test(text);
 
 function scan(text: string): TagBlock[] {
   const lines = text.split(/\r?\n/);
   const fm = parseFrontMatter(text);
   const spec: SpecVersion = specVersion(fm.data);
   const inMath = displayMath(lines);
+  const comments = htmlCommentLines(text);
+  const inComment = (line: number) => comments.some(([a, b]) => line >= a && line < b);
   const blocks: TagBlock[] = [];
   const open: Array<{ block: TagBlock; colons: number }> = [];
   let fence: { char: string; len: number } | null = null;
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
     const line = lines[i];
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
-      if (mark && mark[1][0] === fence.char && mark[1].length >= fence.len && !line.slice(mark[0].length).trim()) fence = null;
+      if (closesFenceLine(line, fence.char, fence.len)) fence = null;
       continue;
     }
-    if (mark) { fence = { char: mark[1][0], len: mark[1].length }; continue; }
-    if (inMath(i)) continue;
+    const fenceOpen = codeFenceOpen(line);
+    if (fenceOpen) { fence = { char: fenceOpen.char, len: fenceOpen.len }; continue; }
+    if (inMath(i) || inComment(i)) continue;
     if (CONTAINER_CLOSE.test(line)) {
       const done = closeContainers(open, closerColons(line), spec, (o) => o.colons);
       done.forEach((o, k) => { o.block.endLine = k === done.length - 1 ? i : i - 1; });
@@ -95,7 +100,7 @@ function scan(text: string): TagBlock[] {
 
 /** An attribute's value: as written, else the spec's default for the tag (`status=proposed` on a requirement). */
 export function tagValue(block: TagBlock, key: string): string | undefined {
-  return block.values[key] ?? own(CONTAINERS[block.name]?.defaults ?? {}, key);
+  return own(block.values, key) ?? own(own(CONTAINERS, block.name)?.defaults ?? {}, key);
 }
 
 export const listed = (block: TagBlock, key: string): string[] => (block.values[key] === undefined ? [] : idList(block.values[key]));
@@ -211,17 +216,19 @@ export function blockers(ids: readonly string[], text: string): string[] {
     const block = byId.get(id);
     if (block?.name === 'requirement') return !DONE_REQUIREMENT.has((tagValue(block, 'status') ?? '').toLowerCase());
     if (block?.name === 'question') return questionStatus(block, hasAnswer(block, blocks, answered)) === 'open';
+    if (block?.name === 'milestone') return (tagValue(block, 'status') ?? '').toLowerCase() !== 'completed';
+    if (block?.name === 'gate') return !READY_GATE.has((tagValue(block, 'status') ?? '').toLowerCase());
     return false;
   });
 }
 
 /**
- * The ids to offer while typing an id attribute (`verifies=`, `depends-on=`…): requirement ids for `verifies`, the
- * ids of containers and tasks otherwise. Empty for any other attribute.
+ * The ids to offer while typing an id attribute (`verifies=`, `depends-on=`…): requirement ids for `verifies`, decision
+ * ids for `decides`, the ids of containers and tasks otherwise. Empty for any other attribute.
  */
 export function idChoices(text: string, container: string, key: string): string[] {
   if (!own(ID_ATTRIBUTES, key)?.includes(container)) return [];
-  const only = key === 'verifies' ? 'requirement' : undefined;
+  const only = key === 'verifies' ? 'requirement' : key === 'decides' ? 'decision' : undefined;
   const ids = tagBlocks(text).filter((b) => b.id && (!only || b.name === only)).map((b) => b.id!);
   if (!only) ids.push(...scanTasks(text).flatMap((t) => (t.kind === 'task' && t.id ? [t.id] : [])));
   return [...new Set(ids)];

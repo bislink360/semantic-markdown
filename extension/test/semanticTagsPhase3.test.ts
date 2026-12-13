@@ -63,10 +63,10 @@ test('R58: a bad example says kind="dont" in the agent view, a red "don\'t" pill
   assert.match(md, /^> \[!NOTE\]\n> \*\*Example\*\*\n>\n> Neutral\.$/m);
 });
 
-test('R58: an invalid kind is a warning, not an error', () => {
+test('R58: an invalid kind on :::example is an attrs/value error in 8.0.0', () => {
   const diags = found(v2(':::example{kind=maybe}\nX\n:::'), 'attrs/value');
   assert.equal(diags.length, 1);
-  assert.equal(diags[0].severity, 'warning');
+  assert.equal(diags[0].severity, 'error');
 });
 
 test('R70: a limitation is open by default, links what it affects and is a WARNING until resolved', () => {

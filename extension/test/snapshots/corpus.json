@@ -2,9 +2,9 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "6ec34bfad82c7e7c35c8c8b646a707332684882a",
-  "dirty": true,
-  "cli": "smd 7.0.0 (Semantic Markdown spec v2)"
+  "commit": "16aa8b28d2597ab318be52ae6f86759379fc6185",
+  "dirty": false,
+  "cli": "smd 8.0.0 (Semantic Markdown spec v2)"
  },
  "options": {
   "today": "2026-01-15",
@@ -1390,7 +1390,7 @@
   },
   "extension/test/snapshots/fixtures/review-includes.smd · validate": {
    "status": 1,
-   "stdout": "d52e547d7ad9b5bb64c4e694:3958",
+   "stdout": "d5651b5d897d8b5031d31ae0:2791",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · agent": {
@@ -1405,7 +1405,7 @@
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · md": {
    "status": 0,
-   "stdout": "54ddc74ce984d335471283e3:939",
+   "stdout": "ae4455512ee32d0a48db0deb:959",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · validate": {
@@ -1425,7 +1425,7 @@
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · md": {
    "status": 0,
-   "stdout": "0af0c5bb61c21a1997e86d6e:935",
+   "stdout": "200a276538cd81f391c6e40e:955",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · validate": {

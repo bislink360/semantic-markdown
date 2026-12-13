@@ -65,9 +65,8 @@ export interface AgentViewOptions {
   /** Condense diagrams, long code, details blocks and completed tasks. */
   brief?: boolean;
   /**
-   * Keep :::human blocks (dropped by default). The one explicitly human-inclusive option of a view, for a task about
-   * that content (`smd agent --include-human`). It does not lift {agent=skip}, and no selection, query or pinned range
-   * turns it on.
+   * Keep :::human blocks (dropped by default). Library-only option for human-facing renderers such as the site search
+   * index; it does not lift {agent=skip}, and no agent-facing command, selection, query or pinned range turns it on.
    */
   includeHuman?: boolean;
   /**
@@ -924,10 +923,10 @@ const SECTION_MARKS: SectionMark[] = [
  * display math are shown as written, so a `:::decision` line there is text, and a ```` ```mermaid ```` line is a
  * diagram only where it opens a fence. The document is parsed only when a line has the shape of a mark.
  */
-function sectionMarks(text: string, lines: string[]): (mark: SectionMark, start: number, end: number) => boolean {
+function sectionMarks(text: string, lines: string[], settled?: ReadonlySet<number>): (mark: SectionMark, start: number, end: number) => boolean {
   const opensFence = lazyLineSet(() => fenceLines(text));
   const isLiteral = lazyLineSet(() => literalLines(text));
-  const counts = (mark: SectionMark, i: number) => (mark.fence ? opensFence(i) : !isLiteral(i));
+  const counts = (mark: SectionMark, i: number) => (mark.fence ? opensFence(i) : !isLiteral(i) && !(mark.note === 'open question' && settled?.has(i)));
   return (mark, start, end) => lines.slice(start, end + 1).some((l, k) => mark.line.test(l) && counts(mark, start + k));
 }
 
@@ -952,7 +951,7 @@ function outlineOf(text: string, options: AgentViewOptions): string {
   const shown = agentText(text);
   const people = peopleOnly(text);
   const openTaskAt = openTaskLines(shown);
-  const marked = sectionMarks(shown, shown.split(/\r?\n/));
+  const marked = sectionMarks(shown, shown.split(/\r?\n/), settledQuestions(shown));
   const rows = sectionCosts(text, options).filter((s) => !people.some(([a, b]) => s.start >= a && s.start <= b)).map((s) => {
     const openTasks = openTaskAt.filter((l) => l >= s.start && l <= s.end).length;
     const notes = [

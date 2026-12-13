@@ -19,7 +19,7 @@ export interface CommandOptions {
   readonly checksOwn?: boolean;
 }
 
-const VIEW_FLAGS = ['--exact', '--brief', '--include-human', '--embed', '--no-includes', '--no-lines', '--constraints', '--views', '--inspect'];
+const VIEW_FLAGS = ['--exact', '--brief', '--embed', '--no-includes', '--no-lines', '--constraints', '--views', '--inspect'];
 const VIEW_VALUES = ['--max-tokens', '--tokenizer', '--section', '--provenance', '--view', '--today', '--included-instructions'];
 
 /** Every command and the options it reads. Aliases (render, to-md, pdf, docx) have their own entries. */

@@ -14,6 +14,7 @@ import { typographyOf } from './typography';
 import type { IncludeResult, IncludeScope } from './include';
 import type { SmdContext } from './markdownItSetup';
 import type { Env, Heading } from './render';
+import { codeFenceOpen } from './util';
 import { shownValues, substituteLine, variableAt, lookupVariable, type Variables } from './variables';
 
 export { HEADING_ATTRS, slugify } from './sections';
@@ -117,14 +118,14 @@ type Closing = typeof OWN | typeof AROUND | null;
 /** Follow fences, display math and nesting over one line; whether it is a closing fence that ends the scanned container. */
 function closesContainer(state: StateBlock, l: number, text: string, scan: ContainerScan): Closing {
   if (scan.fence) {
-    if (closesFence(text, scan.fence)) scan.fence = null;
+    if (state.sCount[l] - state.blkIndent < 4 && closesFence(text, scan.fence)) scan.fence = null;
     return null;
   }
   // Indented code, and the lines of display math, are opaque.
   if (state.sCount[l] - state.blkIndent >= 4 || l <= scan.mathEnd) return null;
-  const fence = /^(`{3,}|~{3,})/.exec(text);
-  if (fence) {
-    scan.fence = fence[1];
+  const fence = codeFenceOpen(text);
+  if (fence && !fence.indent) {
+    scan.fence = fence.marker;
     return null;
   }
   if (opensDisplayMath(state, l, text, scan)) return null;
@@ -177,6 +178,8 @@ export function annotateContainers(state: StateCore): void {
   annotateTokens(state.tokens, state.src);
 }
 
+const COMPUTED_CONTAINERS = new Set(['risk-matrix', 'trace-matrix', 'dependency-graph', 'doc-health']);
+
 /** Parse the opening line of every container in `tokens` (parsed from `src`) into its meta. */
 export function annotateTokens(tokens: Token[], src: string): void {
   const stack: Token[] = [];
@@ -184,7 +187,7 @@ export function annotateTokens(tokens: Token[], src: string): void {
     if (token.type === 'container_smd_open') {
       const info = parseContainerInfo(token.info) ?? { name: 'box', attrs: emptyAttrs(), title: '' };
       const meta: ContainerMeta = { ...info, close: '</div>' };
-      if (info.name === 'risk-matrix') meta.source = src;
+      if (COMPUTED_CONTAINERS.has(info.name)) meta.source = src;
       token.meta = meta;
       stack.push(token);
     } else if (token.type === 'container_smd_close') {
@@ -552,7 +555,7 @@ function mathBlockEnd(state: StateBlock, startLine: number, endLine: number): nu
   const opener = displayMathOpener(lineText(state, startLine));
   if (opener !== 'block') return opener === 'line' ? startLine : -1;
   for (let l = startLine + 1; l < endLine; l++) {
-    if (closesDisplayMath(lineText(state, l))) return l;
+    if (state.sCount[l] - state.blkIndent < 4 && closesDisplayMath(lineText(state, l))) return l;
   }
   return -1;
 }
@@ -584,6 +587,12 @@ const FOOTNOTE_DEF = /^\[\^([^\]\s]+)\]:/;
  */
 export function acceptAnyFootnote(env: object): void {
   (env as FootnoteEnv)[FOOTNOTES] = { defined: new Set(), used: new Map(), anyLabel: true };
+}
+
+/** Pre-populate the defined footnote labels for an incremental block range parse (`parse.ts`). */
+export function setDefinedFootnotes(env: object, labels: Iterable<string>): void {
+  const defined = new Set(labels);
+  if (defined.size) (env as FootnoteEnv)[FOOTNOTES] = { defined, used: new Map() };
 }
 
 /** `[^label]: text` definitions. Lines indented by 4 spaces continue one, as in a list item. */
@@ -863,6 +872,10 @@ export function markIncluded(token: Token, from: IncludedFrom): void {
 
 export function headingIds(state: StateCore): void {
   const env = state.env as Env | undefined;
+  const notes = (state.env as FootnoteEnv | undefined)?.[FOOTNOTES];
+  const filterNotes = Boolean(notes && !notes.anyLabel);
+  const seenNoteLabels = new Set<string>();
+  const noteStack: Array<{ label: string; first: boolean }> = [];
   // Without a shared map (a host's env), slugs are still unique within one document.
   const slugs = env?.slugs ?? new Map<string, number>();
   const tokens = state.tokens;
@@ -870,7 +883,20 @@ export function headingIds(state: StateCore): void {
   const later: Array<[Token, Heading, string]> = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    if (filterNotes && t.type === 'smd_footnote_definition_open') {
+      const label = (t.meta as { label: string }).label;
+      const first = !seenNoteLabels.has(label);
+      seenNoteLabels.add(label);
+      noteStack.push({ label, first });
+      continue;
+    }
+    if (filterNotes && t.type === 'smd_footnote_definition_close') {
+      noteStack.pop();
+      continue;
+    }
     if (t.type !== 'heading_open') continue;
+    const topNote = filterNotes ? noteStack.at(-1) : undefined;
+    if (topNote && (!topNote.first || !notes?.used.has(topNote.label))) continue;
     const text = headingText(tokens[i + 1], false);
     // Ids come from the source, so `{{version}}` gives the same id whatever its value.
     const source = headingText(tokens[i + 1], true);

@@ -1,6 +1,6 @@
 // Builds the `semantic-markdown` npm package into ../npm/dist:
 //   index.cjs / index.mjs               stable library entry (browser-safe, zero runtime dependencies)
-//   experimental.cjs / experimental.mjs experimental APIs (`semantic-markdown/experimental`)
+//   experimental.cjs / experimental.mjs experimental APIs (`semantic-markdown/experimental`, sharing ESM chunk)
 //   markdown-it.cjs / markdown-it.mjs   the markdown-it plugin (`semantic-markdown/markdown-it`; markdown-it is the host's)
 //   remark.* / rehype.*                 the remark and rehype plugins (import the library bundle)
 //   cli.js                              the `smd` command (same bundle as the extension's CLI)
@@ -21,24 +21,60 @@ const common = {
   bundle: true,
   minify: true,
   sourcemap: false,
-  target: 'es2020',
+  target: 'es2022',
   legalComments: 'none',
   define: assetDefines(root),
   logLevel: 'info',
 };
 
-async function buildDual(entryFile, outBase, extra = {}) {
-  const opts = { ...common, entryPoints: [join(root, 'src', 'core', entryFile)], ...extra };
-  await esbuild.build({ ...opts, platform: 'node', format: 'cjs', outfile: join(out, `${outBase}.cjs`) });
-  await esbuild.build({ ...opts, platform: 'neutral', mainFields: ['module', 'main'], format: 'esm', outfile: join(out, `${outBase}.mjs`) });
+for (const [entryFile, outBase] of [['index.ts', 'index'], ['experimental.ts', 'experimental']]) {
+  await esbuild.build({
+    ...common,
+    entryPoints: [join(root, 'src', 'core', entryFile)],
+    platform: 'node',
+    format: 'cjs',
+    outfile: join(out, `${outBase}.cjs`),
+  });
 }
 
-await buildDual('index.ts', 'index');
-await buildDual('experimental.ts', 'experimental');
+await esbuild.build({
+  ...common,
+  entryPoints: {
+    index: join(root, 'src', 'core', 'index.ts'),
+    experimental: join(root, 'src', 'core', 'experimental.ts'),
+  },
+  platform: 'neutral',
+  mainFields: ['module', 'main'],
+  format: 'esm',
+  splitting: true,
+  outdir: out,
+  entryNames: '[name]',
+  chunkNames: 'chunk-[hash]',
+  outExtension: { '.js': '.mjs' },
+});
 
-// The markdown-it plugin (`semantic-markdown/markdown-it`). The host provides markdown-it; the plugin
-// only imports its types, and `external` keeps it out of the bundle should that ever change.
-const plugin = { ...common, entryPoints: [join(root, 'src', 'core', 'markdownIt.ts')], external: ['markdown-it'] };
+// The markdown-it plugin (`semantic-markdown/markdown-it`). The host provides its own markdown-it instance to
+// `md.use(markdownItSmd)`; a virtual shim captures `md.constructor` so internal parser helpers reuse the host's
+// MarkdownIt class without bundling markdown-it or emitting `require("markdown-it")`.
+const hostMarkdownItPlugin = {
+  name: 'host-markdown-it',
+  setup(build) {
+    build.onResolve({ filter: /^markdown-it$/ }, () => ({ path: 'markdown-it', namespace: 'host-md' }));
+    build.onLoad({ filter: /.*/, namespace: 'host-md' }, () => ({
+      contents: [
+        'let HostCtor;',
+        'function MarkdownIt(...args) {',
+        '  if (!HostCtor) throw new Error("markdown-it host instance not registered");',
+        '  return new HostCtor(...args);',
+        '}',
+        'MarkdownIt.__setHost = (md) => { if (md && typeof md.constructor === "function") HostCtor = md.constructor; };',
+        'export default MarkdownIt;',
+      ].join('\n'),
+      loader: 'js',
+    }));
+  },
+};
+const plugin = { ...common, entryPoints: [join(root, 'src', 'core', 'markdownIt.ts')], plugins: [hostMarkdownItPlugin] };
 await esbuild.build({
   ...plugin,
   platform: 'node',
@@ -58,7 +94,7 @@ const useMainBundle = (file) => ({
   },
 });
 for (const name of ['remark', 'rehype']) {
-  const entry = { entryPoints: [join(root, 'src', 'core', `${name}.ts`)], bundle: true, target: 'es2020', logLevel: 'info' };
+  const entry = { entryPoints: [join(root, 'src', 'core', `${name}.ts`)], bundle: true, target: 'es2022', logLevel: 'info' };
   await esbuild.build({ ...entry, platform: 'node', format: 'cjs', outfile: join(out, `${name}.cjs`), plugins: [useMainBundle('index.cjs')] });
   await esbuild.build({ ...entry, platform: 'neutral', format: 'esm', outfile: join(out, `${name}.mjs`), plugins: [useMainBundle('index.mjs')] });
 }

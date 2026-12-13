@@ -1,8 +1,7 @@
 import { findAttrsEnd, lexAttrItems } from './attrs';
 import { isKnownContainer, type ContainerInfo } from './containers';
 import { LATEST_SPEC, readSpec } from './specVersion';
-import type { Fix, Severity } from './validate';
-import type { Push } from './validationContext';
+import type { Fix, Push, Severity } from './validationContext';
 
 /**
  * Attribute and version checks: duplicate attributes, conflicting container titles, removed `priority` on `:::agent`,

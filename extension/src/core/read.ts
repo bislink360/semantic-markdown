@@ -6,7 +6,7 @@ import {
   type DocumentRead, type EdgeDirection, type GraphDocument, type GraphEdge, type GraphNode,
 } from './graph';
 import { graphLines, type MatchGraph } from './graphQuery';
-import { parseSmd } from './parse';
+import { alertLines, parseSmd } from './parse';
 import { outlineProvenance, type Dependency, type Omission, type Provenance, type SourceSpan } from './provenance';
 import { sectionsOf } from './sections';
 import { sha256Hex } from './sha256';
@@ -241,9 +241,16 @@ function followView(text: string, result: AgentViewResult, shown: 'full' | 'sect
 
   // The view's content: the selection, then what it shows from elsewhere.
   const shownRanges: Array<[number, number]> = [...selected];
-  if (shown === 'sections') for (const b of blocks) if ((b.type === 'agent' || b.type === 'danger') && !within(b.line, hidden)) shownRanges.push([b.line, b.endLine]);
+  if (shown === 'sections') {
+    for (const b of blocks) if ((b.type === 'agent' || b.type === 'non-goals' || b.type === 'danger') && !within(b.line, hidden)) shownRanges.push([b.line, b.endLine]);
+    for (const a of alertLines(text)) if (a.callout === 'danger' && !within(a.start, hidden)) shownRanges.push([a.start, a.end - 1]);
+  }
   const shownKeys = new Set<string>();
-  const context = [...(result.mandatory?.dependencies ?? []), ...(result.mandatory?.constraints ?? [])];
+  const context = [
+    ...(result.mandatory?.dependencies ?? []),
+    ...(result.mandatory?.constraints ?? []),
+    ...(result.mandatory?.decisions ?? []),
+  ];
   for (const c of context) {
     const file = c.file === display ? path : resolvePath(path, c.file);
     const node = graph.nodeAt(file, c.line - 1);

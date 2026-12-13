@@ -1,6 +1,7 @@
 import type { StateCore, Token } from 'markdown-it';
 import { emptyAttrs } from './attrs';
 import type { ContainerMeta } from './markdownItRules';
+import { own } from './util';
 
 /**
  * GitHub alerts (`> [!NOTE]`, spec §3.8): a blockquote whose first line is only a marker renders as the matching
@@ -16,7 +17,7 @@ const MARKER = /^\[!(note|tip|important|warning|caution)\][ \t]*$/i;
 /** The callout of a GitHub alert marker line (`[!WARNING]` → `warning`), or undefined. */
 export function alertCallout(line: string): string | undefined {
   const m = MARKER.exec(line);
-  return m ? GITHUB_ALERTS[m[1].toUpperCase()] : undefined;
+  return m ? own(GITHUB_ALERTS, m[1].toUpperCase()) : undefined;
 }
 
 /** A blockquote that is an alert: rendered as a callout container of its own (see renderContainer). */

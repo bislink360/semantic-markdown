@@ -1,11 +1,12 @@
+import { maskCodeSpans } from './codeSpans';
 import {
-  closeContainers, closerColons, closesDisplayMath, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, displayMathOpener, parseContainerInfo,
+  closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo,
 } from './containers';
 import { findFootnotes } from './footnotes';
 import { parseFrontMatter } from './frontmatter';
-import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
+import { closesFence } from './scanBlocks';
 import { slugify } from './sections';
-import { escapeRegExp } from './util';
+import { codeFenceOpen, escapeRegExp } from './util';
 
 /**
  * Glossaries: `:::glossary` blocks whose list items are `**Term**: definition`, and the uses of those terms
@@ -187,7 +188,6 @@ interface BlockScan {
 }
 
 const ITEM = /^( {0,3})[-*+][ \t]+(\S.*)$/;
-const FENCE = CODE_FENCE_OPEN;
 
 const GLOSSARY = 'glossary';
 const isGlossary = (open: { name: string } | undefined) => open?.name === GLOSSARY;
@@ -230,10 +230,10 @@ class GlossaryScanner {
       if (closesFence(line, this.fence)) this.fence = null;
       return true;
     }
-    const mark = CODE_FENCE_OPEN.exec(line);
-    if (!mark) return false;
-    this.fence = mark[1];
-    const underItem = !!this.scan?.items.length && /^\s{2,}/.test(line);
+    const open = codeFenceOpen(line);
+    if (!open) return false;
+    this.fence = open.marker;
+    const underItem = !!this.scan?.items.length && /^ {2,}/.test(line);
     if (this.scan && !underItem) endList(this.scan, this.glossary);
     return true;
   }
@@ -328,28 +328,26 @@ export interface TermUse {
  * attribute lists, inline directives and math. Each is blanked out, keeping columns.
  */
 const MASKS = [
-  /(`+)[\s\S]*?\1/g,
   /!?\[[^\]\n]*\]\([^)\n]*\)/g,
   /\[[^\]\n]*\]\[[^\]\n]*\]/g,
   /<[^>\n]*>/g,
   /\{[^{}\n]*\}/g,
-  /(?:^|(?<=[\s([{>*_~"'-])):[a-z][a-z0-9-]*\[[^\]\n]*\]/g,
+  /(?:^|(?<=[\s([{>*_~"'-])):[a-z][a-z0-9-]*\[[^\]\n]*\]/gi,
   /\$[^$\n]+\$/g,
 ];
 
 function maskLine(line: string): string {
-  return MASKS.reduce((text, mask) => text.replaceAll(mask, blank), line);
+  return MASKS.reduce((text, mask) => text.replaceAll(mask, blank), maskCodeSpans(line));
 }
 
 /** What the line scanner skips besides glossaries: code fences, display math and HTML comments. */
 interface SkipState {
   fence: string | null;
-  math: boolean;
   comment: boolean;
 }
 
-/** Whether a line is outside the text where terms are used; follows fences, `$$` math and `<!-- … -->`. */
-function skipped(line: string, state: SkipState): boolean {
+/** Whether a line is outside the text where terms are used; follows fences, closed `$$` math and `<!-- … -->`. */
+function skipped(line: string, lineIndex: number, isMath: (line: number) => boolean, state: SkipState): boolean {
   if (state.fence) {
     if (closesFence(line, state.fence)) state.fence = null;
     return true;
@@ -358,37 +356,23 @@ function skipped(line: string, state: SkipState): boolean {
     state.comment = !line.includes('-->');
     return true;
   }
-  if (state.math) {
-    state.math = !closesDisplayMath(line);
-    return true;
-  }
+  if (isMath(lineIndex)) return true;
   return startsSkip(line, state);
 }
 
-/** Whether a line opens display math that runs on to later lines; undefined when it is not math. */
-function opensMath(trimmed: string): boolean | undefined {
-  const opener = displayMathOpener(trimmed);
-  return opener ? opener === 'block' : undefined;
-}
-
 function startsSkip(line: string, state: SkipState): boolean {
-  const mark = FENCE.exec(line);
-  if (mark) {
-    state.fence = mark[1];
+  const open = codeFenceOpen(line);
+  if (open) {
+    state.fence = open.marker;
     return true;
   }
-  const trimmed = line.trim();
-  const math = trimmed.startsWith('$$') ? opensMath(trimmed) : undefined;
-  if (math !== undefined) {
-    state.math = math;
-    return true;
-  }
-  if (trimmed.startsWith('<!--')) {
-    state.comment = !trimmed.includes('-->');
+  const masked = maskCodeSpans(line).trim();
+  if (masked.startsWith('<!--')) {
+    state.comment = !masked.includes('-->');
     return true;
   }
   // Headings (their ids stay as they are), container fences and titles.
-  return /^\s{0,3}#{1,6}(\s|$)/.test(line) || CONTAINER_OPEN.test(line) || CONTAINER_CLOSE.test(line);
+  return /^ {0,3}#{1,6}(\s|$)/.test(line) || CONTAINER_OPEN.test(line) || CONTAINER_CLOSE.test(line);
 }
 
 /**
@@ -402,10 +386,11 @@ export function findTermUses(lines: string[], from: number, glossary: Glossary):
   const footnotes = findFootnotes(lines.join('\n')).definitions.map((d): [number, number] => [d.line, d.endLine]);
   const blocks = [...glossary.blocks, ...footnotes];
   const notText = (i: number) => blocks.some(([start, end]) => i >= start && i <= end);
-  const state: SkipState = { fence: null, math: false, comment: false };
+  const isMath = displayMath(lines);
+  const state: SkipState = { fence: null, comment: false };
   const uses: TermUse[] = [];
   for (let i = from; i < lines.length; i++) {
-    if (notText(i) || skipped(lines[i], state)) continue;
+    if (notText(i) || skipped(lines[i], i, isMath, state)) continue;
     for (const m of matcher.find(maskLine(lines[i]))) {
       uses.push({ entry: m.entry, line: i, column: m.index, endColumn: m.index + m.text.length });
     }

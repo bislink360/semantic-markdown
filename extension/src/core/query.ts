@@ -1,7 +1,7 @@
 import { agentViewOfRange } from './agentViewTransform';
 import { todayOf } from './clock';
 import { ancestorBlocks, blocksOf, documentBlocks, questionState, type DocumentBlock, type QueryAncestor } from './documentBlocks';
-import { CALLOUT_TYPES, CONTAINERS, ID_ATTRIBUTES, idList, RISK_LEVELS, STYLE_KEYS } from './spec';
+import { CALLOUT_TYPES, CONTAINERS, EFFORT_LEVELS, ID_ATTRIBUTES, idList, INCIDENT_SEVERITIES, RISK_LEVELS, STYLE_KEYS } from './spec';
 import { own, suggest } from './util';
 import { REVIEW_CONTAINERS } from './reviewKinds';
 import { reviewItems } from './review';
@@ -389,6 +389,14 @@ function rank(key: string, value: string, today: string): number | undefined {
   if (key === 'priority') return own(PRIORITY_RANK, v);
   if (key === 'impact' || key === 'likelihood') {
     const level = RISK_LEVELS.indexOf(v);
+    return level < 0 ? undefined : level;
+  }
+  if (key === 'effort') {
+    const level = EFFORT_LEVELS.indexOf(v);
+    return level < 0 ? undefined : level;
+  }
+  if (key === 'severity') {
+    const level = INCIDENT_SEVERITIES.indexOf(v);
     return level < 0 ? undefined : level;
   }
   const date = v === 'today' ? today : v;

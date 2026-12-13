@@ -76,14 +76,15 @@ interface Section {
 
 export function diffSmd(oldText: string, newText: string, options: DiffOptions = {}): DiffResult {
   const viewOptions = { brief: options.brief, today: options.today, lineRefs: false };
-  const before = sectionsOf(oldText, agentViewRanges(oldText, viewOptions));
-  const after = sectionsOf(newText, agentViewRanges(newText, viewOptions));
+  // A section marked {agent=skip}, in either version, is for people: its changes are not listed at all (6.0.0).
+  // Filter before matching so un-skipping a section reports it as added, and adding {agent=skip} reports it as removed.
+  const before = sectionsOf(oldText, agentViewRanges(oldText, viewOptions)).filter((s) => !s.skipped);
+  const after = sectionsOf(newText, agentViewRanges(newText, viewOptions)).filter((s) => !s.skipped);
   const pairs = matchSections(before, after);
   const shown = agentViewRanges(newText, { ...viewOptions, lineRefs: options.lineRefs ?? true });
-  // A section marked {agent=skip}, in either version, is for people: its changes are not listed at all (6.0.0).
   const sections = [
-    ...after.filter((s) => !s.skipped).map((s) => compare(pairs.get(s), s, shown)).filter((c): c is SectionChange => c !== null),
-    ...before.filter((s) => !s.skipped && ![...pairs.values()].includes(s)).map((s) => ({ ...describe(s), change: 'removed' as const, ...oldRange(s) })),
+    ...after.map((s) => compare(pairs.get(s), s, shown)).filter((c): c is SectionChange => c !== null),
+    ...before.filter((s) => ![...pairs.values()].includes(s)).map((s) => ({ ...describe(s), change: 'removed' as const, ...oldRange(s) })),
   ];
   const frontMatter = frontMatterChanges(parseFrontMatter(oldText).data, parseFrontMatter(newText).data);
   const text = diffText(frontMatter, sections, options.lineRefs ?? true);
@@ -178,8 +179,7 @@ function compare(old: Section | undefined, section: Section, shown: (start: numb
   const result: SectionChange = { ...describe(section), change, line: section.start, endLine: section.end };
   if (old) Object.assign(result, oldRange(old));
   if (old?.heading && section.heading && old.heading.text !== section.heading.text) result.oldHeading = old.heading.text;
-  if (section.skipped) result.skipped = true;
-  else result.text = change === 'renamed' ? shown(section.start, section.start) : shown(section.start, section.end);
+  result.text = change === 'renamed' ? shown(section.start, section.start) : shown(section.start, section.end);
   return result;
 }
 
@@ -225,7 +225,6 @@ function label(s: SectionChange, lineRefs: boolean): string {
   else if (s.oldHeading !== undefined) parts.push(`from "${s.oldHeading}"`);
   if (lineRefs) parts.push(rangeText(s));
   if (s.change !== 'removed' && !s.heading) parts.push('(before the first heading)');
-  if (s.skipped) parts.push(`${headingText(s)} (skipped for agents)`);
   return `[${parts.join(' ').replace(/,$/, '')}]`;
 }
 

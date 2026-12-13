@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agentView, applyFixes, renderSmd, smdToMarkdown, validateSmd } from '../src/core';
-import { ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective, V1_DIRECTIVES } from '../src/core/spec';
+import { ID_ATTRIBUTES, idList, INLINE_DIRECTIVES, isKnownDirective } from '../src/core/spec';
 
 /**
  * Semantic tags groundwork (docs/rfcs/semantic-tags.smd): `:ref[id]` to any
@@ -13,12 +13,10 @@ const v2 = (body: string) => `---\nsmd: 2\ntitle: T\n---\n\n${body}\n`;
 const codes = (text: string, prefix: RegExp) => validateSmd(text).filter((d) => prefix.test(d.code));
 const refHtml = (text: string) => renderSmd(text).html.match(/<(?:a|span) class="smd-ref[^"]*"[^>]*>[^<]*<\/(?:a|span)>/g) ?? [];
 
-test('D5: V1_DIRECTIVES remains frozen and isKnownDirective knows the vocabulary', () => {
-  assert.deepEqual([...V1_DIRECTIVES], ['badge', 'kbd', 'progress', 'mention', 'status', 'priority', 'due', 'metric', 'ref']);
-  assert.ok(Object.isFrozen(V1_DIRECTIVES));
-  for (const name of V1_DIRECTIVES) assert.ok(Object.hasOwn(INLINE_DIRECTIVES, name), name);
-  for (const name of Object.keys(INLINE_DIRECTIVES)) assert.equal(isKnownDirective(name, 2), true, name);
-  assert.equal(isKnownDirective('constructor', 2), false);
+test('D5: INLINE_DIRECTIVES remains frozen and isKnownDirective knows the vocabulary', () => {
+  assert.ok(Object.isFrozen(INLINE_DIRECTIVES));
+  for (const name of Object.keys(INLINE_DIRECTIVES)) assert.equal(isKnownDirective(name), true, name);
+  assert.equal(isKnownDirective('constructor'), false);
 });
 
 // D4, R14: :ref[id] to any block
@@ -73,7 +71,7 @@ test('R15: id attributes take one id or a comma-separated list, bare or quoted',
   assert.deepEqual(idList('R1'), ['R1']);
   assert.deepEqual(idList('R1,R2'), ['R1', 'R2']);
   assert.deepEqual(idList(' R1, R2 ,'), ['R1', 'R2']);
-  assert.deepEqual(Object.keys(ID_ATTRIBUTES), ['verifies', 'applies-to', 'depends-on', 'supports', 'contradicts', 'supersedes', 'between', 'for', 'affects', 'decides']);
+  assert.deepEqual(Object.keys(ID_ATTRIBUTES), ['verifies', 'applies-to', 'depends-on', 'supports', 'contradicts', 'supersedes', 'between', 'for', 'affects', 'decides', 'root']);
 });
 
 test('AC1 (R13, R16): an id in verifies that names nothing warns ref/unknown with a fix to the closest id', () => {

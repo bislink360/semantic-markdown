@@ -31,6 +31,8 @@ export type BlockOutcome = 'shown' | 'carried' | 'condensed' | 'omitted' | 'unav
 export interface BlockAccount {
   /** `heading`, a container's name, `code`, `math`, `alert` or `text`. */
   kind: string;
+  /** For `alert`: the callout type it renders as (`danger` for `[!CAUTION]`, `warning`, `info`, `tip`, `note`). */
+  callout?: string;
   id?: string;
   /** A heading's text. */
   title?: string;
@@ -57,7 +59,7 @@ const RANGE_KINDS: ReadonlySet<OmissionKind> = new Set([
   'skipped-section', 'not-selected', 'budget', 'human', 'details', 'diagram', 'code', 'completed-tasks', 'comment', 'include', 'embed', 'deprecated',
 ]);
 
-interface Unit { kind: string; id?: string; title?: string; start: number; end: number; own: number[]; parent?: number }
+interface Unit { kind: string; callout?: string; id?: string; title?: string; start: number; end: number; own: number[]; parent?: number }
 
 /** The blocks of a document after its front matter, as the module comment defines them. */
 export function documentUnits(text: string, bodyStart: number): Unit[] {
@@ -79,9 +81,9 @@ export function documentUnits(text: string, bodyStart: number): Unit[] {
     units.push({ kind: b.name, ...(b.id ? { id: b.id } : {}), start: b.line, end: b.endLine, own: [], ...(parent === undefined ? {} : { parent }) });
     for (let i = b.line; i <= b.endLine; i++) owner[i] = units.length - 1;
   }
-  const add =(kind: string, start: number, end: number, id?: string, title?: string) => {
+  const add = (kind: string, start: number, end: number, id?: string, title?: string, callout?: string) => {
     if (start < bodyStart || owner[start] !== undefined) return;
-    units.push({ kind, ...(id ? { id } : {}), ...(title ? { title } : {}), start, end, own: [] });
+    units.push({ kind, ...(callout ? { callout } : {}), ...(id ? { id } : {}), ...(title ? { title } : {}), start, end, own: [] });
     for (let i = start; i <= end; i++) if (owner[i] === undefined) owner[i] = units.length - 1;
   };
   for (const h of parsed.headings) add('heading', h.line, h.line, h.slug, h.text);
@@ -90,7 +92,7 @@ export function documentUnits(text: string, bodyStart: number): Unit[] {
   for (const a of alertLines(text)) {
     let last = a.end - 1;
     while (last > a.start && !lines[last]?.trim()) last--;
-    add('alert', a.start, last);
+    add('alert', a.start, last, undefined, undefined, a.callout);
   }
   // Runs of other non-blank lines outside containers.
   let i = bodyStart;
@@ -147,7 +149,7 @@ export function accountBlocks(input: {
     else if (parent && ['omitted', 'condensed', 'unavailable'].includes(parent.outcome)) { outcome = parent.outcome; omission = parent.omission; }
     else outcome = 'unaccounted';
     out.push({
-      kind: u.kind, ...(u.id ? { id: u.id } : {}), ...(u.title ? { title: u.title } : {}), lines: [u.start + 1, u.end + 1], outcome, ...(omission ? { omission } : {}),
+      kind: u.kind, ...(u.callout ? { callout: u.callout } : {}), ...(u.id ? { id: u.id } : {}), ...(u.title ? { title: u.title } : {}), lines: [u.start + 1, u.end + 1], outcome, ...(omission ? { omission } : {}),
       placement: placed.length ? placed[0].part : 'none',
       ...(placed.length ? { output: [placed[0].k + 1, placed.at(-1)!.k + 1] as [number, number] } : {}),
       ...(u.parent === undefined ? {} : { parent: u.parent }),
@@ -199,9 +201,10 @@ const FENCE = /^\s*(?::{3,}|`{3,}|~{3,}|\$\$)/;
 export function protectedMatrix(blocks: readonly BlockAccount[]): Array<{
   section: string | null; block: BlockAccount;
 }> {
-  const PROTECTED = new Set(['agent', 'non-goals', 'danger', 'constraint', 'alert']);
+  const PROTECTED = new Set(['agent', 'non-goals', 'danger', 'constraint']);
+  const isProtected = (b: BlockAccount) => PROTECTED.has(b.kind) || (b.kind === 'alert' && b.callout === 'danger');
   const headings = blocks.filter((b) => b.kind === 'heading');
-  return blocks.filter((b) => PROTECTED.has(b.kind)).map((block) => {
+  return blocks.filter(isProtected).map((block) => {
     const above = headings.filter((h) => h.lines[0] <= block.lines[0]).at(-1);
     return { section: above?.title ?? null, block };
   });

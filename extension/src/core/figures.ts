@@ -1,4 +1,5 @@
 import { maskCodeSpans } from './codeSpans';
+import { displayMath } from './containers';
 import { forEachNonCodeLine } from './scanBlocks';
 import { FIGURE_KINDS } from './spec';
 import type { SpecVersion } from './specVersion';
@@ -71,18 +72,38 @@ const REF_DIRECTIVE_V2 = /(^|[\s([{>*_~"'-]):ref\[([^\]\n]*)\]/gi;
 /** REF_DIRECTIVE for a document read with the rules of `spec`. */
 export const refDirective = (spec: SpecVersion): RegExp => (spec >= 2 ? REF_DIRECTIVE_V2 : REF_DIRECTIVE);
 
-/** Every `:ref[id]` outside code fences and inline code, from `from` (the first body line) on. */
+/** Every `:ref[id]` outside code fences, display math, HTML comments and inline code, from `from` on. */
 export function findRefs(lines: string[], from = 0, spec: SpecVersion = 2): FigureRef[] {
   const refs: FigureRef[] = [];
+  const inMath = displayMath(lines);
+  let inComment = false;
   forEachNonCodeLine(lines, from, (raw, i) => {
-    refs.push(...refsOnLine(raw, i, spec));
+    if (inComment) {
+      const end = raw.indexOf('-->');
+      if (end < 0) return;
+      inComment = false;
+      const padded = ' '.repeat(end + 3) + raw.slice(end + 3);
+      refs.push(...refsOnLine(padded, i, spec));
+      return;
+    }
+    if (inMath(i)) return;
+    const masked = maskCodeSpans(raw).replace(/<!--.*?-->/g, (m) => ' '.repeat(m.length));
+    const start = masked.indexOf('<!--');
+    let visible = masked;
+    if (start >= 0) {
+      inComment = true;
+      visible = masked.slice(0, start);
+    }
+    refs.push(...refsOnMaskedLine(visible, i, spec));
   });
   return refs;
 }
 
 function refsOnLine(raw: string, line: number, spec: SpecVersion): FigureRef[] {
-  // Blank out inline code so its contents are never treated as syntax.
-  const text = maskCodeSpans(raw);
+  return refsOnMaskedLine(maskCodeSpans(raw).replace(/<!--.*?-->/g, (m) => ' '.repeat(m.length)), line, spec);
+}
+
+function refsOnMaskedLine(text: string, line: number, spec: SpecVersion): FigureRef[] {
   return [...text.matchAll(refDirective(spec))].map((m) => {
     const column = m.index + m[1].length;
     return { id: m[2].trim(), line, column, endColumn: m.index + m[0].length };

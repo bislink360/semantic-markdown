@@ -2,7 +2,7 @@ import { agentViewRanges } from './agentViewTransform';
 import { documentBlocks, type DocumentBlock } from './documentBlocks';
 import { estimateTokens } from './inlineText';
 import { parseFrontMatter } from './frontmatter';
-import { refDirective } from './figures';
+import { findRefs } from './figures';
 import { splitIdRef } from './idTarget';
 import type { IdResolution } from './ids';
 import { includeRequest } from './include';
@@ -14,7 +14,7 @@ import { EDGE_KINDS, ID_ATTRIBUTES, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { suggest } from './util';
 import { todayOf } from './clock';
-import { dependsLists, maskCodeSpans } from './codeSpans';
+import { dependsLists } from './codeSpans';
 
 /**
  * The reference graph of .smd documents (filtering G1 to G5, research contract "Edge semantics"). Edges are derived
@@ -441,21 +441,9 @@ function stringAttrs(attrs: Record<string, string | string[]>): Record<string, s
   return Object.fromEntries(Object.entries(attrs).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
-/** `:ref[id]` outside code. */
+/** `:ref[id]` outside code, math and HTML comments. */
 function refsIn(lines: string[], from: number, spec: SpecVersion): Array<{ id: string; line: number }> {
-  const refs: Array<{ id: string; line: number }> = [];
-  let fence: string | null = null;
-  for (let i = from; i < lines.length; i++) {
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
-    if (fence) {
-      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && lines[i].trim() === mark[1]) fence = null;
-      continue;
-    }
-    if (mark) { fence = mark[1]; continue; }
-    const text = maskCodeSpans(lines[i]);
-    for (const m of text.matchAll(refDirective(spec))) if (m[2].trim()) refs.push({ id: m[2].trim(), line: i });
-  }
-  return refs;
+  return findRefs(lines, from, spec).filter((r) => r.id).map((r) => ({ id: r.id, line: r.line }));
 }
 
 /** Whether following an edge in this direction reaches something the start needs (research contract, "Edge semantics"). */

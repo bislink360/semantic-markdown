@@ -1,5 +1,9 @@
+import MarkdownItCtor from 'markdown-it';
 import type MarkdownIt from 'markdown-it';
-import { addTableRules, applySmd, hasSmd, hostContext, smdFeatures, type ReadFile } from './markdownItSetup';
+import { documentDependencyGraphHtml, documentHealthHtml, documentTraceMatrixHtml } from './computedHtml';
+import { addTableRules, applySmd, hasSmd, hostContext, smdFeatures, type ReadFile, type SmdContext } from './markdownItSetup';
+import { reviewItems } from './review';
+import { documentRiskMatrixHtml } from './riskHtml';
 
 export type { ReadFile } from './markdownItSetup';
 
@@ -101,13 +105,22 @@ function presetOptions(options: MarkdownItSmdOptions): MarkdownItSmdOptions {
 
 /** Add Semantic Markdown syntax to a markdown-it instance. Using it twice on one instance has no further effect. */
 export function markdownItSmd(md: MarkdownIt, options: MarkdownItSmdOptions = {}): void {
+  (MarkdownItCtor as unknown as { __setHost?: (instance: MarkdownIt) => void }).__setHost?.(md);
   if (hasSmd(md)) return;
   const resolved = presetOptions(options);
   if (resolved.preset === 'smd') {
     md.set({ typographer: true, linkify: true });
     addTableRules(md);
   }
-  applySmd(md, smdFeatures(resolved), hostContext(md, resolved));
+  const context: SmdContext = {
+    ...hostContext(md, resolved),
+    riskMatrix: (source, messages, opts) => documentRiskMatrixHtml(source, messages, opts),
+    traceMatrix: (source, messages, today, opts) => documentTraceMatrixHtml(source, messages, today, opts),
+    dependencyGraph: (source, messages, root, today, opts) => documentDependencyGraphHtml(source, messages, root, today, opts),
+    docHealth: (source, messages, today, opts) => documentHealthHtml(source, messages, today, opts),
+    reviewItems,
+  };
+  applySmd(md, smdFeatures(resolved), context);
 }
 
 export default markdownItSmd;

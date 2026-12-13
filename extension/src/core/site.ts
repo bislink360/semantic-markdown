@@ -135,7 +135,7 @@ export function buildSite(sources: SiteSource[], options: SiteOptions = {}): Sit
   }));
   if (!homePage) files.push({ path: home.output, content: pageShell(site, home, homeIndexHtml(site), '') });
   const dashboardBody = dashboardHtml(pages, { linker, output: dashboard.output, today: options.today, messages: m });
-  files.push({ path: dashboard.output, content: pageShell(site, dashboard, dashboardBody, '') }, ...assetFiles(site, pages, options.today));
+  files.push({ path: dashboard.output, content: pageShell(site, dashboard, dashboardBody, '') }, ...assetFiles(site, pages, options.today, options.readFile));
   // A file of the same name among the documents' linked files wins over the generated one.
   files.push(...discoveryFiles(site).filter((f) => !assets.has(f.path)));
   return { files, assets: [...assets].sort(compareText), pages: site.order, skipped };
@@ -255,8 +255,8 @@ function statusBadge(status: string, m: Messages): string {
 }
 
 /** The search index and the shared stylesheets and scripts. */
-function assetFiles(site: Site, pages: BuiltPage[], today?: string): SiteFile[] {
-  const docs = pages.map((p) => searchDoc(p, { today }));
+function assetFiles(site: Site, pages: BuiltPage[], today?: string, readFile?: SiteOptions['readFile']): SiteFile[] {
+  const docs = pages.map((p) => searchDoc(p, { today, readFile: readFile?.(p.source) }));
   return [
     { path: `${ASSET_DIR}/smd.css`, content: site.assets.css },
     { path: `${ASSET_DIR}/site.css`, content: site.assets.siteCss },

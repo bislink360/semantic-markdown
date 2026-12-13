@@ -20,6 +20,14 @@ export function formatDocumentEdit(text: string): MinimalFormatEdit | undefined 
   const after = formatted.split(/\r?\n/);
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  if (start === before.length && before.length === after.length) {
+    return {
+      startLine: 0,
+      endLine: before.length - 1,
+      endChar: before[before.length - 1].length,
+      newText: formatted,
+    };
+  }
   let end = 0;
   while (
     end < before.length - start &&

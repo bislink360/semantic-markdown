@@ -5,12 +5,12 @@ import {
 import { parseFrontMatter } from './frontmatter';
 import { inlineText } from './inlineText';
 import type { Heading } from './markdownItFactory';
-import { parseSmd } from './parse';
+import { htmlCommentLines, parseSmd } from './parse';
 import { hasAnswer, isLifecycleQuestion, questionStatus, tagContext } from './semanticTags';
 import { CONTAINERS, idList } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
 import { extractTasks } from './tasks';
-import { own } from './util';
+import { closesFenceLine, codeFenceOpen, own } from './util';
 import { documentVariables } from './variables';
 
 /** A heading or container that holds a block. */
@@ -63,7 +63,7 @@ export function blocksOf(text: string, lines: string[], today: string): Document
     }
     return section;
   };
-  const containers = containerBlocks(lines, parseFrontMatter(text).bodyStartLine, sectionAt);
+  const containers = containerBlocks(lines, parseFrontMatter(text).bodyStartLine, sectionAt, htmlCommentLines(text));
   questionStates(text, containers);
   const blocks = [
     ...headingBlocks(headings, lines.length),
@@ -124,17 +124,23 @@ function taskBlocks(text: string, today: string, sectionAt: (line: number) => st
   }));
 }
 
-function containerBlocks(lines: string[], from: number, sectionAt: (line: number) => string | null): DocumentBlock[] {
+function containerBlocks(
+  lines: string[],
+  from: number,
+  sectionAt: (line: number) => string | null,
+  comments: ReadonlyArray<readonly [number, number]>,
+): DocumentBlock[] {
   const variables = documentVariables(lines);
   const spec = specVersion(variables);
   const blocks: DocumentBlock[] = [];
   const open: Array<{ block: DocumentBlock; colons: number }> = [];
   let fence: Fence = null;
   const inMath = displayMath(lines);
+  const inComment = (line: number) => comments.some(([a, b]) => line >= a && line < b);
   for (let i = from; i < lines.length; i++) {
     const step = fenceStep(lines[i], fence);
     fence = step.fence;
-    if (step.code || inMath(i)) continue;
+    if (step.code || inMath(i) || inComment(i)) continue;
     if (CONTAINER_CLOSE.test(lines[i])) {
       // The fence's own container ends on it; one closed with it (spec v2) ends on the line before.
       const done = closeContainers(open, closerColons(lines[i]), spec, (o) => o.colons);
@@ -156,10 +162,11 @@ function containerBlocks(lines: string[], from: number, sectionAt: (line: number
 type Fence = { char: string; len: number } | null;
 
 function fenceStep(line: string, fence: Fence): { fence: Fence; code: boolean } {
-  const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-  if (!fence) return { fence: mark ? { char: mark[1][0], len: mark[1].length } : null, code: !!mark };
-  const closes = !!mark && mark[1].startsWith(fence.char) && mark[1].length >= fence.len && !line.slice(mark[0].length).trim();
-  return { fence: closes ? null : fence, code: true };
+  if (!fence) {
+    const open = codeFenceOpen(line);
+    return { fence: open ? { char: open.char, len: open.len } : null, code: Boolean(open) };
+  }
+  return { fence: closesFenceLine(line, fence.char, fence.len) ? null : fence, code: true };
 }
 
 function openingOf(line: string, _spec: SpecVersion): ContainerInfo | null {

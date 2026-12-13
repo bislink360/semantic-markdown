@@ -1,4 +1,4 @@
-// A valid document stays valid in a minor release: invalid values on the attributes added in 4.1 are warnings.
+// As of 8.0.0, all enumerated attributes added in 4.1+ consistently report error severity on invalid values.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateSmd } from '../src/core/validate';
@@ -7,11 +7,11 @@ import { NEW_VALUE_KEYS } from '../src/core/spec';
 const v2 = (body: string) => `---\nsmd: 2\ntitle: T\n---\n\n${body}\n`;
 const values = (text: string) => validateSmd(text).filter((d) => d.code === 'attrs/value').map((d) => d.severity);
 
-test('4.0.0 read status on a question and basis on a progress bar as unknown attributes, so a bad value now warns', () => {
-  assert.deepEqual(values(v2(':::question{status=pending} Q\nx\n:::')), ['warning']);
-  assert.deepEqual(values(v2('A :progress{value=5 basis=guess}')), ['warning']);
-  assert.deepEqual(values(v2(':::requirement{#R1 status=done priority=urgent} R\n:::')), ['warning', 'warning']);
-  assert.deepEqual(values(v2(':::comment{for=x kind=praise} C\n:::')), ['warning']);
+test('8.0.0 promotes 4.1+ enumerated attribute diagnostics from warning to error', () => {
+  assert.deepEqual(values(v2(':::question{status=pending} Q\nx\n:::')), ['error']);
+  assert.deepEqual(values(v2('A :progress{value=5 basis=guess}')), ['error']);
+  assert.deepEqual(values(v2(':::requirement{#R1 status=done priority=urgent} R\n:::')), ['error', 'error']);
+  assert.deepEqual(values(v2(':::comment{for=x kind=praise} C\n:::')), ['error']);
 });
 
 test('values that were already checked before 4.1 stay errors', () => {

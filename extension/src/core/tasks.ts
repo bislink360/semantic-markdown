@@ -1,7 +1,7 @@
 import { maskCodeSpans } from './codeSpans';
 import { parseFrontMatter } from './frontmatter';
 import { plainInlineText } from './inlineText';
-import { dueState } from './markdownItHtml';
+import { dueState } from './clock';
 import { blockers, dependsIds } from './semanticTags';
 import { specVersion, type SpecVersion } from './specVersion';
 import { scanTasks } from './taskLines';

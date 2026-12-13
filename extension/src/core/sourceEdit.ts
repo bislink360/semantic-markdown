@@ -75,22 +75,25 @@ export function changedRange(before: string, after: string): TextEdit {
 }
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
 /** True when an offset falls inside a surrogate pair or a `\r\n`, where an edit must not start or end. */
 function splitsPair(text: string, offset: number): boolean {
   if (offset <= 0 || offset >= text.length) return false;
-  return isHighSurrogate(text.charCodeAt(offset - 1)) || (text[offset - 1] === '\r' && text[offset] === '\n');
+  return (isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset)))
+    || (text[offset - 1] === '\r' && text[offset] === '\n');
 }
 
 /**
  * The smallest splice (common prefix and suffix) from `oldText` to `newText`, or null when they are equal. It never
- * starts or ends inside a surrogate pair or a `\r\n`, so it can be applied to a document as it is.
+ * starts or ends inside a surrogate pair or a `\r\n` in either `oldText` or `newText`.
  */
 export function minimalEdit(oldText: string, newText: string): TextEdit | null {
   if (oldText === newText) return null;
   let { from, to } = changedRange(oldText, newText);
-  if (splitsPair(oldText, from)) from--;
-  if (splitsPair(oldText, to)) to++;
+  if (from > 0 && (splitsPair(oldText, from) || splitsPair(newText, from))) from--;
+  const newEnd = newText.length - (oldText.length - to);
+  if (to < oldText.length && (splitsPair(oldText, to) || splitsPair(newText, newEnd))) to++;
   const tail = oldText.length - to;
   return { from, to, insert: newText.slice(from, newText.length - tail) };
 }
@@ -102,7 +105,7 @@ export function applyTextEdit(text: string, edit: TextEdit): string {
 /** Apply line edits that don't overlap, all given against `lines`. */
 export function applyLineEdits(lines: readonly string[], edits: readonly LineEdit[]): string[] {
   const out = [...lines];
-  const ordered = [...edits].sort((a, b) => b.start - a.start);
+  const ordered = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
   ordered.forEach((e, i) => {
     const next = ordered[i - 1];
     if (e.start > e.end || (next && e.end > next.start)) throw new RangeError('Line edits overlap.');

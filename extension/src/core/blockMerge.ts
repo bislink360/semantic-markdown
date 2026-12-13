@@ -1,7 +1,8 @@
 import { segmentSmd, type Segment } from './blocks';
 import { isFrontMatterRefusal, readFrontMatterBlock } from './frontMatterEdit';
+import { parseFrontMatter } from './frontmatter';
 import { parseSmdTokens } from './render';
-import { specVersion } from './specVersion';
+import { LATEST_SPEC, readSpec } from './specVersion';
 
 /**
  * A three-way merge of `.smd` text that knows its blocks, for `smd merge` (a Git merge driver). It is meant for the
@@ -579,7 +580,9 @@ export function blockMerge(base: string, ours: string, theirs: string, options: 
 
 function mergeBlocks(base: string, ours: string, theirs: string, options: BlockMergeOptions): BlockMergeResult | BlockMergeDoubt {
   const texts = [base, ours, theirs] as const;
-  if (new Set(texts.map((t) => specVersion(t))).size > 1) return { doubt: 'the versions are read with different spec versions' };
+  if (new Set(texts.map((t) => readSpec(parseFrontMatter(t).data.smd).declared ?? LATEST_SPEC)).size > 1) {
+    return { doubt: 'the versions are read with different spec versions' };
+  }
   const v: Versions = { base: splitLines(base), ours: splitLines(ours), theirs: splitLines(theirs) };
   const regions = merge3(v.base, v.ours, v.theirs, true);
   if (!regions) return { doubt: 'the versions differ too much to compare line by line' };

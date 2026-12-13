@@ -2,7 +2,8 @@ import type MarkdownIt from 'markdown-it';
 import type { Options, Renderer, Token } from 'markdown-it';
 import katex from 'katex';
 import { attrsToStyle, escapeHtml, htmlAttrs, resolveColor, type Attrs } from './attrs';
-import { todayOf } from './clock';
+import { dueState } from './clock';
+export { dueState } from './clock';
 import { FigureCounter, type FigureNumber } from './figures';
 import { idHref, ownSupersededId, splitIdRef } from './idTarget';
 import { unknownContainerTitle } from './containers';
@@ -18,9 +19,10 @@ import { CALLOUT_TYPES, idList, STATUS_VALUES } from './spec';
 import type { ReviewItem } from './review';
 import { CLOSED_STATES, hasReviewBlocks, type ReviewType } from './reviewKinds';
 import type { SpecEnv } from './specVersion';
-import type { SmdContext } from './markdownItSetup';
+import type { ComputedSourceOptions, SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
 import type { Env } from './render';
+import { splitFileRef, splitKbdKeys } from './util';
 
 /** HTML for .smd blocks and inline directives, shared by renderSmd and the markdown-it plugin. */
 
@@ -394,7 +396,8 @@ function tagsOf(part: Token[]): TokenTags {
         if (target) pushUnique(backlinkEntry(tags.backlinks, target).limitedBy, ownId);
       }
     }
-    if ((meta.name === 'comment' || meta.name === 'suggestion') && (v.status ?? 'open').toLowerCase() === 'open') {
+    const isAnswerComment = meta.name === 'comment' && (v.kind ?? '').toLowerCase() === 'answer';
+    if (!isAnswerComment && (meta.name === 'comment' || meta.name === 'suggestion') && (v.status ?? 'open').toLowerCase() === 'open') {
       for (const written of idList(v.for ?? '')) {
         const target = localTargetId(written);
         if (target) backlinkEntry(tags.backlinks, target).openReviews++;
@@ -638,11 +641,21 @@ function apiOpen(c: ContainerView): string {
     `<div class="smd-api-body">\n`;
 }
 
+function computedOptions(c: ContainerView): ComputedSourceOptions {
+  const opts = c.ctx.options(c.env);
+  const readFile = opts.readFile;
+  return {
+    today: opts.today,
+    readFile: readFile ? (p) => readFile(p, c.env) : undefined,
+    reviewBlocks: opts.reviewBlocks,
+  };
+}
+
 function riskMatrixOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = c.meta.title ? `<div class="smd-risk-matrix-title">${c.inline(c.meta.title)}</div>` : '';
   const source = c.env?.source ?? c.meta.source ?? '';
-  const grid = c.ctx.riskMatrix?.(source, c.m) ?? '';
+  const grid = c.ctx.riskMatrix?.(source, c.m, computedOptions(c)) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-risk-matrix'], c.style)}${c.dataLine}>${title}${grid}<div class="smd-risk-matrix-body">\n`;
 }
 
@@ -652,7 +665,8 @@ function traceMatrixOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['traceMatrix.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.traceMatrix?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.traceMatrix?.(source, c.m, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-trace-matrix'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -660,7 +674,8 @@ function dependencyGraphOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['depGraph.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.dependencyGraph?.(source, c.m, c.attrs.values.root, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.dependencyGraph?.(source, c.m, c.attrs.values.root, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-dependency-graph'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -668,7 +683,8 @@ function docHealthOpen(c: ContainerView): string {
   c.meta.close = '</div></div>';
   const title = `<div class="smd-computed-title">${c.meta.title ? c.inline(c.meta.title) : escapeHtml(c.m['docHealth.label'])}</div>`;
   const source = c.env?.source ?? c.meta.source ?? '';
-  const body = c.ctx.docHealth?.(source, c.m, c.ctx.options(c.env).today) ?? '';
+  const opts = computedOptions(c);
+  const body = c.ctx.docHealth?.(source, c.m, opts.today, opts) ?? '';
   return `<div${htmlAttrs(c.attrs, ['smd-computed', 'smd-doc-health'], c.style)}${c.dataLine}>${title}${body}<div class="smd-computed-body">\n`;
 }
 
@@ -816,8 +832,8 @@ function incidentOpen(c: ContainerView): string {
   const facts = [
     values.commander ? escapeHtml(label(c.m, 'incident.commander', { name: values.commander })) : '',
     values.detected ? escapeHtml(label(c.m, 'incident.detected', { time: values.detected })) : '',
-    ttm ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttm', { duration: ttm }))}</span>` : '',
-    ttr ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttr', { duration: ttr }))}</span>` : '',
+    ttm ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttm', { duration: ttm }))}</span>` : (values.mitigated ? escapeHtml(label(c.m, 'incident.mitigated', { time: values.mitigated })) : ''),
+    ttr ? `<span class="smd-incident-metric">${escapeHtml(label(c.m, 'incident.ttr', { duration: ttr }))}</span>` : (values.resolved ? escapeHtml(label(c.m, 'incident.resolved', { time: values.resolved })) : ''),
   ];
   const out = tagOpen(c, c.m['incident.label'], pills, facts, [
     ...(severity ? [`smd-incident-${severity.replace(/[^a-z0-9-]/g, '')}`] : []),
@@ -1027,9 +1043,8 @@ function badge(d: Directive): string {
 }
 
 function kbd({ content }: Directive): string {
-  return content
-    .split('+')
-    .map((k) => `<kbd>${escapeHtml(k.trim())}</kbd>`)
+  return splitKbdKeys(content)
+    .map((k) => `<kbd>${escapeHtml(k)}</kbd>`)
     .join('<span class="smd-kbd-plus">+</span>');
 }
 
@@ -1161,9 +1176,7 @@ function metric(d: Directive): string {
 
 function fileDirective({ content }: Directive): string {
   const raw = content.trim();
-  const m = /^(.*?):(\d+(?:-\d+)?)$/.exec(raw);
-  const path = m ? m[1] : raw;
-  const line = m ? m[2] : '';
+  const { path, line } = splitFileRef(raw);
   const safeHref = quoteCite(path);
   const href = safeHref ? `${safeHref}${line ? `#L${line.replace('-', '-L')}` : ''}` : undefined;
   const labelHtml = `<span class="smd-file-icon" aria-hidden="true">📄</span><code>${escapeHtml(raw)}</code>`;
@@ -1225,16 +1238,13 @@ const DIRECTIVES = new Map<string, (d: Directive) => string>([
 
 /** `:depends[R1,R2]` (spec v2): "depends on R1, R2", each id linked to its block. */
 function depends({ content, m }: Directive): string {
-  const ids = idList(content).map((id) => `<a class="smd-ref" href="#${escapeHtml(id)}">${escapeHtml(id)}</a>`).join(', ');
+  const ids = idList(content).map((id) => {
+    const other = splitIdRef(id);
+    const href = other.path ? idHref(other) : `#${id}`;
+    const cls = other.path ? 'smd-ref smd-ref-document' : 'smd-ref';
+    return `<a class="${cls}" href="${escapeHtml(href)}">${escapeHtml(id)}</a>`;
+  }).join(', ');
   return `<span class="smd-depends">${htmlLabel(m, 'tag.dependsOn', { ids })}</span>`;
-}
-
-/** overdue | soon (≤ 7 days) | later | invalid */
-export function dueState(date: string, today = todayOf()): 'overdue' | 'soon' | 'later' | 'invalid' {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return 'invalid';
-  const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
-  if (days < 0) return 'overdue';
-  return days <= 7 ? 'soon' : 'later';
 }
 
 // Footnotes (GitHub's markup: ids, data-footnote-* attributes and the hidden "Footnotes" label)
@@ -1301,21 +1311,28 @@ interface RuleCall {
 /** ```ts file="../src/app.ts" lines="10-20" — embed (part of) a real file so docs never drift from code. */
 function framedFence(call: RuleCall, previous: RenderRule, fence: FenceInfo, line: string, ctx: SmdContext): string {
   const token = call.tokens[call.idx];
+  const savedInfo = token.info;
+  const savedContent = token.content;
   let title = fence.title;
-  if (fence.file) {
-    const loaded = ctx.options(call.env).readFile?.(fence.file, call.env);
-    const range = fence.lines ? `:${fence.lines[0]}-${fence.lines[1]}` : '';
-    title ??= fence.file + range;
-    if (loaded === undefined) {
-      return `<div class="smd-code" data-line="${line}"><div class="smd-code-title">${escapeHtml(title)}</div><div class="smd-error">${label(ctx.messages(call.env), 'code.cannotRead', { file: escapeHtml(fence.file) })}</div></div>\n`;
+  try {
+    if (fence.file) {
+      const loaded = ctx.options(call.env).readFile?.(fence.file, call.env);
+      const range = fence.lines ? `:${fence.lines[0]}-${fence.lines[1]}` : '';
+      title ??= fence.file + range;
+      if (loaded === undefined) {
+        return `<div class="smd-code" data-line="${line}"><div class="smd-code-title">${escapeHtml(title)}</div><div class="smd-error">${label(ctx.messages(call.env), 'code.cannotRead', { file: escapeHtml(fence.file) })}</div></div>\n`;
+      }
+      token.content = sliceLines(loaded, fence.lines).text;
+      if (!fence.lang) token.info = langFromPath(fence.file);
     }
-    token.content = sliceLines(loaded, fence.lines).text;
-    if (!fence.lang) token.info = langFromPath(fence.file);
+    // Highlight hljs output needs a language without the extra info words.
+    token.info = (fence.lang || token.info).trim();
+    const code = highlightLines(previous(call.tokens, call.idx, call.opts, call.env, call.self), fence);
+    return `<div class="smd-code" data-line="${line}">${codeHeader(title, fence.lang)}${code}</div>\n`;
+  } finally {
+    token.info = savedInfo;
+    token.content = savedContent;
   }
-  // Highlight hljs output needs a language without the extra info words.
-  token.info = (fence.lang || token.info).trim();
-  const code = highlightLines(previous(call.tokens, call.idx, call.opts, call.env, call.self), fence);
-  return `<div class="smd-code" data-line="${line}">${codeHeader(title, fence.lang)}${code}</div>\n`;
 }
 
 /** Absolutely positioned bands behind the code; keeps hljs markup intact across lines. */

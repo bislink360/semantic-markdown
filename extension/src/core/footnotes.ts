@@ -3,6 +3,7 @@ import { parseFrontMatter } from './frontmatter';
 import { SmdLineScanner } from './scanBlocks';
 import { specVersion, type SpecVersion } from './specVersion';
 import { maskCodeSpans } from './codeSpans';
+import { codeFenceOpen } from './util';
 
 /**
  * Footnotes as written in the source (GFM): `[^label]` references and `[^label]: text` definitions,
@@ -88,13 +89,14 @@ function referencesIn(line: string, at: number, from: number): FootnoteReference
 
 /** A line that starts another block, so it ends a definition instead of continuing its text. */
 const BLOCK_START = [
-  /^\s{0,3}#{1,6}(\s|$)/, /^\s{0,3}>/, /^\s{0,3}(`{3,}|~{3,})/, /^\s{0,3}:{3,}/, /^\s{0,3}\$\$/, /^\s{0,3}([-*+]|1[.)])\s/, DEFINITION,
+  /^ {0,3}#{1,6}(\s|$)/, /^ {0,3}>/, /^ {0,3}:{3,}/, /^ {0,3}\$\$/, /^ {0,3}([-*+]|1[.)])\s/, DEFINITION,
 ];
 
-const MATH_START = /^\s{0,3}\$\$/;
+const MATH_START = /^ {0,3}\$\$/;
 
 /** Whether a line starts another block (BLOCK_START); in spec v2 a `$$` line does only when display math opens on it. */
 function startsBlock(line: string, spec: SpecVersion): boolean {
+  if (codeFenceOpen(line)) return true;
   if (spec === 2 && MATH_START.test(line)) return displayMathOpener(line.trim()) !== null;
   return BLOCK_START.some((re) => re.test(line));
 }

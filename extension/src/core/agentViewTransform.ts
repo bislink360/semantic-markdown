@@ -1,4 +1,5 @@
 import type { AgentViewOptions } from './agentView';
+import { peopleOnly } from './audience';
 import { changelogEntries, versionLabel, type ChangelogEntry } from './changelog';
 import type { ConstraintPointer } from './constraints';
 import { closedBy, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, isKnownContainer, parseContainerInfo, type ContainerInfo } from './containers';
@@ -193,8 +194,10 @@ function withId(head: ContainerHead, id: string | undefined): ContainerHead {
 /** What the view reads included files with: nothing when includes are only pointers. */
 export const viewReader = (options: AgentViewOptions) => (options.includes === false ? undefined : options.readFile);
 
-/** Blocks a section view carries into its head from elsewhere, which say where they are (t-71). */
-const CARRIED_HEADS: ReadonlySet<string> = new Set(['agent', 'non-goals', 'danger']);
+/** Blocks a section view unconditionally carries into its head from elsewhere, which say where they are. */
+const CARRIED_HEADS: ReadonlySet<string> = new Set(
+  Object.entries(CONTAINERS).filter(([, def]) => def.carriedIntoSections && !def.attrs?.includes('applies-to')).map(([name]) => name),
+);
 
 export interface TransformOptions extends AgentViewOptions {
   onlyAgentBlocks?: boolean;
@@ -324,8 +327,8 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   const tagsHere = () => (tags === null ? (tags = tagContext(lines.join('\n'), options.file)) : tags);
   let named: ReadonlySet<string> | undefined;
   const namedInView = (id: string) => (named ??= namedIds(lines, inScope)).has(id);
-  const inAgent = () => stack.some((f) => f.name === 'agent');
-  const inKept = () => stack.some((f) => f.name === 'agent' || f.name === 'non-goals');
+  const inKept = () => stack.some((f) => (f.name === 'agent' && !f.instructionsOff) || f.name === 'non-goals');
+  const inHeadCarry = () => inKept() || stack.some((f) => f.instructionsOff);
   const inDanger = () => stack.some((f) => f.name === 'danger') || alertView.callout() === 'danger';
   const condensedHere = () => {
     if (alertView.callout() === 'danger') return false;
@@ -339,10 +342,10 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   const modeAllows = (at: number): boolean => {
     switch (mode.kind) {
       case 'all': return true;
-      case 'agent-blocks': return inKept();
-      case 'dangers': return inDanger() && !inAgent();
-      case 'mandatory': return inKept() || inDanger();
-      case 'constraints': return inDanger() && !inAgent();
+      case 'agent-blocks': return inHeadCarry();
+      case 'dangers': return inDanger() && !inKept();
+      case 'mandatory': return inHeadCarry() || inDanger();
+      case 'constraints': return inDanger() && !inKept();
       case 'pick': return mode.pick.lines(options.docPath ?? ROOT_DOC, at);
     }
   };
@@ -369,7 +372,15 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   const evidenceAfter = options.evidence === 'full' ? evidenceFollower(lines, options) : undefined;
   const closeFrame = (frame: Frame, at: number) => {
     if (frame.close) emit(frame.close, at);
-    if (evidenceAfter && frame.visible) for (const l of evidenceAfter(frame.name, frame.start, at)) emit(l, at, false);
+    if (evidenceAfter && frame.visible && visibleAt(at)) {
+      for (const item of evidenceAfter(frame.name, frame.start, at)) {
+        out.push(item.line);
+        options.collect?.push([at, item.line]);
+        if (item.sourceLine !== undefined) {
+          trace?.entries.push({ file: trace.file, line: item.sourceLine, end: item.sourceLine, root: trace.root ?? item.sourceLine, text: item.line });
+        }
+      }
+    }
     const hides = (frame.drop && frame.name === 'human') || !!frame.condensed;
     const reachesView = hides && !frame.visible && Array.from({ length: at - frame.start }, (_, k) => frame.start + 1 + k).some(inScope);
     if (!frame.visible && !reachesView) return;
@@ -399,7 +410,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
   };
   const sink = options.constraintSink;
   const alertView = alertTags(alerts, lines, emit, flushDone, (callout, at) => {
-    if (sink && inScope(at) && !dropping() && !inAgent() && !inDanger()) recordConstraint(sink, callout, '', at);
+    if (sink && inScope(at) && !dropping() && !inKept() && !inDanger()) recordConstraint(sink, callout, '', at);
   }, withRef);
 
   for (let i = from; i < lines.length; i++) {
@@ -463,18 +474,19 @@ export function transform(lines: string[], from: number, inScope: (line: number)
     if (open && info) {
       flushDone(i);
       const title = info.title ? text(info.title) : '';
-      if (sink && inScope(i) && !dropping() && !inAgent() && !inDanger()) {
+      if (sink && inScope(i) && !dropping() && !inKept() && !inDanger()) {
         recordConstraint(sink, info.name, info.name === 'include' ? info.attrs.values.file ?? '' : title, i, info.attrs.values.status, info.attrs.id);
       }
       const frame: Frame = { name: info.name, colons: open[2].length, drop: false, start: i, visible: inScope(i) && !dropping() };
-      stack.push(frame);
-      if (info.name === 'human' && !options.includeHuman) { frame.drop = true; continue; }
       if (info.name === 'agent' && options.includedInstructions === 'off' && options.docPath !== undefined) {
+        frame.instructionsOff = true;
+        stack.push(frame);
         emit(`[agent instructions in ${options.docPath} L${i + 1} not shown: this host keeps instructions from included files out]`, i);
         frame.drop = true;
-        frame.instructionsOff = true;
         continue;
       }
+      stack.push(frame);
+      if (info.name === 'human' && !options.includeHuman) { frame.drop = true; continue; }
       if (REVIEW_CONTAINERS.includes(info.name)) {
         const review = reviewHead(info.name, (options.review ?? reviewOf(lines)).get(i), info.attrs.values, title, !!options.includeReview);
         if (!review) {
@@ -486,7 +498,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
         frame.close = review.close;
         continue;
       }
-      if (info.name === 'details' && briefAt(i) && !inAgent()) {
+      if (info.name === 'details' && briefAt(i) && !inKept() && !inDanger()) {
         emit(`[details: ${title || 'Details'} — omitted, see L${i + 1}]`, i);
         frame.condensed = 'details';
         continue;
@@ -513,7 +525,7 @@ export function transform(lines: string[], from: number, inScope: (line: number)
         continue;
       }
       frame.id = info.attrs.id;
-      if (info.name === 'requirement' && options.brief && !inAgent() && info.attrs.values.status?.toLowerCase() === 'deprecated') {
+      if (info.name === 'requirement' && options.brief && !inKept() && !inDanger() && info.attrs.values.status?.toLowerCase() === 'deprecated') {
         emit(`[requirement${info.attrs.id ? ` ${info.attrs.id}` : ''} (deprecated): ${title || 'Requirement'} — omitted, see L${i + 1}]`, i);
         frame.condensed = 'deprecated';
         continue;
@@ -755,13 +767,15 @@ function renderFence(fence: { start: number; body: string[]; info: string }, end
 export function sectionViews(lines: string[], from: number, documentOptions: TransformOptions): (start: number, end: number) => string {
   const text = lines.join('\n');
   const variables = documentVariables(lines);
+  const skipped = sectionsOf(parseSmd(text).headings, lines.length).filter((s) => s.heading.agent === 'skip');
+  const inSkipped = (line: number) => skipped.some((s) => line >= s.start && line <= s.end);
   const options = {
     ...documentOptions, figures: expandedFigures(text, viewReader(documentOptions)), changelogs: changelogEntries(lines, 0, specVersion(variables)), variables, literalLines: literalLines(text),
     inlineMath: inlineMathLines(text),
   };
-  if (options.brief) return (start, end) => transform(lines, from, (l) => l >= start && l <= end, options);
+  if (options.brief) return (start, end) => transform(lines, from, (l) => l >= start && l <= end && !inSkipped(l), options);
   const emitted: Array<[number, string]> = [];
-  transform(lines, from, () => true, { ...options, collect: emitted });
+  transform(lines, from, (l) => !inSkipped(l), { ...options, collect: emitted });
   const bound = (line: number) => {
     let lo = 0;
     let hi = emitted.length;
@@ -790,29 +804,43 @@ export function neutralWrapper(line: string): string {
   return line.replace(/^(\s*)<(\/?(?:included|agent-instructions)\b)/i, '$1&lt;$2');
 }
 
-function evidenceFollower(lines: string[], options: TransformOptions): (name: string, start: number, end: number) => string[] {
-  let known: { blocks: DocumentBlock[]; records: EvidenceRecord[]; rangeView: (start: number, end: number) => string } | undefined;
+interface EmittedEvidenceLine {
+  line: string;
+  sourceLine?: number;
+}
+
+function evidenceFollower(lines: string[], options: TransformOptions): (name: string, start: number, end: number) => EmittedEvidenceLine[] {
+  let known: { blocks: DocumentBlock[]; records: EvidenceRecord[]; emitted: Array<[number, string]> } | undefined;
   const read = () => {
     if (!known) {
       const text = lines.join('\n');
+      const hidden = peopleOnly(text, !!options.includeHuman);
+      const inHidden = (line: number) => hidden.some(([a, b]) => line >= a && line <= b);
       const blocks = documentBlocks(text, options.today);
-      const rangeView = agentViewRanges(text, { today: options.today, lineRefs: options.lineRefs, includeHuman: options.includeHuman });
-      known = { blocks, records: evidenceRecords(text, blocks), rangeView };
+      const records = evidenceRecords(text, blocks).filter((r) => !inHidden(r.line));
+      const emitted: Array<[number, string]> = [];
+      const bodyStart = parseFrontMatter(text).bodyStartLine;
+      transform(lines, bodyStart, (l) => !inHidden(l), {
+        today: options.today, lineRefs: options.lineRefs, includeHuman: options.includeHuman, collect: emitted,
+      });
+      known = { blocks, records, emitted };
     }
     return known;
   };
   return (name, start, end) => {
     if (name !== 'requirement' && name !== 'acceptance') return [];
-    const { blocks, records, rangeView } = read();
+    const { blocks, records, emitted } = read();
     const block = blocks.find((b) => b.line === start && b.type === name);
     const id = typeof block?.attrs.id === 'string' ? block.attrs.id : undefined;
-    if (!id) return name === 'requirement' ? ['[evidence: none for this requirement, which has no id]'] : [];
+    if (!id) return name === 'requirement' ? [{ line: '[evidence: none for this requirement, which has no id]' }] : [];
     const mine = records.filter((r) => r.supports.some((t) => t.id === id) || r.contradicts.some((t) => t.id === id));
-    if (!mine.length) return name === 'requirement' ? [`[evidence: none for ${id}]`] : [];
+    if (!mine.length) return name === 'requirement' ? [{ line: `[evidence: none for ${id}]` }] : [];
     return mine.flatMap((r) => {
       const inside = r.line > start && r.line <= end;
-      const view = inside ? [] : rangeView(r.line, r.endLine).split('\n');
-      return [evidenceLine(r, id, inside), ...view];
+      const view = inside
+        ? []
+        : emitted.filter(([at]) => at >= r.line && at <= r.endLine).map(([at, line]) => ({ line, sourceLine: at }));
+      return [{ line: evidenceLine(r, id, inside) }, ...view];
     });
   };
 }

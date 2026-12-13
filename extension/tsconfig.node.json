@@ -22,7 +22,6 @@
     "src/jsonrpc.ts",
     "src/config.ts",
     "src/files.ts",
-    "src/git.ts",
     "src/workspace.ts"
   ]
 }

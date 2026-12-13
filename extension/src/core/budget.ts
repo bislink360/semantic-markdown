@@ -1,6 +1,10 @@
+import { peopleOnly } from './audience';
+import { alertLines, htmlCommentLines } from './parse';
 import type { Heading } from './render';
-import { lazyLineSet, literalLines } from './parse';
+import { SETTLED_REQUIREMENT, tagBlocks, type TagBlock } from './semanticTags';
+import { CONTAINERS } from './spec';
 import { openTaskLines } from './taskLines';
+import { own } from './util';
 
 /**
  * Token budgets for the agent view (`smd agent --max-tokens N`).
@@ -59,43 +63,79 @@ export interface BudgetResult {
 
 export interface BudgetSection { heading: Heading; start: number; end: number }
 
-/** `:::agent` and `:::non-goals` (semantic tags R57): what an agent must see whatever the budget. */
-const AGENT_BLOCK = /^\s*:{3,}\s*(?:agent|non-goals)(?![\w-])/;
-/** Key content besides open tasks, which are the ones `smd tasks` lists (see openTaskLines). */
-const KEY_CONTENT = [
-  /^\s*:{3,}\s*(?:danger|warning|question)(?![\w-])/,
-  /^ {0,3}>\s*\[!(?:CAUTION|WARNING)\]/i,
-  /^\s*:{3,}\s*decision\b.*\bstatus\s*=\s*["']?accepted\b/,
-  // A settled requirement and an unvalidated assumption (semantic tags R23 and phase 2).
-  /^\s*:{3,}\s*requirement(?![\w-]).*\bstatus\s*=\s*["']?(?:accepted|implemented|verified)\b/,
-  /^\s*:{3,}\s*assumption(?![\w-])(?!.*\bstatus\s*=\s*["']?(?:validated|invalid)\b)/,
-  // A limitation that is not resolved (semantic tags R70).
-  /^\s*:{3,}\s*limitation(?![\w-])(?!.*\bstatus\s*=\s*["']?resolved\b)/,
-  // A constraint (semantic tags R29): one that applies is never omitted, and the others are kept longer.
-  /^\s*:{3,}\s*constraint(?![\w-])/,
-];
-
 const within = (inner: BudgetSection, outer: BudgetSection) => inner.start >= outer.start && inner.end <= outer.end;
 const overlaps = (a: BudgetSection, b: BudgetSection) => a.start <= b.end && b.start <= a.end;
 
-/**
- * A test for whether a section of a document (given as its lines) has a line that matches one of `patterns` and is
- * text: a container line in code or display math is shown as written, so it opens nothing (see literalLines). The
- * document is parsed only when a line matches.
- */
-function markedSections(lines: string[], patterns: RegExp[], ordinary?: ReadonlySet<number>): (s: BudgetSection) => boolean {
-  const isLiteral = lazyLineSet(() => literalLines(lines.join('\n')));
-  return (s) => lines.slice(s.start, s.end + 1).some((l, k) => patterns.some((re) => re.test(l)) && !isLiteral(s.start + k) && !ordinary?.has(s.start + k));
+const SETTLED_QUESTION_STATES = new Set(['answered', 'incorporated', 'withdrawn']);
+
+/** Whether zero-based `line` is hidden from agents (`{agent=skip}`, `:::human` or a block HTML comment). */
+function hiddenAgentLine(text: string): (line: number) => boolean {
+  const people = peopleOnly(text);
+  const comments = htmlCommentLines(text);
+  if (!people.length && !comments.length) return () => false;
+  return (line) => people.some(([a, b]) => line >= a && line <= b)
+    || comments.some(([a, b]) => line >= a && line < b);
 }
 
-/** Sections that may be omitted: not level 1, not skipped, no agent instructions, not requested. */
+/** Whether a `TagBlock` is active key content under token budgeting (`CONTAINERS[name].budgetTier`). */
+function isActiveKeyBlock(b: TagBlock): boolean {
+  const spec = own(CONTAINERS, b.name);
+  const tier = spec?.budgetTier;
+  if (tier !== 'key' && tier !== 'mandatory') return false;
+  const status = (b.values.status ?? spec?.defaults?.status ?? '').trim().toLowerCase();
+  switch (b.name) {
+    case 'decision': return status === 'accepted';
+    case 'requirement': return SETTLED_REQUIREMENT.includes(status);
+    case 'assumption': return status !== 'validated' && status !== 'invalid';
+    case 'limitation': return status !== 'resolved';
+    case 'risk': return status !== 'closed';
+    case 'question': return !SETTLED_QUESTION_STATES.has(status);
+    case 'gate': return status !== 'waived';
+    case 'milestone': return status !== 'completed';
+    case 'incident': return status !== 'resolved';
+    default: return true;
+  }
+}
+
+/** Zero-based lines of unconditionally mandatory containers (`agent`, `non-goals`, `danger`) and `[!CAUTION]` alerts. */
+function mandatoryLines(text: string): number[] {
+  const hidden = hiddenAgentLine(text);
+  const out: number[] = [];
+  for (const b of tagBlocks(text)) {
+    const spec = own(CONTAINERS, b.name);
+    if (spec?.budgetTier === 'mandatory' && spec.carriedIntoSections && !spec.attrs?.includes('applies-to') && !hidden(b.line)) {
+      out.push(b.line);
+    }
+  }
+  for (const a of alertLines(text)) {
+    if (a.callout === 'danger' && !hidden(a.marker)) out.push(a.marker);
+  }
+  return out;
+}
+
+/** Zero-based lines of active key content (open tasks, key/mandatory containers, `[!WARNING]`/`[!CAUTION]` alerts). */
+function keyContentLines(text: string, ordinary?: ReadonlySet<number>): number[] {
+  const hidden = hiddenAgentLine(text);
+  const out = openTaskLines(text).filter((line) => !hidden(line));
+  for (const b of tagBlocks(text)) {
+    if (!hidden(b.line) && !ordinary?.has(b.line) && isActiveKeyBlock(b)) out.push(b.line);
+  }
+  for (const a of alertLines(text)) {
+    if ((a.callout === 'warning' || a.callout === 'danger') && !hidden(a.marker)) out.push(a.marker);
+  }
+  return out;
+}
+
+/** Sections that may be omitted: not level 1, not skipped, no mandatory instructions, not requested. */
 export function omittableSections(sections: BudgetSection[], lines: string[], requested: BudgetSection[] | null): BudgetSection[] {
-  const hasAgentBlock = markedSections(lines, [AGENT_BLOCK]);
-  return sections.filter((s) =>
+  const candidates = sections.filter((s) =>
     s.heading.level > 1
     && s.heading.agent !== 'skip'
-    && !requested?.some((r) => overlaps(s, r))
-    && !hasAgentBlock(s));
+    && !requested?.some((r) => overlaps(s, r)));
+  if (!candidates.length) return [];
+  const locked = mandatoryLines(lines.join('\n'));
+  if (!locked.length) return candidates;
+  return candidates.filter((s) => !locked.some((l) => l >= s.start && l <= s.end));
 }
 
 /**
@@ -105,10 +145,9 @@ export function omittableSections(sections: BudgetSection[], lines: string[], re
 export function omissionOrder(
   candidates: BudgetSection[], lines: string[], cost: (s: BudgetSection) => number, ordinary?: ReadonlySet<number>,
 ): BudgetSection[] {
-  const openTasks = candidates.length ? openTaskLines(lines.join('\n')) : [];
-  const hasKeyContent = markedSections(lines, KEY_CONTENT, ordinary);
-  // 1 when the section has content worth keeping longer (see the module comment), else 0.
-  const keepTier = (s: BudgetSection) => (openTasks.some((l) => l >= s.start && l <= s.end) || hasKeyContent(s) ? 1 : 0);
+  if (!candidates.length) return [];
+  const keyLines = keyContentLines(lines.join('\n'), ordinary);
+  const keepTier = (s: BudgetSection) => (keyLines.some((l) => l >= s.start && l <= s.end) ? 1 : 0);
   const ranked = candidates.map((s) => ({ s, tier: keepTier(s), tokens: cost(s) }));
   ranked.sort((a, b) => a.tier - b.tier
     || b.s.heading.level - a.s.heading.level

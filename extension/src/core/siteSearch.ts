@@ -1,5 +1,8 @@
 import { agentViewRanges } from './agentView';
 import { parseFrontMatter } from './frontmatter';
+import { hasIncludes } from './include';
+import { expandIncludedSource } from './includeText';
+import { parseSmd } from './parse';
 import type { Heading } from './render';
 
 /**
@@ -45,12 +48,18 @@ export interface SearchPage {
 }
 
 /** One page's entry: the intro and each section cut from the agent view of the whole document. */
-export function searchDoc(page: SearchPage, options: { today?: string } = {}): SearchDoc {
-  const fm = parseFrontMatter(page.text);
-  const view = agentViewRanges(page.text, { includeHuman: true, lineRefs: false, today: options.today });
-  const lastLine = page.text.split(/\r?\n/).length - 1;
+export function searchDoc(
+  page: SearchPage,
+  options: { today?: string; readFile?: (relativePath: string) => string | undefined } = {},
+): SearchDoc {
+  const expanded = options.readFile && hasIncludes(page.text) ? expandIncludedSource(page.text, options.readFile) : page.text;
+  const fm = parseFrontMatter(expanded);
+  const view = agentViewRanges(expanded, { includeHuman: true, lineRefs: false, today: options.today });
+  const lastLine = expanded.split(/\r?\n/).length - 1;
   const range = (start: number, end: number) => (start <= end ? excerpt(view(start, end)) : '');
-  const headings = page.headings;
+  const headings = expanded !== page.text
+    ? parseSmd(expanded).headings.map((h, i) => ({ ...h, slug: page.headings[i]?.slug ?? h.slug }))
+    : monotonicHeadings(page.headings);
   const first = headings[0]?.line ?? lastLine + 1;
   return {
     t: page.title,
@@ -59,6 +68,19 @@ export function searchDoc(page: SearchPage, options: { today?: string } = {}): S
     x: range(fm.bodyStartLine, first - 1),
     h: headings.map((h, i) => ({ h: h.text, a: h.slug, x: range(h.line + 1, (headings[i + 1]?.line ?? lastLine + 1) - 1) })),
   };
+}
+
+/** Drop headings whose line numbers move backwards (such as unexpanded included headings from another file's line space). */
+function monotonicHeadings(headings: readonly Heading[]): Heading[] {
+  const out: Heading[] = [];
+  let prev = -1;
+  for (const h of headings) {
+    if (h.line > prev) {
+      out.push(h);
+      prev = h.line;
+    }
+  }
+  return out;
 }
 
 /** Agent-view text as a short plain excerpt: tags, Markdown marks and extra whitespace removed. */
