@@ -270,7 +270,20 @@
   // UI state kept across re-renders (and, in VS Code, across the panel being hidden):
   // active tab per tab group and user-toggled <details>, keyed by content, not position.
   const saved = (vscode && vscode.getState()) || {};
-  const ui = { tabs: saved.tabs || {}, open: saved.open || {}, lens: saved.lens || 'all' };
+  const initialViewTab = document.body?.dataset?.smdInitialTab === 'graph' ? 'graph' : 'preview';
+  const ui = {
+    tabs: saved.tabs || {},
+    open: saved.open || {},
+    lens: saved.lens || 'all',
+    viewTab: saved.viewTab || initialViewTab,
+    graph: saved.graph || {
+      families: { hierarchy: true, flow: false, semantic: true, refs: true },
+      scope: 'all',
+      zoom: 100,
+      search: '',
+      selected: '',
+    },
+  };
   // State the page's other scripts keep with the runtime's (setState() replaces the whole state).
   let appState = saved.app;
   // Where the page is: the anchor at the top of the viewport (null at the very top) and the document
@@ -286,6 +299,15 @@
 
   const withApp = (state) => (appState === undefined ? state : { ...state, app: appState });
 
+  function hasCustomGraphState(g) {
+    if (!g || typeof g !== 'object') return false;
+    if (g.scope && g.scope !== 'all') return true;
+    if (g.zoom && g.zoom !== 100) return true;
+    if (g.search || g.selected) return true;
+    const f = g.families;
+    return Boolean(f && (f.hierarchy === false || f.flow === true || f.semantic === false || f.refs === false));
+  }
+
   function saveState() {
     if (!vscode) return;
     if (!isPreview) {
@@ -295,6 +317,8 @@
     const at = place || { anchor: null, version: pageVersion };
     const next = { anchor: at.anchor, version: at.version, tabs: ui.tabs, open: ui.open };
     if (ui.lens && ui.lens !== 'all') next.lens = ui.lens;
+    if (ui.viewTab && ui.viewTab !== 'preview') next.viewTab = ui.viewTab;
+    if (hasCustomGraphState(ui.graph)) next.graph = ui.graph;
     vscode.setState(withApp(next));
     // The extension keeps a copy for a page that comes back without its state, and drops the edits this place includes.
     vscode.postMessage({ type: 'position', anchor: at.anchor, version: at.version });
@@ -1000,6 +1024,439 @@
     });
   }
 
+  // ---------- Preview | Graph top view switcher & interactive Semantic Graph Explorer ----------
+
+  function requestRevealLine(line) {
+    if (typeof line !== 'number' || !Number.isFinite(line) || line < 0) return;
+    if (vscode) vscode.postMessage({ type: 'revealLine', line });
+    if (typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('smd-reveal-line', { detail: { line } }));
+    }
+  }
+
+  function findViewBar() {
+    if (document.querySelector) return document.querySelector('.smd-preview-viewbar');
+    const list = document.querySelectorAll ? document.querySelectorAll('.smd-preview-viewbar') : [];
+    return list[0] || null;
+  }
+
+  function selectPreviewViewTab(tabName, focusTab) {
+    const bar = findViewBar();
+    const previewRoot = document.getElementById ? document.getElementById('smd-root') : null;
+    const graphRoot = document.getElementById ? document.getElementById('smd-graph-root') : null;
+    if (!bar || !previewRoot || !graphRoot) return;
+    const isGraph = tabName === 'graph';
+    ui.viewTab = isGraph ? 'graph' : 'preview';
+    previewRoot.hidden = isGraph;
+    graphRoot.hidden = !isGraph;
+    const btns = Array.from(bar.querySelectorAll('[role="tab"]'));
+    btns.forEach((btn) => {
+      const match = btn.getAttribute('data-view-tab') === ui.viewTab;
+      btn.setAttribute('aria-selected', String(match));
+      btn.setAttribute('tabindex', match ? '0' : '-1');
+      if (focusTab && match) btn.focus();
+    });
+    saveState();
+  }
+
+  function initPreviewViewTabs() {
+    const bar = findViewBar();
+    if (!bar) return;
+    if (!bar.dataset.smdBound) {
+      bar.dataset.smdBound = '1';
+      const btns = Array.from(bar.querySelectorAll('[role="tab"]'));
+      btns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectPreviewViewTab(btn.getAttribute('data-view-tab') || 'preview', false);
+        });
+      });
+      bar.addEventListener('keydown', (e) => {
+        const from = btns.indexOf(e.target);
+        const to = from < 0 ? -1 : tabKeyTarget(e.key, from, btns.length);
+        if (to < 0) return;
+        e.preventDefault();
+        selectPreviewViewTab(btns[to].getAttribute('data-view-tab') || 'preview', true);
+      });
+    }
+    selectPreviewViewTab(ui.viewTab, false);
+  }
+
+  function initGraphExplorer(scope) {
+    const host = scope || document;
+    const views = host.classList && host.classList.contains('smd-gview')
+      ? [host]
+      : (host.querySelectorAll ? Array.from(host.querySelectorAll('.smd-gview')) : []);
+    views.forEach((gview) => {
+      if (gview.dataset.smdGviewBound) return;
+      gview.dataset.smdGviewBound = '1';
+      if (!ui.graph || typeof ui.graph !== 'object') {
+        ui.graph = { families: { hierarchy: true, flow: false, semantic: true, refs: true }, scope: 'all', zoom: 100, search: '', selected: '' };
+      }
+      if (!ui.graph.families) ui.graph.families = { hierarchy: true, flow: false, semantic: true, refs: true };
+
+      const svg = gview.querySelector('.smd-gview-svg');
+      const canvas = gview.querySelector('.smd-gview-canvas');
+      const inspector = gview.querySelector('.smd-gview-inspector');
+      const searchInput = gview.querySelector('.smd-gview-search');
+      const visibleEdgesEl = gview.querySelector('.smd-gview-visible-edges');
+      const zoomReadout = gview.querySelector('.smd-gview-zoom-readout');
+      const nodes = Array.from(gview.querySelectorAll('.smd-gview-node'));
+      const edges = Array.from(gview.querySelectorAll('.smd-gview-edge'));
+      const nodeMap = new Map(nodes.map((n) => [n.getAttribute('data-node-key') || '', n]));
+
+      const baseW = Number((svg && svg.getAttribute('data-base-width')) || 800);
+      const baseH = Number((svg && svg.getAttribute('data-base-height')) || 500);
+
+      function nodeMatchesScope(node) {
+        const sc = ui.graph.scope || 'all';
+        if (sc === 'all') return true;
+        const cat = node.getAttribute('data-node-category');
+        if (cat === 'root') return true;
+        if (sc === 'structure') return cat === 'section' || Boolean(node.getAttribute('data-node-display-id'));
+        if (sc === 'semantic') return cat === 'semantic';
+        return true;
+      }
+
+      function applyZoom() {
+        const z = Math.max(50, Math.min(200, Number(ui.graph.zoom) || 100));
+        ui.graph.zoom = z;
+        if (svg) {
+          svg.setAttribute('width', String(Math.round((baseW * z) / 100)));
+          svg.setAttribute('height', String(Math.round((baseH * z) / 100)));
+        }
+        if (zoomReadout) zoomReadout.textContent = z + '%';
+      }
+
+      function renderInspector(selectedNode, visibleEdgeList) {
+        if (!inspector) return;
+        if (!selectedNode) {
+          const p = document.createElement('p');
+          p.className = 'smd-gview-inspector-hint';
+          p.textContent = 'Click any node to inspect its 1-hop incoming and outgoing edges, weights, and source location. Double-click a node to jump directly to its source line.';
+          inspector.replaceChildren(p);
+          return;
+        }
+
+        const key = selectedNode.getAttribute('data-node-key') || '';
+        const badgeText = selectedNode.getAttribute('data-node-badge') || '';
+        const dispId = selectedNode.getAttribute('data-node-display-id') || '';
+        const statusText = selectedNode.getAttribute('data-node-status') || '';
+        const titleText = selectedNode.getAttribute('data-node-title') || key;
+        const rawLine = selectedNode.getAttribute('data-node-line');
+        const lineNum = rawLine !== null && rawLine !== '' ? Number(rawLine) : null;
+        const anchor = selectedNode.getAttribute('data-node-anchor') || '';
+
+        const frag = document.createDocumentFragment();
+        const head = document.createElement('div');
+        head.className = 'smd-gview-insp-head';
+
+        const badge = document.createElement('span');
+        badge.className = 'smd-gview-insp-badge';
+        badge.textContent = dispId ? badgeText + ' · #' + dispId : badgeText;
+        head.appendChild(badge);
+
+        if (statusText) {
+          const st = document.createElement('span');
+          st.className = 'smd-gview-stat';
+          st.textContent = statusText;
+          head.appendChild(st);
+        }
+        if (lineNum !== null) {
+          const ln = document.createElement('span');
+          ln.className = 'smd-gview-stat';
+          ln.textContent = 'L' + (lineNum + 1);
+          head.appendChild(ln);
+        }
+        frag.appendChild(head);
+
+        const titleEl = document.createElement('p');
+        titleEl.className = 'smd-gview-insp-title';
+        titleEl.textContent = titleText;
+        frag.appendChild(titleEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'smd-gview-insp-actions';
+        if (lineNum !== null) {
+          const jumpBtn = document.createElement('button');
+          jumpBtn.type = 'button';
+          jumpBtn.className = 'smd-gview-btn';
+          jumpBtn.textContent = 'Reveal in Editor (L' + (lineNum + 1) + ')';
+          jumpBtn.addEventListener('click', () => requestRevealLine(lineNum));
+          actions.appendChild(jumpBtn);
+        }
+        if (document.getElementById('smd-view-tab-preview') && (anchor || lineNum !== null)) {
+          const prevBtn = document.createElement('button');
+          prevBtn.type = 'button';
+          prevBtn.className = 'smd-gview-btn';
+          prevBtn.textContent = 'Show in Preview';
+          prevBtn.addEventListener('click', () => {
+            selectPreviewViewTab('preview', false);
+            const targetEl = anchor ? document.getElementById(anchor) : null;
+            if (targetEl) targetEl.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' });
+            else if (lineNum !== null) scrollToLine(lineNum);
+          });
+          actions.appendChild(prevBtn);
+        }
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'smd-gview-btn';
+        clearBtn.textContent = 'Clear';
+        clearBtn.addEventListener('click', () => {
+          ui.graph.selected = '';
+          refreshGraph();
+          saveState();
+        });
+        actions.appendChild(clearBtn);
+        frag.appendChild(actions);
+
+        const outgoing = visibleEdgeList.filter((e) => e.getAttribute('data-edge-from') === key);
+        const incoming = visibleEdgeList.filter((e) => e.getAttribute('data-edge-to') === key);
+
+        function appendHopGroup(heading, list, dir) {
+          const sub = document.createElement('div');
+          sub.className = 'smd-gview-insp-sub';
+          sub.textContent = heading + ' (' + list.length + ')';
+          frag.appendChild(sub);
+          if (!list.length) {
+            const none = document.createElement('p');
+            none.className = 'smd-gview-inspector-hint';
+            none.textContent = 'None in active filters.';
+            frag.appendChild(none);
+            return;
+          }
+          const ul = document.createElement('ul');
+          ul.className = 'smd-gview-hop-list';
+          list.forEach((edgeEl) => {
+            const peerKey = edgeEl.getAttribute(dir === 'out' ? 'data-edge-to' : 'data-edge-from') || '';
+            const peer = nodeMap.get(peerKey);
+            const peerId = peer && peer.getAttribute('data-node-display-id');
+            const peerTitle = (peer && peer.getAttribute('data-node-title')) || peerKey;
+            const eType = edgeEl.getAttribute('data-edge-type') || '';
+            const eWeight = edgeEl.getAttribute('data-edge-weight') || '';
+            const li = document.createElement('li');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'smd-gview-hop-btn';
+            const metaSpan = document.createElement('span');
+            metaSpan.className = 'smd-gview-hop-edge';
+            metaSpan.textContent = (dir === 'out' ? '→ ' : '← ') + eType + ' · w=' + eWeight;
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = (peerId ? '#' + peerId + ' ' : '') + peerTitle;
+            btn.append(metaSpan, nameSpan);
+            btn.addEventListener('click', () => {
+              ui.graph.selected = peerKey;
+              refreshGraph();
+              saveState();
+              if (peer && canvas && peer.scrollIntoView) {
+                peer.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' });
+              }
+            });
+            li.appendChild(btn);
+            ul.appendChild(li);
+          });
+          frag.appendChild(ul);
+        }
+
+        appendHopGroup('Outgoing edges', outgoing, 'out');
+        appendHopGroup('Incoming edges', incoming, 'in');
+        inspector.replaceChildren(frag);
+      }
+
+      function refreshGraph() {
+        const visibleNodeKeys = new Set();
+        nodes.forEach((n) => {
+          const ok = nodeMatchesScope(n);
+          if (ok) {
+            n.removeAttribute('data-gview-hidden');
+            visibleNodeKeys.add(n.getAttribute('data-node-key') || '');
+          } else {
+            n.setAttribute('data-gview-hidden', 'scope');
+          }
+        });
+
+        const visibleEdges = [];
+        edges.forEach((e) => {
+          const fam = e.getAttribute('data-edge-family') || 'hierarchy';
+          const from = e.getAttribute('data-edge-from') || '';
+          const to = e.getAttribute('data-edge-to') || '';
+          const ok = Boolean(ui.graph.families[fam]) && visibleNodeKeys.has(from) && visibleNodeKeys.has(to);
+          if (ok) {
+            e.removeAttribute('data-gview-hidden');
+            visibleEdges.push(e);
+          } else {
+            e.setAttribute('data-gview-hidden', 'filter');
+          }
+        });
+        if (visibleEdgesEl) visibleEdgesEl.textContent = String(visibleEdges.length);
+
+        gview.querySelectorAll('[data-gview-family]').forEach((btn) => {
+          const fam = btn.getAttribute('data-gview-family') || '';
+          btn.setAttribute('aria-pressed', String(Boolean(ui.graph.families[fam])));
+        });
+        gview.querySelectorAll('[data-gview-scope]').forEach((btn) => {
+          const sc = btn.getAttribute('data-gview-scope') || 'all';
+          btn.setAttribute('aria-pressed', String((ui.graph.scope || 'all') === sc));
+        });
+
+        const selectedKey = ui.graph.selected && visibleNodeKeys.has(ui.graph.selected) ? ui.graph.selected : '';
+        const query = String(ui.graph.search || '').trim().toLowerCase();
+        const highlightNodes = new Set();
+        const highlightEdges = new Set();
+        const filteringActive = Boolean(selectedKey || query);
+
+        if (selectedKey) {
+          highlightNodes.add(selectedKey);
+          visibleEdges.forEach((e) => {
+            const from = e.getAttribute('data-edge-from') || '';
+            const to = e.getAttribute('data-edge-to') || '';
+            if (from === selectedKey || to === selectedKey) {
+              highlightEdges.add(e);
+              highlightNodes.add(from);
+              highlightNodes.add(to);
+            }
+          });
+        }
+
+        if (query) {
+          const matchedKeys = new Set();
+          nodes.forEach((n) => {
+            const key = n.getAttribute('data-node-key') || '';
+            if (!visibleNodeKeys.has(key)) return;
+            const hay = n.getAttribute('data-node-search') || '';
+            if (hay.includes(query)) {
+              matchedKeys.add(key);
+              highlightNodes.add(key);
+            }
+          });
+          visibleEdges.forEach((e) => {
+            const from = e.getAttribute('data-edge-from') || '';
+            const to = e.getAttribute('data-edge-to') || '';
+            if (matchedKeys.has(from) || matchedKeys.has(to)) {
+              highlightEdges.add(e);
+              highlightNodes.add(from);
+              highlightNodes.add(to);
+            }
+          });
+        }
+
+        nodes.forEach((n) => {
+          const key = n.getAttribute('data-node-key') || '';
+          if (key && key === selectedKey) n.setAttribute('data-selected', 'true');
+          else n.removeAttribute('data-selected');
+          if (!filteringActive) {
+            n.removeAttribute('data-highlighted');
+            n.removeAttribute('data-dimmed');
+          } else if (highlightNodes.has(key)) {
+            n.setAttribute('data-highlighted', 'true');
+            n.removeAttribute('data-dimmed');
+          } else {
+            n.removeAttribute('data-highlighted');
+            n.setAttribute('data-dimmed', 'true');
+          }
+        });
+
+        visibleEdges.forEach((e) => {
+          if (!filteringActive) {
+            e.removeAttribute('data-highlighted');
+            e.removeAttribute('data-dimmed');
+          } else if (highlightEdges.has(e)) {
+            e.setAttribute('data-highlighted', 'true');
+            e.removeAttribute('data-dimmed');
+          } else {
+            e.removeAttribute('data-highlighted');
+            e.setAttribute('data-dimmed', 'true');
+          }
+        });
+
+        renderInspector(selectedKey ? nodeMap.get(selectedKey) : null, visibleEdges);
+        applyZoom();
+      }
+
+      if (searchInput && ui.graph.search) searchInput.value = ui.graph.search;
+
+      gview.querySelectorAll('[data-gview-family]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const fam = btn.getAttribute('data-gview-family') || '';
+          ui.graph.families[fam] = !ui.graph.families[fam];
+          refreshGraph();
+          saveState();
+        });
+      });
+
+      gview.querySelectorAll('[data-gview-scope]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ui.graph.scope = btn.getAttribute('data-gview-scope') || 'all';
+          refreshGraph();
+          saveState();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => {
+          ui.graph.search = searchInput.value || '';
+          refreshGraph();
+          saveState();
+        });
+      }
+
+      gview.querySelectorAll('[data-gview-zoom]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.getAttribute('data-gview-zoom');
+          if (act === 'in') ui.graph.zoom = Math.min(200, (Number(ui.graph.zoom) || 100) + 20);
+          else if (act === 'out') ui.graph.zoom = Math.max(50, (Number(ui.graph.zoom) || 100) - 20);
+          else ui.graph.zoom = 100;
+          applyZoom();
+          saveState();
+        });
+      });
+
+      nodes.forEach((n) => {
+        const key = n.getAttribute('data-node-key') || '';
+        const rawLine = n.getAttribute('data-node-line');
+        const lineNum = rawLine !== null && rawLine !== '' ? Number(rawLine) : null;
+        n.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ui.graph.selected = ui.graph.selected === key ? '' : key;
+          refreshGraph();
+          saveState();
+        });
+        n.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          if (lineNum !== null) requestRevealLine(lineNum);
+        });
+        n.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            ui.graph.selected = ui.graph.selected === key ? '' : key;
+            refreshGraph();
+            saveState();
+          }
+        });
+      });
+
+      if (canvas) {
+        canvas.addEventListener('click', (e) => {
+          if (e.target === canvas || e.target === svg) {
+            if (ui.graph.selected) {
+              ui.graph.selected = '';
+              refreshGraph();
+              saveState();
+            }
+          }
+        });
+        canvas.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && ui.graph.selected) {
+            ui.graph.selected = '';
+            refreshGraph();
+            saveState();
+          }
+        });
+      }
+
+      refreshGraph();
+    });
+  }
+
   /** Synchronous work (tabs, details, cached diagrams) is done when this returns; the promise settles after new diagrams render. */
   async function hydrate(scope, heights) {
     applyTheme();
@@ -1013,6 +1470,8 @@
     initSchemaWidgets(scope);
     initGateCounters(scope);
     initLensBar(scope);
+    initPreviewViewTabs();
+    initGraphExplorer(scope);
     refreshScrollers();
     await renderDiagrams(scope, heights);
     refreshScrollers();
@@ -1100,6 +1559,7 @@
   function applyUpdate(msg) {
     html.setAttribute('data-smd-theme-pref', msg.themePref || 'auto');
     const root = document.getElementById('smd-root');
+    const graphRoot = document.getElementById('smd-graph-root');
     const y = window.scrollY;
     const version = typeof msg.version === 'number' ? msg.version : pageVersion;
     // A place that is still waiting counts, not what the viewport shows meanwhile.
@@ -1107,6 +1567,14 @@
     const a = mapAnchor(from.anchor, from.version, version, msg);
     const heights = diagramHeights();
     root.innerHTML = msg.html;
+    if (graphRoot && typeof msg.graphHtml === 'string') {
+      graphRoot.innerHTML = msg.graphHtml;
+      initGraphExplorer(graphRoot);
+    }
+    if (typeof msg.graphSummary === 'string') {
+      const countEl = document.getElementById('smd-view-graph-count');
+      if (countEl) countEl.textContent = msg.graphSummary;
+    }
     pageVersion = version;
     const rendering = hydrate(root, heights);
     const shown = keepAnchor(a, rendering);
@@ -1194,6 +1662,8 @@
         applyUpdate(msg);
       } else if (msg.type === 'scrollToLine') {
         scrollToLine(msg.line);
+      } else if (msg.type === 'selectViewTab' && typeof msg.tab === 'string') {
+        selectPreviewViewTab(msg.tab, false);
       }
     });
   }

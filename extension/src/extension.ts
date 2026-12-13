@@ -54,6 +54,16 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
       if (doc) previews.show(doc, true);
     }),
 
+    vscode.commands.registerCommand('smd.openGraph', () => {
+      const doc = activeSmd();
+      if (doc) previews.showGraph(doc, false);
+    }),
+
+    vscode.commands.registerCommand('smd.openGraphToSide', () => {
+      const doc = activeSmd();
+      if (doc) previews.showGraph(doc, true);
+    }),
+
     vscode.commands.registerCommand('smd.exportHtml', async () => {
       const doc = activeSmd();
       if (!doc) return;
