@@ -90,6 +90,16 @@
           ],
           "description": "Every mermaid/… rule. Exact codes win."
         },
+        "flow/*": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Every flow/… rule. Exact codes win."
+        },
         "math/*": {
           "enum": [
             "off",
@@ -709,6 +719,126 @@
             "hint"
           ],
           "description": "Mermaid diagram does not parse (checked where a Mermaid parser is available: the editor and the CLI)"
+        },
+        "flow/syntax": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Malformed directive, boundary, NodePath (a.b.c), or arrow statement in a flow block"
+        },
+        "flow/duplicate-id": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Duplicate NodePath, phase, stage, or same-lens boundary identifier in a flow block"
+        },
+        "flow/unknown-node": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Edge endpoint in a flow block names an undeclared node path"
+        },
+        "flow/vendor-kind": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Cloud or product brand used as kind= in a flow block; fix rewrites to canonical vendor-neutral kind= + tech=\"…\""
+        },
+        "flow/drill-cycle": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "drill= links across flow diagrams form a self-loop or cycle"
+        },
+        "flow/unknown-boundary": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Node in a flow block references an undeclared boundary, stage, or phase identifier"
+        },
+        "flow/unmasked-pii": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Unmasked data=pii or data=pci flow reaches trust=untrusted or a compliance sink without a masking/tokenization/encryption/anonymization gate"
+        },
+        "flow/residency-violation": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Sensitive data=pii, pci, or restricted flow crosses between distinct regional region= jurisdictions without transforms=anonymize"
+        },
+        "flow/untrusted-direct-access": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Direct flow connects trust=untrusted to trust=restricted bypassing trust=dmz"
+        },
+        "flow/tier-inversion": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Synchronous mode=sync call from a tier=0 service to a tier>=2 dependency without fallback=true or resilience=cache-fallback|circuit-breaker"
+        },
+        "flow/tier0-readiness": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "A tier=0 lifecycle=live component omits rto=, rpo= (when stateful), or runbook="
+        },
+        "flow/orphan-node": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Top-level component in a flow block has no zoomable children and zero incoming or outgoing flows"
         },
         "math/syntax": {
           "enum": [

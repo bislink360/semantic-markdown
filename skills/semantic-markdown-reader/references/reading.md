@@ -84,7 +84,8 @@ If the `smd` MCP server is registered, use its tools instead of the shell. Paths
 | `[code: path lines a-b …]` | Real source embedded by the doc. Read that file range if you need it (or rerun with `--embed`). |
 | `<included file="shared/terms.smd" section="…">…</included>` | Text included from another document, part of this one. `[L…]` refs inside point into that file, so edit it there. |
 | `[include: shared/terms.smd § Pricing — …]` | An include that wasn't expanded (`--no-includes`, or it can't be read). Run `smd agent shared/terms.smd --section "Pricing"` if you need it. |
-| `[diagram: …]`, `[details: … omitted]` | Condensed by `--brief`. Read the given lines if you need them. |
+| `[diagram: …]`, `[flow …]`, `[details: … omitted]` | Condensed by `--brief`. Read the given lines if you need them. |
+| `<flow title="…" lens="…">…</flow>` | Normalized system/data-flow topology: `boundary` trust/residency zones, hierarchical `a.b.c` component nodes (`kind=`, `tech=`, `tier=`, `decision=`, `drill=`), and directed edges (`->`, `mode=`, `data=`, `transforms=`, `schema=`). Queryable via `smd query "flow[kind=secrets]"` |
 | `Not satisfied: … for people only` and `[incomplete: coverage failed …]` | A required dependency sits in a section marked `{agent=skip}` or a `:::human` block. The read is incomplete: don't call that requirement satisfied or assume its content, tell the user before the dependent work |
 | `[section omitted: ## X, L90-L128, ≈231 tokens — smd agent …]` | Left out by `--max-tokens`. Run the given command if the question needs that section. `holds warning, question` after the tokens names cues inside it: read it if your task could touch them. |
 | `[budget: ≈437 of 300 tokens, required content does not fit]` | The last line of a `--max-tokens` view that is still over budget: what can never be left out (agent instructions, dangers, requested sections) did not fit. Nothing required is missing. |

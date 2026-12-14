@@ -2,6 +2,7 @@ import { escapeHtml, parseAttrs } from './attrs';
 import { mapOutsideCodeSpans } from './codeSpans';
 import { closedBy, CONTAINER_CLOSE, CONTAINER_OPEN, parseContainerInfo, unknownContainerTitle, type ContainerInfo } from './containers';
 import { parseFenceInfo, sliceLines } from './fence';
+import { flowToMermaid } from './flowMermaid';
 import { refDirective, type Figure, type FigureNumber } from './figures';
 import { idHref, splitIdRef } from './idTarget';
 import {
@@ -124,6 +125,21 @@ class MarkdownConverter {
             for (const l of sliceLines(content, info.lines).text.replace(/\n$/, '').split('\n')) emit(l);
             emit(marker);
           }
+          i = j;
+          continue;
+        }
+        if (info.lang.toLowerCase() === 'flow') {
+          let j = i + 1;
+          const flowBody: string[] = [];
+          while (j < lines.length && !closesFenceLine(lines[j], fenceOpen.char, fenceOpen.len)) {
+            flowBody.push(lines[j]);
+            j++;
+          }
+          const inFigure = stack.some((f) => f.name === 'figure');
+          if (info.title && !inFigure) { emit(`**${TICK}${info.title}${TICK}**`); emit(''); }
+          emit(`${fenceOpen.indent}${marker}mermaid`);
+          for (const ml of flowToMermaid(flowBody, inFigure ? undefined : info.title).split('\n')) emit(fenceOpen.indent + ml);
+          emit(fenceOpen.indent + marker);
           i = j;
           continue;
         }

@@ -53,6 +53,7 @@ import {
 import { FRONTMATTER_SCHEMA, frontMatterProperty } from './frontmatterSchema';
 import { languageTag, matchLanguage, SUPPORTED_LANGUAGES } from './i18n';
 import { hasReviewBlocks, reviewItems } from './review';
+import { checkFlowBlocks } from './flowValidate';
 
 /** A diagnostic's severity, code and message, with the class of its code: a view fidelity state is an error that says what the agent sees. */
 function classed(severity: Severity, code: string, message: string): Pick<Diagnostic, 'severity' | 'code' | 'message' | 'class'> {
@@ -233,6 +234,7 @@ function validateSmdInner(text: string, options: ValidateOptions): Diagnostic[] 
   const getRendered = () => (rendered ??= renderSmd(text, { readFile: options.readFile }));
   checkLinks(text, pushText, options, { index: sites, rendered: getRendered });
   checkIncludes(text, push, options);
+  checkFlowBlocks(text, lines, push, options, sites);
   // Documents that id attributes and `:ref` name (`other.smd#R1`), each read once.
   const others = otherDocuments(options);
   checkFigures(text, lines, fm.bodyStartLine, pushText, { included: () => includedFigureIds(text, options.readFile, getRendered), others, sites });

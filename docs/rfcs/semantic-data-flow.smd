@@ -1,0 +1,754 @@
+---
+smd: 2
+title: "RFC: Semantic Data-Flow & Enterprise Architecture DSL"
+summary: "A vendor-independent, multi-layer zoomable data-flow and enterprise architecture language (`flow`) for Semantic Markdown featuring arbitrary-depth `a.b.c` edge-rollup drill-down, cross-file `drill=` navigation, 58 pure-SVG component archetypes, orthogonal boundary lenses, all seven ARB governance pillars, and native GitHub Mermaid fallback."
+status: draft
+owners: ["@roshanmadhushanka"]
+audience: both
+tags: [rfc, requirements, architecture, data-flow, diagrams, dsl, enterprise-architecture, finops, c4, vendor-neutral]
+version: "0.6"
+created: 2026-12-13
+updated: 2026-12-14
+theme: auto
+accent: indigo
+toc: true
+related:
+  - ../reference/spec.md
+  - ../reference/features.md
+  - preview-ux-tags.smd
+  - semantic-tags.smd
+  - adaptive-semantic-graph.smd
+  - ../reports/tokens.md
+  - ../reports/accessibility.md
+views:
+  dsl-grammar-ast:
+    description: "Phase 1 focus: Flat a.b.c dot-hierarchy grammar, 58 vendor-neutral archetypes, flow/vendor-kind auto-fix, AST, and governance/drill links"
+    sections: [language-design, data-model, req-dsl-and-governance, validation-rules]
+    query: "milestone[id=M1]"
+    mandatory: [D1, D3]
+    optional: [R1, R2, R15]
+    budget: 9500
+  layout-lenses-contracts:
+    description: "Phase 2 focus: Deterministic stage-lane SVG layout, 58-icon sprite, orthogonal boundary lenses, lineage, and edge contracts"
+    sections: [req-boundaries-and-layout, req-lineage-and-contracts]
+    query: "milestone[id=M2]"
+    mandatory: [D2, D3, RK1]
+    optional: [R3, R4, R5, R6, R15]
+    budget: 6200
+  ea-pillars-lint:
+    description: "Phase 3 focus: Multi-layer semantic & optical zoom, PII/residency compliance, blast-radius simulator, lifecycle timeline, FinOps heatmaps, and CI lints"
+    sections: [req-ea-pillars, req-validation-and-exports, validation-rules]
+    query: "milestone[id=M3]"
+    mandatory: [R7, R8, R9, R10, R11, R12]
+    optional: [RK3]
+    budget: 8800
+  exports-and-skills:
+    description: "Phase 4 focus: GitHub Mermaid transpiler, HTML/PDF/DOCX exporters, smd query selectors, and Option A two-stage lazy skill loading"
+    sections: [req-validation-and-exports]
+    query: "milestone[id=M4]"
+    mandatory: [D1, D4, R13, R14]
+    optional: [RK2, L1, G1]
+    budget: 8000
+---
+
+## Snapshot {#snapshot}
+
+**Role:** :role[Enterprise & Language Architect]{color=indigo} · **Proposal State:** :status[Implemented RFC]{color=green} · **Spec Target:** :badge[smd v2 additive]{color=indigo} · **Version:** :badge[v{{version}}]{color=teal} · **Fence:** ```` ```flow ````
+
+:::doc-health Document Health
+:::
+
+:::metrics{columns=4} Target Architecture & Engine Benchmarks
+:metric[< 15 ms]{label="50-Node SVG Layout (p95)" trend=down good=down target="Deterministic lanes"} :metric[< 8 KB]{label="58 Vendor-Neutral Icons" delta="52 L2 + 6 L3 · 0 CDNs"} :metric[L1 → LN]{label="Semantic + Optical Zoom" target="Auto edge roll-up + drill="} :metric[100%]{label="GitHub Markdown Fallback" target="Valid Mermaid shapes"}
+:::
+
+:::info{collapsible=open} Focused Implementation Areas & Agent Task Views
+Human reviewers can read end-to-end or jump by section; coding agents can load a token-budgeted slice with `smd agent docs/rfcs/semantic-data-flow.smd --view <view-name>`:
+
+| Focus Area                                      | Sections                                                                                                    | Agent Task View                  | Milestone | Status                          |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------- | --------- | ------------------------------- |
+| **1. DSL Grammar, 58 Icons & Governance Links** | [Language Design](#language-design), [Data Model](#data-model), [DSL & Governance](#req-dsl-and-governance) | `--view dsl-grammar-ast`         | :ref[M1]  | :status[Completed]{color=green} |
+| **2. Lane Layout, Boundaries & Edge Contracts** | [Boundaries & Layout](#req-boundaries-and-layout), [Lineage & Contracts](#req-lineage-and-contracts)        | `--view layout-lenses-contracts` | :ref[M2]  | :status[Completed]{color=green} |
+| **3. Multi-Layer Zoom, EA Lenses & CI Lints**   | [EA Pillars (1–6)](#req-ea-pillars), [Validation Rules](#validation-rules)                                  | `--view ea-pillars-lint`         | :ref[M3]  | :status[Completed]{color=green} |
+| **4. Exporters, Query & Agent Skills**          | [Validation & Exports](#req-validation-and-exports), [Roadmap](#roadmap)                                    | `--view exports-and-skills`      | :ref[M4]  | :status[Completed]{color=green} |
+:::
+
+## Problem & Motivation {#problem agent=skip}
+
+Semantic Markdown makes engineering decisions (`:::decision`), operational risks (`:::risk`), testable requirements (`:::requirement`), endpoints (`:::api`), and data models (`:::schema`) explicit, validated, and queryable. System architecture diagrams remain the one blind spot: ```` ```mermaid ```` blocks are opaque visual strings to `DocumentGraph`, `smd validate`, `smd query`, and AI coding agents.
+
+In Enterprise Architecture (EA) and Architecture Review Board (ARB) reviews, static Mermaid diagrams fall short across seven critical dimensions:
+
+1. **Single-hierarchy boundary lock-in:** Mermaid `subgraph` blocks force one static tree. Grouping `Kafka` inside `Private Data VPC` prevents viewing the same topology by **Team Ownership**, **Bounded Context**, or **Data Residency Jurisdiction (`EU-GDPR` vs. `US`)** without duplicating diagrams.
+2. **No multi-layer zoom (Abstract → Detailed):** Static diagrams force an impossible trade-off between a 4-box executive overview and a 40-box engineering blueprint. Users cannot view a clean abstract diagram and click a container (`⊕ N`) to zoom inside its detailed layers with automatic arrow roll-up and breadcrumb navigation.
+3. **Vendor lock-in or missing component iconography:** Generic boxes slow visual scanning, while AWS/Azure/GCP icon decks lock specifications to a single cloud vendor and bloat bundles. Architects need vendor-independent nouns (`object-store`, `file-storage`, `block-storage`, `secrets`, `logs`, `metrics`, `traces`, `siem`, `vpn`) with distinct vector icons.
+4. **Blind to PII compliance, residency & retention:** Reviewers cannot trace where `PII` or `PCI` travels, which node masks or tokenizes it, whether EU resident data crosses into a US region, or whether hot streams (`7d`) vs. cold archives (`7y`) meet retention rules.
+5. **No blast-radius outage simulation, temporal coupling, or clickable edge contracts:** Happy-path boxes hide `Tier-0` SPOFs, `Multi-AZ`/`Multi-Region` HA posture, `RTO`/`RPO`, cascading synchronous outages vs. queue-buffered degradation, and arrow-level schema compatibility (`backward`/`full`) or `mTLS`/`OAuth2` contracts.
+6. **No lifecycle timeline or FinOps visibility:** Strangler-fig migrations (`As-Is` → `Phase 1` → `Target`) and hidden cross-AZ/VPC egress fees, monthly run costs, `p99` bottlenecks, and throughput saturation remain invisible.
+7. **Disconnected from governance & runbooks:** Components and boundaries cannot link directly to governing ADRs (`:::decision`), open risks (`:::risk`), API/schema specs (`:::api`, `:::schema`), cross-file detailed diagrams (`drill=`), or on-call operational runbooks (`runbook=`).
+
+::::compare{mode=split} Architecture Diagrams in `.smd`
+:::before{label="Today: Opaque Single-View Mermaid"}
+- `subgraph` locks the diagram to one hierarchy (Network VPC *or* Team, not both).
+- Flat single-depth SVG: no click-to-zoom layers, no edge roll-up, and no cross-file drill-down.
+- Plain rectangles with unvalidated labels; broken links to `:::schema`, `:::api`, or runbooks go unnoticed.
+- Zero awareness of PII masking gates, GDPR residency crossings, FinOps egress fees, or strangler-fig phases.
+:::
+
+:::after{label="Proposed: Vendor-Neutral Zoomable Data-Flow DSL (flow)"}
+- Flat `a.b.c` dot-paths + `drill=file.smd#id` enable infinite semantic zoom (`L1 → L2 → L3+`) with **zero nested braces** and **automatic upward arrow roll-up**, plus `+`/`−` optical canvas zoom/pan.
+- 58 vendor-independent pure-SVG component archetypes (`object-store`, `file-storage`, `secrets`, `logs`, `db`, `bus`…) with `flow/vendor-kind` `--fix` auto-devendoring.
+- Switchable orthogonal boundaries + EA lenses for **PII & Residency**, **Blast-Radius Outage Simulation**, **Sync/Async Edge Contracts**, **Lifecycle Timelines**, and **FinOps / Latency Heatmaps**.
+- Validated `DocumentGraph` links + native GitHub ```` ```mermaid ```` fallback on `smd export --to md`.
+:::
+::::
+
+## Constraints & Non-Goals {#constraints-and-non-goals}
+
+:::constraint{#C1 scope=document level=must} Preserve CommonMark superset compatibility and flat plain-text readability
+The DSL MUST live inside a standard fenced code block (```` ```flow ````) optionally wrapped in `:::figure{#id}`, using flat line-oriented statements (dot-paths `a.b.c` rather than nested curly-brace trees) and `.smd`'s `{key=value}` attribute-list grammar so raw source stays concise in terminal diffs, PR reviews, and LLM contexts.
+:::
+
+:::constraint{#C2 scope=document level=must} Enforce 100% vendor independence, zero external dependencies, and strict CSP safety
+All canonical `kind=` archetypes, icons, layout engines, zoom transforms, and heatmap/simulation overlays MUST be vendor-neutral and run deterministically in pure TypeScript (`< 8 KB` built-in `currentColor` SVG icon sprite, no Dagre/ELK/D3/CDN bundles, no trademarked cloud-vendor logos, no user scripts). Interactive controls MUST live in trusted `extension/media/runtime.js` and degrade cleanly in print, PDF, and JS-disabled HTML.
+:::
+
+:::constraint{#C3 scope=document level=must} Lossless semantic parity with graceful GitHub Markdown fallback
+Every ```` ```flow ```` block MUST export to valid, natively rendered GitHub ```` ```mermaid ```` (`flowchart LR` with `subgraph` blocks for the default boundary lens and semantic Mermaid shapes) via `smd export --to md`, while rendering themed vector diagrams in HTML, PDF, and DOCX exports.
+:::
+
+:::constraint{#C4 scope=document level=must} Respect MCP, reader-skill, and writer-skill token budgets
+Adding `flow` MUST add zero tokens to MCP `tools/list` descriptions, condense to a single summary pointer line under `smd agent --brief`, and keep upfront `SKILL.md` changes minimal by placing full DSL grammar and archetype tables in on-demand `references/syntax/` files verified via `npm run bench:tokens`.
+:::
+
+:::non-goals
+- Replacing Mermaid for sequence diagrams, state machines, ER diagrams, class hierarchies, mindmaps, or Gantt charts—Mermaid remains first-class in `.smd` for those diagram types.
+- Cloud-vendor-specific `kind=` keywords (`s3`, `efs`, `ebs`, `ec2`, `lambda`, `cloudwatch`) or proprietary vendor marketing logos—product names belong in `tech="..."`.
+- Manual pixel positioning (`x=200 y=108`) or WYSIWYG freeform canvas coordinates inside `.smd` source text.
+- Live cloud billing API calls or runtime Prometheus/Datadog scraping inside preview.
+:::
+
+## Language Design & Grammar {#language-design}
+
+A ```` ```flow ```` block contains four flat declarative statement kinds—**header directives** (`lens`, `direction`, `stage`, `phase`, `zoom`), **boundary declarations**, **hierarchical component nodes** (`a`, `a.b`, `a.b.c`), and **directed flow edges**—plus `#` line comments.
+
+### Concrete Enterprise Architecture Syntax Example {#syntax-example}
+
+```flow title="Enterprise Order, Lakehouse & AI Pipeline (Zoomable L1-L3, Vendor-Neutral, DR & FinOps)"
+lens zone
+direction lr
+zoom 2
+
+# Roadmap timeline phases (As-Is -> Transition -> Target)
+phase as-is  "Current (As-Is)"
+phase p1     "Phase 1 (Strangler Migration)"
+phase target "Target Architecture"
+
+# 1. Boundaries with Network CIDR, Trust, Residency Region, Egress Cost & Governance Links
+boundary public   "Public Internet"   {lens=zone trust=untrusted region=global color=red}
+boundary dmz      "Edge DMZ"          {lens=zone cidr="10.0.1.0/24" trust=dmz region=eu-gdpr egress-cost="$0.01/GB" color=amber}
+boundary db-net   "Prod DB Subnet"    {lens=zone cidr="10.10.4.0/24" trust=private region=eu-gdpr color=teal}
+boundary data-vpc "Private Data VPC"  {lens=zone cidr="10.20.0.0/16" trust=restricted region=eu-gdpr egress-cost="$0.02/GB" decision=#D1 runbook=adaptive-semantic-graph.smd#snapshot color=blue}
+boundary serve-sn "Serving Subnet"    {lens=zone cidr="10.30.1.0/24" trust=private region=eu-gdpr color=indigo}
+boundary ai-sn    "AI & Audit Subnet" {lens=zone cidr="10.40.0.0/16" trust=private region=us-east egress-cost="$0.09/GB" color=purple}
+
+# 2. L2 Component Nodes (100% Vendor-Independent kind= Icons + Optional tech= Stack Subtitle)
+apps    "Mobile & IoT Apps"   {kind=mobile       tech="iOS / Android" stage=sources zone=public   owner=@team-edge   domain=user-plane tier=1 lifecycle=live}
+legacy  "Legacy Monolith DB"  {kind=db           tech="Oracle 19c"    stage=sources zone=db-net   owner=@team-core   domain=ops-core   tier=1 lifecycle=deprecated sunset="2027-Q2" cost="$3100/mo" p99="45ms" saturation="88%"}
+oltp    "Orders Relational"   {kind=db           tech="Postgres 17"   stage=sources zone=db-net   owner=@team-core   domain=ops-core   tier=0 ha=multi-az rpo="0s" rto="5m" retention="90d" cost="$2400/mo" p99="6ms" saturation="42%"}
+nas     "Shared Invoice NAS"  {kind=file-storage tech="NFSv4"         stage=sources zone=db-net   owner=@team-core   domain=ops-core   tier=2 retention="1y" cost="$340/mo"}
+
+gw      "Edge API Gateway"    {kind=gateway      tech="Envoy"         stage=ingest  zone=dmz      owner=@team-edge   domain=user-plane tier=0 ha=active-active slo="99.99%" cost="$950/mo" p99="8ms" saturation="51%" api=#ingest-api}
+vault   "Secret & Key Vault"  {kind=secrets      tech="OpenBao"       stage=ingest  zone=data-vpc owner=@team-sec    domain=security   tier=0 ha=multi-az cost="$420/mo"}
+kafka   "Event Stream Bus"    {kind=bus          tech="Kafka / Avro"  stage=ingest  zone=data-vpc owner=@team-stream domain=event-mesh tier=0 ha=multi-az rpo="0s" rto="2m" retention="7d" cost="$4800/mo" p99="11ms" saturation="64%" decision=#D1}
+dlq     "Dead-Letter Queue"   {kind=dlq          tech="Quarantine"    stage=ingest  zone=data-vpc owner=@team-stream domain=resilience tier=1 retention="14d" cost="$180/mo"}
+
+vec     "Vector & Hot Cache"  {kind=vector       tech="Redis HNSW"    stage=process zone=serve-sn owner=@team-data   domain=user-plane tier=0 ha=multi-az rto="1m" retention="24h" cost="$1900/mo" p99="2ms" saturation="58%"}
+flink   "Stream Processor"    {kind=compute      tech="Flink 2.0"     stage=process zone=data-vpc owner=@team-data   domain=event-mesh tier=1 ha=multi-az rto="5m" cost="$3600/mo" p99="35ms" saturation="73%"}
+lake    "Analytical Lakehouse" {kind=lakehouse   tech="Iceberg"       stage=process zone=data-vpc owner=@team-bi     domain=analytics  tier=2 ha=multi-region retention="7y" cost="$2200/mo" p99="420ms" saturation="31%"}
+cold    "Immutable Archive"   {kind=archive      tech="WORM Object"   stage=process zone=data-vpc owner=@team-bi     domain=analytics  tier=3 retention="10y" cost="$150/mo"}
+
+api     "Realtime App API"    {kind=service      tech="GraphQL/gRPC"  stage=serve   zone=serve-sn owner=@team-ai     domain=user-plane tier=0 ha=active-active slo="99.95%" cost="$1400/mo" p99="19ms" saturation="49%"}
+ai      "AI / RAG Agents"     {kind=ai           tech="MCP Runtime"   stage=serve   zone=ai-sn    owner=@team-ai     domain=event-mesh tier=1 lifecycle=planned phase=target cost="$5200/mo" p99="380ms" saturation="81%" drill=adaptive-semantic-graph.smd#snapshot risk=#RK3}
+audit   "Central Logs & SIEM" {kind=logs         tech="OTel / Loki"   stage=serve   zone=ai-sn    owner=@team-sec    domain=security   tier=1 retention="1y" cost="$890/mo"}
+
+# 3. L3 Zoomable Internals (Dot-Paths `parent.child` — No Nested Braces Required!)
+kafka.reg     "Schema Registry"     {kind=registry compat=backward}
+kafka.orders  "orders.events.v2"    {kind=topic    partitions=24 retention="7d" schema=#FlowAstSchema}
+kafka.cg-etl  "cg-flink-enricher"   {kind=consumer throughput="180 MB/s"}
+flink.masker  "pii-tokenizer-op"    {kind=operator transforms=mask-pii}
+lake.gold     "gold.orders_7y_fact" {kind=table    retention="7y"}
+gw.post-ev    "POST /ingest/events" {kind=endpoint api=#ingest-api}
+
+# 4. Typed Data-Flow Edges (Written Once — Automatically Rolled Up When Zoomed Out!)
+apps    ->  gw.post-ev   "HTTPS / WS"       {mode=sync   data=pii          auth=oauth2 p99="18ms" throughput="45 MB/s" resilience=retry-backoff}
+gw      ->  kafka.orders "Avro + mTLS"      {mode=async  data=pii          auth=mtls schema=#FlowAstSchema compat=backward delivery=at-least-once idempotent=true throughput="95 MB/s" cost="$190/mo"}
+legacy  -.> lake.gold    "Nightly JDBC"     {mode=batch  data=pii          transforms=anonymize lifecycle=deprecated sunset="2027-Q2" cost="$410/mo"}
+oltp    ->  kafka.orders "CDC WAL Stream"   {mode=stream data=pii          auth=mtls delivery=at-least-once idempotent=true throughput="85 MB/s" phase=p1}
+nas     ->  flink        "Mounted Batch"    {mode=batch  data=confidential}
+vault   -.> flink.masker "Dynamic Keys"     {mode=control auth=mtls}
+kafka.orders -.> dlq     "Schema Reject"    {mode=async  data=pii          fallback=true resilience=circuit-breaker}
+dlq     -.> kafka.orders "Backoff Replay"   {mode=async  data=pii          fallback=true idempotent=true resilience=retry-backoff}
+kafka.orders -> kafka.cg-etl "Partition Read" {mode=stream data=pii        delivery=exactly-once throughput="180 MB/s"}
+kafka.cg-etl -> flink.masker "Stream Enrich"  {mode=stream data=pii        delivery=exactly-once throughput="180 MB/s"}
+flink.masker -> vec      "Hot State & HNSW" {mode=stream data=masked       transforms=mask-pii throughput="40 MB/s" cost="$120/mo"}
+flink.masker -> lake.gold "Parquet / ACID"  {mode=stream data=masked       transforms=mask-pii delivery=exactly-once throughput="140 MB/s"}
+lake    ->  cold         "Tiering > 1y"     {mode=batch  data=masked}
+vec     ->  api          "Sub-ms Read"      {mode=sync   data=masked       p99="2ms" resilience=cache-fallback}
+vec     ->  ai           "Hybrid Vectors"   {mode=sync   data=masked       transforms=anonymize auth=iam lifecycle=planned phase=target cost="$620/mo" p99="14ms"}
+flink   ->  ai           "Live Context"     {mode=stream data=masked       transforms=anonymize sla="< 2s" lifecycle=planned phase=target cost="$480/mo"}
+gw      -.> audit        "Access & WAF Log" {mode=async  data=internal     cost="$90/mo"}
+```
+
+:::example{kind=do} Use vendor-independent `kind=` nouns and flat `a.b.c` dot-paths
+Write `kind=object-store tech="S3"`, `kind=file-storage tech="NFS"`, `kind=secrets tech="Vault"`, and declare zoomable internals flat (`kafka.orders`, `flink.masker`) with edges written once at the leaf level.
+:::
+
+:::example{kind=dont} Use cloud-vendor names in `kind=` or duplicate diagrams per zoom level
+Do not write `kind=s3`, `kind=efs`, `kind=cloudwatch`, or maintain three separate L1/L2/L3 diagrams. `smd validate --fix` automatically converts `kind=s3` to `kind=object-store tech="S3"`.
+:::
+
+### Multi-Layer Zoom & Automatic Edge Roll-Up {#multi-layer-zoom}
+
+The DSL provides **Google-Maps-style architectural zoom** across arbitrary depth (`L1 → L2 → L3 → LN`) without nested curly-brace blocks or duplicated edge declarations:
+
+1. **Pattern A — Single-File Dot-Hierarchy (`a.b.c`) + Automatic Edge Roll-Up:**
+   - Hierarchy is encoded purely via dot-separated `NodePath` identifiers (`platform`, `platform.kafka`, `platform.kafka.orders`).
+   - Authors declare each directed edge **once** between the most specific endpoints (`gw -> kafka.orders`).
+   - When rendered at an abstract zoom depth (e.g. `L1` or `L2`), any endpoint `p.c` deeper than the visible scope **automatically rolls up** to its visible ancestor `p` (so `gw -> kafka.orders` renders as `gw -> kafka` at L2!), while internal edges whose endpoints both roll up to `p` (`kafka.orders -> kafka.cg-etl`) tuck invisibly inside `p`, badged with a stacked-card **`⊕ N`** expand indicator.
+   - Clicking any **`⊕ N`** container zooms inside `p`, rendering `p.*` children inside `p`'s enclosure frame, showing **External Ingress / Egress Context Stubs** (`◀ gw` on the left, `flink ▶` on the right) so surrounding flow context is preserved, and pushing `p` onto the top **Breadcrumb bar** (`L1 › platform › kafka`, with **`← Up`** and **`Escape`** to zoom back out).
+2. **Pattern B — Multi-File Team Drill-Down (`drill=path/to/doc.smd#id`):**
+   - Large multi-team repositories keep an executive `overview.smd` to 10–15 lines and attach `drill=checkout/data-flow.smd#l2` to any system node.
+   - Clicking that node navigates directly to the target `.smd` flow block (carrying a return breadcrumb), while `smd validate` verifies file and `#id` existence in CI.
+3. **Optical Canvas Zoom & Pan (`−` / `100%` / `+` / Fit / Drag):**
+   - Built directly into the viewer toolbar with zero DSL syntax required.
+
+### Statement Grammar & Attribute Vocabulary {#grammar-vocabulary}
+
+```ebnf title="flow.ebnf"
+FlowBlock      := (Comment | Directive | BoundaryDecl | EdgeDecl | NodeDecl)*
+Directive      := ("lens" Identifier)
+                | ("direction" ("lr" | "tb"))
+                | ("zoom" Integer)
+                | ("stage" Identifier StringLit?)
+                | ("phase" Identifier StringLit?)
+BoundaryDecl   := ("boundary" | "zone") Identifier StringLit AttrList?
+NodeDecl       := ("node")? NodePath StringLit AttrList?
+EdgeDecl       := NodePath ArrowOp NodePath StringLit? AttrList?
+NodePath       := Identifier ("." Identifier)*
+ArrowOp        := "->" | "-->" | "<->" | "-.>" | "-.->"
+AttrList       := "{" (AttrKey ("=" AttrValue)?)* "}"
+```
+
+| Construct                          | Supported Attributes & Allowed Vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | EA Pillars Served                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Header Directives**              | `lens` (`zone` · `owner` · `domain` · `region` · `stage` · `lifecycle` · `none`), `direction` (`lr` · `tb`), `zoom` (`1`–`9`, initial visible depth; default `1` when L1 roots have children, else deepest), `stage <id> "<Title>"`, `phase <id> "<Title>"`                                                                                                                                                                                                                                                                                                                                                                                                                                  | Zoom (Pillar 5), Lifecycle (Pillar 4)                          |
+| **`boundary` / `zone`**            | `lens`, `trust` (`untrusted` · `dmz` · `private` · `restricted`), `cidr`, `region` (`eu-gdpr` · `us-east` · `apac` · `global` or custom tag), `owner`, `egress-cost`, `color`, plus `.smd` governance refs (`decision`, `risk`, `runbook`, `constraint`, `drill`)                                                                                                                                                                                                                                                                                                                                                                                                                            | Residency (Pillar 1), FinOps (Pillar 6), Governance (Pillar 7) |
+| **Component Node (`a` / `a.b.c`)** | `kind` (52 vendor-neutral primary archetypes + 6 sub-resource archetypes; default `service` — see [Component Archetypes](#component-archetypes)), `tech` (optional stack subtitle), `drill` (`#id` or `file.smd#id`), `stage`, `zone`, `owner`, `domain`, `region`, `retention` (`"7d"`, `"7y"`), `partitions`, `tier` (`0`–`3`), `ha` (`single-az` · `multi-az` · `multi-region` · `active-passive` · `active-active`), `rto`, `rpo`, `slo`, `lifecycle` (`live` · `transition` · `planned` · `deprecated`), `phase`, `sunset`, `cost`, `p99`, `saturation`, `throughput`, `transforms`, plus `.smd` refs (`api`, `schema`, `decision`, `risk`, `requirement`, `constraint`, `runbook`)     | All 7 Pillars + Infinite Zoom                                  |
+| **Flow Edge**                      | Arrow (`->`, `<->`, `-.>`); `mode` (`sync` · `async` · `stream` · `batch` · `control`), `delivery` (`at-most-once` · `at-least-once` · `exactly-once`), `idempotent` (`true` · `false`), `resilience` (`circuit-breaker` · `cache-fallback` · `retry-backoff` · `bulkhead`), `fallback` (`true` · `false`), `data` (`public` · `internal` · `confidential` · `restricted` · `pii` · `pci`), `transforms` (`mask-pii` · `tokenize` · `encrypt` · `anonymize` · `aggregate`), `schema`, `compat` (`backward` · `forward` · `full` · `none`), `auth` (`mtls` · `oauth2` · `jwt` · `iam` · `api-key` · `none`), `throughput`, `p99`, `saturation`, `cost`, `sla`, `lifecycle`, `phase`, `sunset` | Pillars 1, 2, 3, 4, 6, 7                                       |
+
+### Vendor-Independent Component Archetypes & Semantic Iconography {#component-archetypes}
+
+Every `kind=` token is a **100% vendor-independent architectural noun** across AWS, Azure, GCP, Kubernetes, On-Premises, and SaaS platforms. All **58 built-in pure-SVG stroke glyphs** (`52` primary component archetypes + `6` sub-resource archetypes) weigh `< 8 KB` combined, inherit `currentColor` for light/dark/print themes, assign **semantic validation & blast-radius traits**, and map to a **GitHub Mermaid shape** on `smd export --to md`.
+
+| Family                                       | Vendor-Neutral `kind=`                                             | SVG Glyph Silhouette                                                                   | Semantic Engine Trait                         | Mermaid (`--to md`)                                 | Cloud / OSS Equivalents (`tech="..."`)                |
+| -------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------- |
+| **1. Databases & Stores (7)**                | `db`                                                               | 3-tier drum cylinder                                                                   | **Stateful** (`rpo=`, `retention=`)           | `[("…")]`                                           | Postgres, MySQL, Oracle, Spanner, Cloud SQL, RDS      |
+|                                              | `nosql`                                                            | Stacked shard diamonds                                                                 | **Stateful** (`rpo=`, `retention=`)           | `[("…")]`                                           | MongoDB, Cassandra, Scylla, DynamoDB, Cosmos DB       |
+|                                              | `graph`                                                            | Knowledge-graph triangle vertices                                                      | **Stateful** (`rpo=`, `retention=`)           | `[("…")]`                                           | Neo4j, Memgraph, JanusGraph, Neptune                  |
+|                                              | `timeseries`                                                       | Cylinder + rising trend line                                                           | **Stateful** (`rpo=`, `retention=`)           | `[("…")]`                                           | TimescaleDB, InfluxDB, ClickHouse, QuestDB            |
+|                                              | `cache`                                                            | IC memory chip + lightning bolt                                                        | **Hot State** (`cache-fallback`)              | `[("…")]`                                           | Redis, Valkey, Memcached, Dragonfly                   |
+|                                              | `lakehouse`                                                        | Warehouse gable enclosing drum                                                         | **Stateful + Compliance Sink**                | `[("…")]`                                           | Apache Iceberg, Delta Lake, Snowflake, BigQuery       |
+|                                              | `vector`                                                           | Connected embedding cluster                                                            | **Stateful** (HNSW / search index)            | `[("…")]`                                           | Qdrant, Milvus, pgvector, Weaviate, OpenSearch        |
+| **2. Storage Tiers (4)**                     | `object-store`                                                     | Tapered object bucket                                                                  | **Stateful** (`retention=`)                   | `[("…")]`                                           | MinIO, Ceph RGW, S3, Azure Blob, GCS                  |
+|                                              | `file-storage`                                                     | Shared folder + network bus bar                                                        | **Stateful** (NAS / shared mount)             | `[("…")]`                                           | NFS, SMB, TrueNAS, EFS, Azure Files, Filestore        |
+|                                              | `block-storage`                                                    | Disk enclosure slab + status LEDs                                                      | **Stateful** (SAN / raw volume)               | `[("…")]`                                           | NVMe SAN, Ceph RBD, K8s PVC, EBS, Managed Disk        |
+|                                              | `archive`                                                          | Sealed archive box + retention clock                                                   | **Cold Stateful** (WORM / DR backup)          | `[("…")]`                                           | Tape, WORM Backup, Glacier, Azure/GCP Archive         |
+| **3. Messaging & Data Integration (5)**      | `queue`                                                            | Segmented horizontal FIFO pipe                                                         | **Buffered** (absorbs blast radius)           | `>"…"]`                                             | RabbitMQ, ActiveMQ, SQS, Service Bus, Cloud Tasks     |
+|                                              | `bus`                                                              | Three parallel stream tracks                                                           | **Buffered + Stateful** (`retention=`)        | `{{"…"}}`                                           | Kafka, Redpanda, Pulsar, NATS, EventBridge            |
+|                                              | `dlq`                                                              | Segmented FIFO pipe + alert triangle                                                   | **Quarantine Fallback** (`fallback`)          | `>"…"]`                                             | Dead-Letter Topic, Poison-Pill Quarantine Queue       |
+|                                              | `etl`                                                              | Chevron pipeline + sync arrow                                                          | **Data Integration / CDC Mover**              | `[["…"]]`                                           | Debezium, Airbyte, Fivetran, Glue, Data Factory       |
+|                                              | `catalog`                                                          | Indexed data ledger book                                                               | **Metadata & Governance Plane**               | `[["…"]]`                                           | OpenMetadata, DataHub, Unity Catalog, Purview         |
+| **4. Compute & Infra Substrates (7)**        | `service` *(default)*                                              | Isometric hexagon cube                                                                 | **Stateless Execution** (default)             | `["…"]`                                             | REST, gRPC, or GraphQL Microservice                   |
+|                                              | `function`                                                         | Serverless lightning bolt                                                              | **Ephemeral Execution**                       | `["…"]`                                             | OpenFaaS, Knative, Lambda, Cloud Functions, Workers   |
+|                                              | `compute`                                                          | Processor frame + dual stream waves                                                    | **Stateful Stream Engine**                    | `[["…"]]`                                           | Apache Flink, Spark Streaming, Kafka Streams, Arroyo  |
+|                                              | `worker`                                                           | Clock dial + execution hand                                                            | **Batch / Cron Runner**                       | `[["…"]]`                                           | Temporal Worker, Kubernetes CronJob, Airflow, Sidekiq |
+|                                              | `container`                                                        | Ribbed shipping container                                                              | **Container / K8s Pod Workload**              | `["…"]`                                             | OCI/Docker Container, Kubernetes Pod, Cloud Run       |
+|                                              | `vm`                                                               | Stacked rack server chassis + LEDs                                                     | **Virtual Machine / Bare-Metal**              | `["…"]`                                             | KVM, VMware, Bare-Metal, EC2, Compute Engine          |
+|                                              | `gpu`                                                              | Die package + 2×2 tensor core grid                                                     | **Accelerator / Model Server**                | `[["…"]]`                                           | vLLM, Triton Inference Server, GPU / TPU Pool         |
+| **5. Actors, Clients & Functional SaaS (7)** | `actor`                                                            | Human head-and-shoulders                                                               | **Perimeter Origin / Sink**                   | `(["…"])`                                           | Customer, Operator, Auditor, Support Agent            |
+|                                              | `client`                                                           | Browser / desktop window                                                               | **Perimeter Origin / Sink**                   | `(["…"])`                                           | Web SPA, Desktop Electron/Tauri App                   |
+|                                              | `mobile`                                                           | Vertical smartphone + notch                                                            | **Perimeter Origin / Sink**                   | `(["…"])`                                           | iOS, Android, Flutter, React Native App               |
+|                                              | `iot`                                                              | Edge sensor + wireless signal arcs                                                     | **Perimeter Origin / Sink**                   | `(["…"])`                                           | MQTT Edge Sensor, PLC, Connected Vehicle              |
+|                                              | `external`                                                         | Cloud outline + diagonal arrow                                                         | **External Sink** (`unmasked-pii`)            | `(["…"])`                                           | Partner API, 3rd-Party Webhook, External B2B          |
+|                                              | `notify`                                                           | Envelope / broadcast dispatch                                                          | **External Comms Sink** (`pii`)               | `(["…"])`                                           | SMTP, SMS, Push Notification, Webhook Dispatcher      |
+|                                              | `payment`                                                          | Payment card + ledger stripe                                                           | **PCI External/Domain Sink** (`pci`)          | `(["…"])`                                           | PCI Payment Processor, Billing & Invoicing Engine     |
+| **6. Edge, Network & Security/Vault (13)**   | `dns`                                                              | Domain lookup signpost                                                                 | **Edge Name Resolution**                      | `(["…"])`                                           | CoreDNS, BIND, Cloudflare DNS, Route 53, Cloud DNS    |
+|                                              | `cdn`                                                              | Meridian globe lattice                                                                 | **Edge Cache Perimeter**                      | `(["…"])`                                           | CDN Edge PoP, Varnish, Fastly, CloudFront             |
+|                                              | `lb`                                                               | 1-to-3 fan-out router nodes                                                            | **Traffic Distributor**                       | `{"…"}`                                             | HAProxy, NGINX, Envoy L4/L7, ALB/NLB                  |
+|                                              | `gateway`                                                          | Split ingress-to-egress portal                                                         | **DMZ Policy Gate** (`trust=dmz`)             | `{"…"}`                                             | Envoy, Kong, APISIX, API Gateway, GraphQL Mesh        |
+|                                              | `vpn`                                                              | Encrypted tunnel + center lock                                                         | **Hybrid / Private Interconnect**             | `{"…"}`                                             | WireGuard, IPSec VPN, Direct Connect, ExpressRoute    |
+|                                              | `proxy`                                                            | One-way outbound gate arrow                                                            | **NAT / Outbound Egress Proxy**               | `{"…"}`                                             | Squid, Envoy Egress, Cloud NAT, Forward Proxy         |
+|                                              | `mesh`                                                             | 4-node full-mesh sidecar lattice                                                       | **East-West mTLS Service Mesh**               | `{"…"}`                                             | Istio, Linkerd, Cilium Service Mesh, Consul Connect   |
+|                                              | `firewall`                                                         | Perimeter shield + cross                                                               | **WAF / Network Perimeter Gate**              | `{"…"}`                                             | ModSecurity WAF, Network Firewall, DDoS Shield        |
+|                                              | `idp`                                                              | Identity badge + user avatar                                                           | **Identity & AuthN Gate** (`oauth2`)          | `{"…"}`                                             | Keycloak, Okta, Auth0, Entra ID, OIDC Provider        |
+|                                              | `policy`                                                           | Shield + verification checkmark                                                        | **AuthZ / Policy Engine** (`iam`)             | `{"…"}`                                             | Open Policy Agent (OPA), Cedar, OpenFGA, RBAC         |
+|                                              | `secrets`                                                          | Vault safe door + combination dial                                                     | **Secret & Credential Vault**                 | `{"…"}`                                             | OpenBao, HashiCorp Vault, Secrets Mgr, Key Vault      |
+|                                              | `kms`                                                              | Cryptographic key silhouette                                                           | **HSM & Crypto Key Gate** (`encrypt`)         | `{"…"}`                                             | Cloud HSM, PKCS#11 KMS, Envelope Key Service          |
+|                                              | `pki`                                                              | Certificate scroll + seal ribbon                                                       | **PKI / Certificate Authority**               | `{"…"}`                                             | cert-manager, Step-CA, Internal mTLS Root CA          |
+| **7. AI, Analytics, Logs & Ops (9)**         | `ai`                                                               | Four-point intelligence sparkle                                                        | **AI Compliance Sink** (`unmasked-pii`)       | `["…"]`                                             | LLM Agent, RAG Orchestrator, MCP Server               |
+|                                              | `analytics`                                                        | Ascending 3-bar analytics chart                                                        | **BI Compliance Sink** (`unmasked-pii`)       | `["…"]`                                             | Trino, Presto, Superset, Looker, BI Engine            |
+|                                              | `logs`                                                             | Timestamped log lines sheet                                                            | **Centralized Log Store**                     | `[("…")]`                                           | Grafana Loki, OpenSearch/ELK, FluentBit, Cloud Logs   |
+|                                              | `metrics`                                                          | Telemetry speedometer gauge                                                            | **Time-Series Metrics Monitor**               | `["…"]`                                             | Prometheus, Mimir, VictoriaMetrics                    |
+|                                              | `traces`                                                           | Staggered waterfall trace spans                                                        | **Distributed Tracing / APM**                 | `["…"]`                                             | OpenTelemetry Tempo, Jaeger, Zipkin                   |
+|                                              | `alerting`                                                         | Notification bell + signal waves                                                       | **Alert Router & On-Call Paging**             | `["…"]`                                             | Alertmanager, PagerDuty, Opsgenie                     |
+|                                              | `siem`                                                             | Shield + forensic magnifier                                                            | **Immutable Security Audit / SIEM**           | `[("…")]`                                           | Wazuh, Chronicle, Sentinel, Splunk ES                 |
+|                                              | `registry`                                                         | Stamped specification ledger                                                           | **Schema / Feature Flag Registry**            | `[["…"]]`                                           | Avro/Protobuf Schema Registry, OpenFeature            |
+|                                              | `cicd`                                                             | Git branch fork-and-merge graph                                                        | **GitOps / CI-CD / Artifact Reg**             | `[["…"]]`                                           | ArgoCD, Flux, GitHub Actions, Harbor OCI Registry     |
+| **8. Sub-Resources (`a.b.c` — 6)**           | `topic` · `consumer` · `table` · `endpoint` · `operator` · `shard` | Compact 12px glyphs (log lane, group pill, grid, HTTP verb, transform node, partition) | **Zoomed Internal Sub-Resources** (:ref[R10]) | *(Rolled up when collapsed; sub-nodes when zoomed)* | `orders.v2`, `cg-etl`, `gold.orders`, `POST /v1`      |
+
+### Compilation & Rendering Pipeline {#compilation-pipeline}
+
+:::figure{#fig-compile-pipeline} Semantic Data-Flow single-source compilation pipeline
+```mermaid
+flowchart LR
+  Src["flow Fenced Block (.smd)"] --> Parser["NodePath (a.b.c) & AttrList Parser"]
+  Parser --> AST["Validated Hierarchical FlowBlock AST"]
+  AST --> Graph["DocumentGraph, drill= Resolver & EA Linter"]
+  AST --> Rollup["Multi-Layer Edge Roll-Up & Stage-Lane SVG Engine"]
+  AST --> Mermaid["GitHub Mermaid Transpiler (--to md)"]
+  AST --> Agent["Compact Agent Topology (smd agent / query)"]
+  Rollup --> Preview["Interactive Zoomable EA Explorer (L1-LN, Lenses, PII, DR, FinOps)"]
+  Rollup --> Static["Static Vector Print (PDF / DOCX / Wiki)"]
+```
+:::
+
+## AST & Data Model {#data-model}
+
+:::api{#ingest-api method=POST path="/internal/ingest/events" auth="mTLS + JWT"} Reference edge-gateway ingestion endpoint
+| Field       | Type      | Required | Notes                           |
+| ----------- | --------- | -------- | ------------------------------- |
+| `event_id`  | `string`  | yes      | UUIDv7 idempotency key          |
+| `schema_id` | `integer` | yes      | Avro Schema Registry identifier |
+| `payload`   | `bytes`   | yes      | Binary-encoded Avro record      |
+
+**Responses:** :http[202 Accepted] queued to Kafka · :http[422 Unprocessable Entity] routed to DLQ
+:::
+
+:::schema{#FlowAstSchema format=json version=3} Parsed `FlowBlock` Hierarchical Enterprise AST Contract
+- `title` `string` — Optional block title from code fence info or enclosing `:::figure`
+- `defaultLens` `string` — Initial grouping key (`zone`, `owner`, `domain`, `region`, `stage`, `lifecycle`, `none`)
+- `direction` `string` — `lr` (default) or `tb`
+- `initialZoomDepth` `integer` — Initial visible hierarchy depth (`zoom` directive; default `1` when root containers have children)
+- `maxDepth` `integer` — Maximum `NodePath` depth discovered in the block (`1`..`N`)
+- `stages` `array` — Ordered stage descriptors (`id`, `label`, `rank`)
+- `phases` `array` — Ordered lifecycle timeline phases (`id`, `label`, `order`) for As-Is → Transition → Target filtering
+- `boundaries` `array` — `FlowBoundary` records (`id`, `lens`, `label`, `trust`, `cidr`, `region`, `egressCost`, `owner`, `refs`, `drill`, `color`, `line`)
+- `nodes` `array` :badge[required]{color=red} — Hierarchical `FlowNode` records (`id`, `path`, `depth`, `parentId`, `childIds`, `label`, `kind`, `tech`, `semanticClass`, `drill`, `stage`, `lenses`, `resilience`, `compliance`, `finops`, `lifecycle`, `refs`, `line`)
+- `edges` `array` :badge[required]{color=red} — `FlowEdge` records (`id`, `from`, `to`, `op`, `label`, `coupling`, `contract`, `compliance`, `resilience`, `finops`, `lifecycle`, `refs`, `line`)
+- `availableLenses` `array` — Discovered orthogonal boundary dimensions (`["zone", "owner", "domain", "region", "stage", "lifecycle"]`)
+:::
+
+## Requirements {#functional-requirements}
+
+### Enterprise Architecture 7-Pillar & Zoom Coverage Map {#ea-coverage-map}
+
+| EA Pillar                                           | Capabilities & Sub-Criteria Covered                                                                                                                                                                                                       | Primary Requirements           |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| **1. Data Classification, PII & Compliance**        | Sensitivity overlays (`pii`, `pci`, `restricted`, `confidential`, `public`), transformation gates (`mask-pii`, `tokenize`, `encrypt`, `anonymize`), regional residency (`eu-gdpr` vs. `us-east`), retention tiers (`7d` vs. `7y`)         | :ref[R7], :ref[R12]            |
+| **2. Resilience, Blast Radius & Outage Simulation** | Interactive Down/Degraded simulator (cascading sync failure vs. cache/circuit-breaker/queue degradation), `Tier-0`–`Tier-3` badges, `RTO`/`RPO`, `Multi-AZ`/`Multi-Region` (`ha=`), `Exactly-Once`/`At-Least-Once`/`idempotent`           | :ref[R8], :ref[R12]            |
+| **3. Temporal Coupling & Edge Semantics**           | Visual separation of Sync/Blocking (additive latency) vs. Async Stream (lag-buffered) vs. Batch; clickable arrow contracts (`schema=`, `compat=`, `MB/s` throughput, `mTLS`/`OAuth2` auth)                                                | :ref[R6]                       |
+| **4. Lifecycle & Roadmap States**                   | Timeline toggle (`As-Is` → `Phase 1` → `Target State`) marking both components and flows as `live` (Production), `planned` (Proposed), or `deprecated` (`sunset=` strangler-fig migration)                                                | :ref[R9]                       |
+| **5. Multi-Layer Semantic & Optical Zoom (L1–LN)**  | Arbitrary-depth `a.b.c` dot-paths with **automatic upward edge roll-up**, stacked `⊕ N` click-to-enter containers, external ingress/egress context stubs, breadcrumbs/`Esc`, cross-file `drill=path.smd#id`, and `+`/`−`/pan optical zoom | :ref[R10], :ref[R2]            |
+| **6. FinOps, Throughput & Bottleneck Heatmaps**     | Toggleable heatmaps for monthly run cost + hidden cross-AZ/VPC boundary egress fees (`$/mo`), tail latency (`p99`), and throughput saturation (`%` / `MB/s`)                                                                              | :ref[R11]                      |
+| **7. Governance Traceability & Vendor Neutrality**  | Validated links (`decision=`, `risk=`, `slo=`, `runbook=`, `api=`, `schema=`, `drill=`) + 58 vendor-independent component icons with `flow/vendor-kind` `--fix` auto-devendoring                                                          | :ref[R2], :ref[R15], :ref[R12] |
+
+:::trace-matrix Requirements Traceability Matrix
+:::
+
+:::dependency-graph Specification Dependency Graph
+:::
+
+### 1. Declarative DSL & Governance Traceability (EA Pillar 7) {#req-dsl-and-governance}
+
+:::requirement{#R1 priority=P0 status=implemented owner=@roshanmadhushanka} Parse fenced `flow` blocks (including arbitrary-depth `a.b.c` dot-paths and `zoom`/`phase` directives) with `.smd` attribute diagnostics
+The core parser MUST parse ```` ```flow ```` fenced blocks—including `lens`/`direction`/`zoom`/`stage`/`phase` directives, `boundary` blocks, arbitrary-depth `NodePath` (`a`, `a.b`, `a.b.c...`) nodes, and typed arrows—into a :ref[FlowAstSchema] tree, automatically linking `parentId`/`childIds` (synthesizing implicit parent containers or flagging `flow/unknown-node` when an edge targets an undeclared root) and reporting 1-based `line:col` diagnostics.
+:::
+
+:::acceptance{#AC1 verifies=R1}
+Given a `.smd` document containing a ```` ```flow ```` block with `platform.kafka.orders "orders.v2" {kind=topic}`, a misspelled `kind=gatway` on line 14, and an undeclared edge target `kafak` on line 28
+When `smd validate` runs
+Then `platform.kafka.orders` attaches at depth 3 under `platform` → `platform.kafka` in the AST, line 14 reports `attrs/value` with `--fix` to `gateway`, and line 28 reports `flow/unknown-node` suggesting `kafka`.
+:::
+
+:::requirement{#R2 priority=P0 status=implemented owner=@roshanmadhushanka depends-on=R1} Link components, boundaries, and edges directly to living ADRs, risks, APIs, schemas, runbooks, and cross-file `drill=` diagrams
+Governance and drill-down attributes (`decision=`, `risk=`, `api=`, `schema=`, `requirement=`, `constraint=`, `runbook=`, `drill=`) on **components, boundaries, and edges**—supporting both intra-document `#id` and cross-document `path/to/doc.smd#id` targets—MUST register in `DocumentGraph`, render clickable inspector/drill links alongside `slo=` pills in preview, support VS Code `F12` Go-to-Definition, hover cards, and `F2` workspace-wide rename, and traverse under `smd query --follow`.
+:::
+
+:::acceptance{#AC2 verifies=R2}
+Given a ```` ```flow ```` block where `ai` declares `drill=ai/rag-flow.smd#l2`, `data-vpc` declares `runbook=ops/kafka-lag.smd#recovery`, and `kafka` declares `decision=#D1`
+When a user clicks `ai` or `data-vpc` in preview, runs `F2` rename on `{#D1}`, or runs `smd query "decision[id=D1]" --follow "*" --direction in`
+Then clicking `ai`'s drill badge navigates to `ai/rag-flow.smd#l2` with a return breadcrumb, `data-vpc` links to the runbook, `F2` renames `decision=#D1` in place, and `smd query --follow` lists `kafka` as an incoming reference.
+:::
+
+### 2. Deterministic Layout, Vendor-Neutral Iconography & Orthogonal Boundaries {#req-boundaries-and-layout}
+
+:::requirement{#R3 priority=P0 status=implemented owner=@roshanmadhushanka depends-on=R1} Render deterministic stage-anchored lane SVG layouts with zero external dependencies
+The renderer MUST compute node coordinates at any active zoom scope deterministically from explicit `stage=` assignments (or longest-path topological ranks), order nodes within each lane via barycenter crossing minimization, route non-overlapping Bezier/corridor SVG edges, and meet WCAG 2.2 AA contrast across light, dark, high-contrast, and print themes in under 15 ms (p95) for 50 visible nodes.
+:::
+
+:::acceptance{#AC3 verifies=R3}
+Given a 50-node, 70-edge ```` ```flow ```` block across 5 stages
+When rendered repeatedly in Node CLI and VS Code preview
+Then both renders produce byte-identical SVG coordinates in `< 15 ms` (p95) with `>= 12px` text labels and pass `npm run test:a11y`.
+:::
+
+:::requirement{#R15 priority=P0 status=implemented owner=@roshanmadhushanka depends-on="R1,R3"} Provide 58 vendor-independent pure-SVG component archetypes and auto-fix vendor-specific `kind=` names
+Every component and sub-resource node MUST render its dedicated pure-SVG glyph from the 58-archetype vendor-neutral sprite (`< 8 KB` total, `currentColor` stroke, `aria-hidden="true"` paired with visible title and optional `tech=` subtitle, defaulting to `kind=service`), derive semantic traits (**Stateful**, **Buffered**, **DMZ/Identity/Crypto Gate**, **Compliance Sink**), map to its designated Mermaid shape on `smd export --to md`, and flag cloud/product brand names on `kind=` via `flow/vendor-kind` with an automatic `smd validate --fix` rewrite to the canonical vendor-neutral `kind` + `tech="..."`.
+:::
+
+:::acceptance{#AC15 verifies=R15}
+Given nodes declaring `kind=object-store`, `kind=file-storage`, `kind=block-storage`, `kind=secrets`, `kind=logs`, `kind=siem`, `kind=vpn`, and an author-typed `kind=s3` on line 19 and `kind=vault` on line 20
+When `smd validate --fix` runs and the document is rendered to SVG and exported via `smd export --to md`
+Then `smd validate --fix` rewrites line 19 to `kind=object-store tech="S3"` and line 20 to `kind=secrets tech="Vault"`, SVG renders distinct accessible bucket, NAS-folder, disk-slab, safe-dial, log-sheet, SIEM, and VPN-tunnel glyphs, and `--to md` emits valid Mermaid shapes.
+:::
+
+:::requirement{#R4 priority=P0 status=implemented owner=@roshanmadhushanka depends-on=R3} Project switchable orthogonal boundary lenses and inspect cross-boundary ingress/egress
+The preview toolbar MUST expose a **Boundaries** selector across all declared dimensions (`zone` Network/Trust, `owner` Team, `domain` Bounded Context, `region` Jurisdiction, `stage`, `lifecycle`, `none`), drawing single or linked multi-box enclosures without duplicating source text, and clicking any boundary MUST isolate its member nodes and highlight all cross-boundary `⇄ ingress / egress` edges.
+:::
+
+:::acceptance{#AC4 verifies=R4}
+Given a ```` ```flow ```` block where nodes carry `zone=`, `owner=`, `domain=`, and `region=`
+When a reader switches Boundaries from `Network Zones` to `Team Ownership` and clicks `@team-stream`
+Then enclosures switch from VPCs to team squads, `kafka` and `dlq` plus all cross-team links highlight, and the inspector displays the team's governance links and exact `⇄ ingress · egress` counts.
+:::
+
+### 3. Component Lineage, Temporal Coupling & Edge Contracts (EA Pillar 3) {#req-lineage-and-contracts}
+
+:::requirement{#R5 priority=P0 status=implemented owner=@roshanmadhushanka depends-on=R3} Trace upstream and downstream component flow lineage on click
+Clicking any leaf component (or selecting `Trace Flow` on a container) MUST isolate its complete upstream producer chain and downstream consumer chain (emphasizing 1-hop links over multi-hop lineage while dimming unrelated paths) and display clickable `←` / `→` neighbor chips marked with `⇄` whenever a hop crosses an active boundary.
+:::
+
+:::acceptance{#AC5 verifies=R5}
+Given the canonical pipeline in `#syntax-example`
+When a reader clicks `Analytical Lakehouse` (or focuses it with `Tab` and presses `Enter`)
+Then upstream CDC producers and downstream consumers stay illuminated, unrelated `apps`/`vec`/`api` nodes dim, and pressing `Escape` or clicking empty canvas resets the diagram.
+:::
+
+:::requirement{#R6 priority=P0 status=implemented owner=@roshanmadhushanka depends-on="R2,R3"} Distinguish synchronous, streaming, and batch temporal coupling and inspect clickable edge contracts
+The SVG renderer MUST visually differentiate **Synchronous / Blocking** calls (`mode=sync`, solid high-priority stroke with cumulative chain latency calculation), **Asynchronous / Event Streams** (`mode=async|stream`, animated stream cadence buffered by lag), and **Scheduled Batch** jobs (`mode=batch`, clocked/segmented stroke), and clicking **any arrow** MUST open the **Edge Contract Inspector** showing protocol, `schema=` link + version, compatibility rule (`compat=backward|forward|full|none`), throughput (`MB/s`), delivery/idempotency (`delivery=`, `idempotent=`), and auth mechanism (`mTLS`, `OAuth2`, `IAM`).
+:::
+
+:::acceptance{#AC6 verifies=R6}
+Given `apps -> gw.post-ev` (`mode=sync p99="18ms"`), `gw -> kafka.orders` (`mode=async schema=#FlowAstSchema compat=backward throughput="95 MB/s" auth=mtls`), and `lake -> cold` (`mode=batch`)
+When rendered in preview and the user clicks the `gw -> kafka` arrow
+Then sync, stream, and batch edges display distinct accessible line markers/legends (never color-only), and the inspector displays `#FlowAstSchema`, `compat: backward`, `95 MB/s`, `at-least-once (idempotent)`, and `auth: mtls`.
+:::
+
+### 4. Multi-Layer Zoom & Enterprise Architecture Lenses (EA Pillars 1, 2, 4, 5, 6) {#req-ea-pillars}
+
+:::requirement{#R7 priority=P1 status=implemented owner=@roshanmadhushanka depends-on="R4,R5"} Visualize data classification, PII transformation gates, residency jurisdictions, and retention tiers (EA Pillar 1)
+Toggling the **Compliance & PII Lineage** lens MUST color and badge flows by sensitivity (`pci`, `pii`, `restricted`, `confidential`, `internal`, `public`), render explicit gate badges on nodes/edges performing `transforms=mask-pii|tokenize|encrypt|anonymize` (visually transitioning downstream paths from raw `PII` to `Masked / Anonymized`), highlight cross-region residency hops (`region=eu-gdpr` → `region=us-east`), and display storage `retention=` pills (`7d` hot vs. `7y`/`10y` archive) on stateful nodes.
+:::
+
+:::acceptance{#AC7 verifies=R7}
+Given `oltp` (`region=eu-gdpr`) streaming `data=pii` through `flink.masker` (`transforms=mask-pii`, `retention="7d"` on `kafka`) into `lake` (`retention="7y"`) and `ai` (`region=us-east`, `transforms=anonymize`)
+When the `Compliance & PII` lens is selected
+Then pre-Flink edges highlight as `PII`, `flink` displays a `mask-pii` gate icon, post-Flink edges transition to `Masked`, `kafka` and `lake` display `7d` and `7y` retention badges, and the `eu-gdpr → us-east` crossing is flagged with a residency indicator.
+:::
+
+:::requirement{#R8 priority=P1 status=implemented owner=@roshanmadhushanka depends-on="R5,R6"} Simulate component outages, blast radius, and DR criticality posture (EA Pillar 2)
+Toggling **Resilience & Outage** mode and clicking any component MUST evaluate its blast radius by simulating that component going **Down / Degraded**, highlighting: (a) downstream `mode=sync` callers without fallbacks as **Hard Cascading Outage**, (b) paths protected by `resilience=cache-fallback|circuit-breaker|retry-backoff`, `mode=async|stream` queue buffers, or `fallback=true` (such as DLQ routing) as **Gracefully Degraded / Buffered**, and (c) criticality/DR posture badges (`Tier-0`–`Tier-3`, RTO and RPO targets, `ha=multi-az|multi-region|active-active`, `delivery=exactly-once`, `idempotent=true`).
+:::
+
+:::acceptance{#AC8 verifies=R8}
+Given `kafka` (`tier=0 ha=multi-az rpo="0s" rto="2m"`) and `vec` (`tier=0`) serving `api` (`mode=sync resilience=cache-fallback`) vs. an unprotected sync caller
+When the architect activates `Simulate Outage` on `vec`
+Then unprotected synchronous dependents mark `Hard Outage`, `cache-fallback` and queue-buffered paths mark `Degraded / Buffered` with explanation in the inspector, and node cards display `Tier-0 · Multi-AZ · RTO/RPO` posture badges.
+:::
+
+:::requirement{#R9 priority=P1 status=implemented owner=@roshanmadhushanka depends-on=R3} Filter and compare As-Is, Transition, and Target architecture states via a lifecycle timeline (EA Pillar 4)
+When nodes or edges declare `lifecycle=` (`live`, `transition`, `planned`, `deprecated`), `phase=` (matching ordered `phase` directives), or `sunset=`, the preview MUST render a **Lifecycle Timeline** control (`As-Is` → `Phase 1` → `Target` · `Diff All`) that either shows the clean architecture at a chosen milestone or overlays strangler-fig migrations (`planned` dashed accent outline, `deprecated` muted with `sunset` badge).
+:::
+
+:::acceptance{#AC9 verifies=R9}
+Given `#syntax-example` with `legacy` (`lifecycle=deprecated sunset="2027-Q2"`), `oltp -> kafka.orders` (`phase=p1`), and `ai` (`lifecycle=planned phase=target`)
+When the reader steps the Lifecycle Timeline from `Current (As-Is)` to `Phase 1` to `Target Architecture`
+Then `As-Is` hides `ai`, `Phase 1` shows both `legacy` (marked sunsetting `2027-Q2`) and `oltp -> kafka` side-by-side, and `Target` omits `legacy` while showing `ai` as active.
+:::
+
+:::requirement{#R10 priority=P0 status=implemented owner=@roshanmadhushanka depends-on="R1,R2,R4"} Support multi-layer semantic zoom (`a.b.c` automatic edge roll-up + `drill=` files) and optical canvas zoom/pan (EA Pillar 5)
+The diagram explorer MUST support both **Semantic Layer Zoom** across arbitrary C4 model depth (`L1` Context → `L2` Containers → `L3+` Internals) and **Optical Viewport Zoom (`−` / `100%` / `+` / drag-to-pan)**:
+1. **Automatic Edge Roll-Up:** At any zoomed-out scope, edges targeting descendant `NodePath` endpoints (`gw -> kafka.orders`) MUST automatically roll up to their visible ancestor (`gw -> kafka`), hiding intra-container edges (`kafka.orders -> kafka.cg-etl`) inside a stacked container card badged with **`⊕ N`**.
+2. **Click-to-Enter & Context Stubs:** Clicking a **`⊕ N`** container MUST zoom inside its scope, rendering its direct children inside an enclosure frame, displaying dashed **External Ingress / Egress Context Stubs** (`◀ Caller` / `Consumer ▶`) on the margins, and updating clickable **Breadcrumbs** (`L1 › L2 › L3`), **`← Up`**, and **`Escape`** navigation.
+3. **Cross-File Drill-Down:** Clicking a node with `drill=path.smd#id` MUST navigate into the linked `.smd` flow diagram with a breadcrumb back to the parent view.
+:::
+
+:::acceptance{#AC10 verifies=R10}
+Given a 3-layer `flow` block with `platform`, `platform.kafka`, and `platform.kafka.orders` where edges are declared once at leaf depth (`gw -> platform.kafka.orders -> platform.kafka.cg -> platform.flink`)
+When viewed at `L1`, then clicked on `platform (⊕ 6)` (`L2`), then clicked on `kafka (⊕ 3)` (`L3`), and finally navigated up via breadcrumb or `Escape`, plus `+` / `−` optical zoom
+Then `L1` displays rolled-up system edges with zero internal clutter, `L2` shows `platform.*` containers with `kafka (⊕ 3)`, `L3` shows `kafka.*` internals flanked by clickable `◀ gw` and `flink ▶` context stubs, `Escape` returns cleanly to `L2` then `L1`, and `+`/`−` scales the SVG viewport smoothly.
+:::
+
+:::requirement{#R11 priority=P1 status=implemented owner=@roshanmadhushanka depends-on="R4,R6"} Render toggleable FinOps cost, boundary egress fee, p99 latency, and saturation heatmaps (EA Pillar 6)
+The preview MUST provide a **Heatmap** selector (`Off` · `FinOps Cost ($/mo)` · `Tail Latency (p99)` · `Throughput & Saturation`) that colors node/edge intensity on an accessible low→critical scale (paired with numeric badges so meaning is never color-only), computes total monthly run cost plus cross-boundary egress costs (from edge `throughput` / `cost` across boundaries declaring `egress-cost=`), and highlights the critical-path `p99` bottleneck or highest-saturation (`>= 80%`) components.
+:::
+
+:::acceptance{#AC11 verifies=R11}
+Given nodes and edges annotated with `cost="$4800/mo"`, boundary `egress-cost="$0.09/GB"`, `p99="380ms"`, and `saturation="88%"`
+When the architect switches Heatmap between `FinOps Cost`, `Tail Latency (p99)`, and `Saturation`
+Then `FinOps Cost` highlights top-spend nodes and boundary-crossing egress arrows with aggregated `$/mo` totals in the summary bar, `Tail Latency` highlights the slowest synchronous chain and `p99` hotspots, and `Saturation` flags `legacy` (`88%`) and `ai` (`81%`).
+:::
+
+### 5. Architectural Policy Linting, Exporters & Agent Surface {#req-validation-and-exports}
+
+:::requirement{#R12 priority=P1 status=implemented owner=@roshanmadhushanka depends-on="R1,R2,R7,R8,R15"} Enforce configurable enterprise architectural policy and vendor-neutrality rules in `smd validate`
+`smd validate` MUST evaluate configurable EA policy rules—including vendor brand names on `kind=` (`flow/vendor-kind`, auto-fixable), cyclic `drill=` chains (`flow/drill-cycle`), unmasked `data=pii|pci` reaching `trust=untrusted` or compliance sinks (`kind=ai|external|analytics|notify|lakehouse`) (`flow/unmasked-pii`), `data=pii` crossing between incompatible `region=` jurisdictions without `transforms=anonymize` (`flow/residency-violation`), direct `trust=untrusted` → `trust=restricted` links bypassing `trust=dmz` (`flow/untrusted-direct-access`), unguarded `mode=sync` calls from `tier=0` to `tier>=2` (`flow/tier-inversion`), and `tier=0` `lifecycle=live` components missing `runbook=` or `rto=`/`rpo=` (`flow/tier0-readiness`)—configurable via `smd.config.json`.
+:::
+
+:::acceptance{#AC12 verifies=R12}
+Given a ```` ```flow ```` block where an `eu-gdpr` node sends `data=pii` without `anonymize` to a `us-east` `kind=ai` node, a `tier=0` live DB lacks `runbook=`, and two files form a `drill=` loop `a.smd -> b.smd -> a.smd`
+When `smd validate` runs
+Then it reports `flow/residency-violation`, `flow/tier0-readiness`, and `flow/drill-cycle` at exact lines, each controllable via `smd.config.json`.
+:::
+
+:::requirement{#R13 priority=P0 status=implemented owner=@roshanmadhushanka depends-on="R1,R3,R10"} Export `flow` blocks cleanly to GitHub Mermaid, standalone HTML, PDF, DOCX, Confluence, and Notion
+`smd export --to md` MUST transpile every ```` ```flow ```` block into valid GitHub ```` ```mermaid ```` (`flowchart` at the block's `zoom` depth with rolled-up edges, default-lens `subgraph` blocks, semantic Mermaid node shapes across all 52 L2 archetypes, and concise protocol/classification edge labels); HTML/`smd build` MUST embed the interactive multi-layer zoom explorer; and PDF, DOCX, Confluence, and Notion exports MUST emit static vector SVG or structured architecture summary tables.
+:::
+
+:::acceptance{#AC13 verifies=R13}
+Given a `.smd` document containing `#syntax-example` (`zoom 2`)
+When exported via `smd export --to md`, `smd export --to html`, and `smd export --to pdf`
+Then `--to md` emits a valid L2 ```` ```mermaid ```` diagram with rolled-up L3 edges rendered natively on GitHub, `--to html` preserves interactive L1–L3 semantic zoom + optical pan/zoom offline, and `--to pdf` renders crisp vector SVG.
+:::
+
+:::requirement{#R14 priority=P0 status=implemented owner=@roshanmadhushanka depends-on="R1,R2"} Expose AST-triggered agent views, `smd query` selectors, and two-stage lazy-loaded skill references with zero wasted prompt tokens
+To prevent prompt bloat on documents without architecture diagrams, `flow` support MUST keep `semantic-markdown-reader` and `semantic-markdown-writer` as the sole top-level skills and lazy-load `flow` instructions only on demand:
+1. **Reading Stage (AST-Triggered, 0 Upfront Prompt Tokens):** `skills/semantic-markdown-reader/SKILL.md`, `skills/agent-rules.md`, and `extension/src/mcp.ts` MUST add **0 upfront tokens**. When a document has no ```` ```flow ```` blocks, `smd read` / `smd outline` emits zero `flow` tokens; when ```` ```flow ```` blocks exist, `--brief` / `outline` emits a `< 25`-token pointer (`[flow "<title>": N nodes (depth D), M edges, K boundaries — see La-Lb]`), full section reads emit normalized `<flow>` topology, and detailed `<flow>` semantics live in on-demand `references/reading.md`.
+2. **Writing Stage (Lazy Reference Module, `<= 20` Upfront Routing Tokens):** `skills/semantic-markdown-writer/SKILL.md` MUST add at most one `<= 20`-token conditional routing line in Rule 8 instructing the agent to open `references/syntax/flow.md` **only** when authoring or editing a system/data-flow architecture diagram (leaving ordinary `.smd` writing tasks free of the ~1,400-token `flow` grammar), backed by `smd validate --fix` auto-repairs and `smd query` `flow[...]` selectors.
+:::
+
+:::acceptance{#AC14 verifies=R14}
+Given a workspace mixing ordinary `.smd` documents (no `flow`) and architecture RFCs (with multi-layer ```` ```flow ```` blocks)
+When an agent reads or writes an ordinary `.smd` file, runs `smd agent rfc.smd --brief`, queries `smd query "flow[kind=secrets]" docs/`, and runs `npm run bench:tokens`
+Then reading an ordinary `.smd` doc loads 0 `flow` tokens, `writer/SKILL.md` grows by `<= 20` tokens (keeping the 58-archetype grammar lazy in `references/syntax/flow.md`), `--brief` outputs a `< 25`-token pointer, `smd query` matches `flow` attributes, and MCP schema tokens increase by 0.
+:::
+
+#### Lazy Skill Loading & Agent Surface Budget {#skills-token-budget}
+
+| Asset                                                            | Change Scope                                                              | When Loaded by Agent                                    | Strict Token Budget             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------- |
+| Global plugin skill catalog (`.claude-plugin`, `.agents/skills`) | No 3rd top-level skill added; stays `reader` + `writer` only              | Every conversation turn                                 | **`+0` tokens**                 |
+| `extension/src/mcp.ts` (`tools/list` & server instructions)      | Untouched (`read`, `query`, `validate` handle `flow` natively)            | Every MCP session                                       | **`+0` tokens** (`< 500` total) |
+| `skills/semantic-markdown-reader/SKILL.md`                       | Untouched (AST-driven `smd read` / `outline` output is self-describing)   | When reading any `.smd` file                            | **`+0` tokens**                 |
+| `skills/agent-rules.md` (Cursor, Copilot, `AGENTS.md`)           | Untouched (`smd validate --fix` repairs `flow/vendor-kind` & enums)       | Always-on editor rules                                  | **`+0` tokens**                 |
+| `skills/semantic-markdown-writer/SKILL.md`                       | One conditional trigger line in Rule 8 → `references/syntax/flow.md`      | When writing any `.smd` file                            | **`<= +20` tokens**             |
+| `skills/semantic-markdown-writer/references/syntax.md`           | One index row pointing to `syntax/flow.md`                                | When writer looks up syntax index                       | **`<= +25` tokens** (on-demand) |
+| `skills/semantic-markdown-reader/references/reading.md`          | `<flow>` & `[flow: …]` rows in "What the agent view means"                | Only when interpreting unfamiliar `<flow>` tags         | **`~150` tokens** (on-demand)   |
+| `skills/semantic-markdown-writer/references/syntax/flow.md`      | Full `flow` grammar, `a.b.c` zoom rules, 58 icons, EA attributes & lints  | **Stage 2 lazy load:** only when drawing/editing `flow` | **`~1,400` tokens** (on-demand) |
+| `skills/*/scripts/smd.cjs`                                       | Rebuilt single-file CLI with `flow` parser, SVG engine & Mermaid exporter | Executed via Node CLI / MCP, never in LLM prompt        | **`0` prompt tokens**           |
+
+## Architectural Decisions & Alternatives {#decisions-and-alternatives}
+
+:::decision{#D1 status=accepted date=2026-12-13 owner=@roshanmadhushanka applies-to="R1,R10,R13"} Express multi-layer zoomable architectures via flat `a.b.c` dot-paths, single-declaration edge roll-up, and `drill=` links inside a fenced `flow` block
+Use a fenced code block (```` ```flow ````) with flat dot-separated `NodePath` identifiers (`system.container.internal`), automatic upward edge roll-up across zoom levels, optional cross-file `drill=path.smd#id` attributes, and `.smd`'s `{key=value}` attribute syntax rather than nested curly-brace trees or per-level view blocks.
+:::
+
+::::alternatives{decides=D1} Multi-Layer Zoom & Syntax Representation Options
+:::option{status=chosen effort=medium owner=@roshanmadhushanka} Flat `a.b.c` dot-paths + automatic edge roll-up + `drill=` links in fenced `flow`
+- + Zero extra syntax for 1-level diagrams; adding L2/L3+ zoom requires only dots in IDs (`platform.kafka.orders`) with **edges written once**.
+- + `drill=team/service.smd#flow` scales cleanly to 50-service multi-team repos without 1,000-line monolith files.
+- + Reuses `.smd`'s `{key=value #id}` tokenizer and `DocumentGraph` file/ID validator.
+- - Requires an edge roll-up projection step (`projectToScope(ast, scopeNodeId)`) during rendering and Mermaid export.
+:::
+
+:::option{status=rejected effort=medium owner=@roshanmadhushanka} Structurizr-style nested `{ { { … } } }` blocks + explicit `views { … }` declarations
+- + Familiar to dedicated Structurizr C4 users.
+- - High syntactic ceremony: requires deeply nested braces and separate view blocks even for small diagrams, hurting plain-text diff readability (:ref[C1]).
+:::
+
+:::option{status=rejected effort=low owner=@roshanmadhushanka} Nested Markdown containers (`::::flow` / `:::node`) or annotated Mermaid comments (`%% @smd`)
+- + Reuses container fences or raw Mermaid viewers.
+- - Verbose 120+ line fences or duplicated dual-syntax comments that lock hierarchy to a single static Mermaid `subgraph` tree.
+:::
+::::
+
+:::decision{#D2 status=accepted date=2026-12-13 owner=@roshanmadhushanka applies-to="R3,R4,R10"} Use a zero-dependency stage-anchored lane engine with scoped drill-down frames and external context stubs
+Compute coordinates at the active zoom scope deterministically from horizontal `stage` lanes with barycenter row ordering in pure TypeScript, rendering child nodes inside the zoomed container frame flanked by dashed left/right **External Context Stubs** and supporting optical CSS/SVG `translate + scale` viewport pan/zoom.
+:::
+
+::::alternatives{decides=D2} Graph Layout & Zoom Rendering Options
+:::option{status=chosen effort=medium owner=@roshanmadhushanka} Scoped stage-lane SVG layout + external context stubs + optical pan/zoom
+- + 0 KB external bundle weight; `< 15 ms` deterministic SVG per zoom layer in CLI, VS Code, and MCP.
+- + Scoped drill-down keeps every zoom layer uncluttered (5–15 visible boxes) while dashed ingress/egress context stubs preserve end-to-end situational awareness.
+- - Cyclic back-edges (such as DLQ replay) require dedicated corridor routing rules.
+:::
+
+:::option{status=rejected effort=high owner=@roshanmadhushanka} Bundle ELK.js or Dagre compound-graph layout
+- + Handles arbitrary unstructured cyclic meshes automatically.
+- - Adds ~1.4 MB bundle bloat to `smd.cjs` and scrambles node positions whenever lenses or zoom levels change.
+:::
+
+:::option{status=deferred effort=medium owner=@roshanmadhushanka} Opt-in per-lens animated cluster reflow
+- + Guarantees a single contiguous box for non-adjacent team/zone members.
+- - Deferred pending feedback on :ref[Q1].
+:::
+::::
+
+:::decision{#D3 status=accepted date=2026-12-13 owner=@roshanmadhushanka applies-to="R1,R12,R13,R15"} Enforce 58 vendor-independent pure-SVG component archetypes paired with `tech=` and `flow/vendor-kind` `--fix`
+Represent all storage tiers (`object-store`, `file-storage`, `block-storage`, `archive`), security/vault primitives (`secrets`, `kms`, `pki`, `idp`, `policy`, `firewall`), telemetry pillars (`logs`, `metrics`, `traces`, `alerting`, `siem`), hybrid networking (`dns`, `vpn`, `proxy`, `mesh`), compute substrates, and databases through 58 vendor-neutral `kind=` tokens (`< 8 KB` inline `currentColor` SVG paths), auto-fixing cloud brand names into `tech="..."`.
+:::
+
+::::alternatives{decides=D3} Component Iconography & Cloud Neutrality Options
+:::option{status=chosen effort=low owner=@roshanmadhushanka} 58 vendor-neutral pure-SVG glyphs (`kind=`) + `tech=` + `flow/vendor-kind` `--fix`
+- + 100% cloud-agnostic across AWS, Azure, GCP, Kubernetes, and On-Premises (`< 8 KB` total, zero external requests, zero trademark friction).
+- + Distinguishes real architectural semantics (`object-store` vs. NAS `file-storage` vs. SAN `block-storage`; `secrets` vault vs. `kms` keys; `logs` vs. `metrics` vs. `traces` vs. `siem`).
+- + Automatic `--fix` turns habitual `kind=s3` or `kind=vault` typos into clean `kind=object-store tech="S3"` specs.
+- - Does not render multi-color vendor marketing logos natively.
+:::
+
+:::option{status=rejected effort=high owner=@roshanmadhushanka} Bundle 400+ AWS, Azure, GCP, and CNCF vendor SVG logos
+- + Matches vendor slide-deck branding.
+- - Adds 1–3 MB bloat to `smd.cjs`, locks architecture specs to one cloud vendor, and fragments validation rules across dozens of vendor synonyms.
+:::
+::::
+
+:::decision{#D4 status=accepted date=2026-12-13 owner=@roshanmadhushanka applies-to=R14} Keep `reader` and `writer` as the sole top-level skills and lazy-load `flow` grammar on demand (Option A)
+Package all `flow` authoring and reading guidance as Stage-2 on-demand reference modules (`references/syntax/flow.md` and `references/reading.md`) triggered by a single `<= 20`-token routing line in `writer/SKILL.md` and deterministic AST cues from `smd read` / `smd outline`, rather than creating a separate top-level `semantic-markdown-flow` skill.
+:::
+
+::::alternatives{decides=D4} Agent Skill Packaging & Token-Loading Options
+:::option{status=chosen effort=low owner=@roshanmadhushanka} Option A — Lazy Stage-2 sub-module inside `reader`/`writer` + AST-triggered CLI cues
+- + `0` global skill-catalog tax on non-`.smd` chats, `0` extra tokens in `reader/SKILL.md`, and `<= 20` routing tokens in `writer/SKILL.md`—scaling cleanly to future `.smd` sub-DSLs.
+- + Eliminates multi-skill routing misses when a single RFC mixes requirements, tasks, and a ```` ```flow ```` diagram ("one door in, lazy rooms inside").
+- + Works identically across Claude Code, Codex, Antigravity, Cursor (`agent-rules.md`), Copilot, and MCP-only clients with zero duplicated `smd.cjs` binaries.
+- - Relies on the writer following the 1-line Rule 8 pointer to open `references/syntax/flow.md` (mitigated by `smd validate --fix` auto-correcting slips).
+:::
+
+:::option{status=rejected effort=medium owner=@roshanmadhushanka} Option B — Standalone `semantic-markdown-flow` top-level skill
+- + Isolates an architecture modeling workflow in its own skill folder.
+- - Injects `~60–80` permanent catalog description tokens into *every* conversation turn globally (compounding if future `.smd` DSLs follow the same pattern).
+- - Causes multi-skill routing misses on mixed prose+diagram specs, duplicates `scripts/smd.cjs`, and is invisible to MCP-only and `agent-rules.md` hosts.
+:::
+
+:::option{status=rejected effort=low owner=@roshanmadhushanka} Inline `flow` grammar directly inside `reader/SKILL.md` and `writer/SKILL.md`
+- + Always in context once a skill activates.
+- - Wastes `~1,400–1,800` prompt tokens on every meeting note, runbook, OKR, or PRD that contains no architecture diagram, violating :ref[C4].
+:::
+::::
+
+## Validation Rules Catalog {#validation-rules}
+
+All rules are configurable in `smd.config.json` and suppressible per line with `<!-- smd-disable-next-line <code> -->`:
+
+| Rule Code | Default Severity | Trigger Condition | `--fix` / Quick Fix |
+| --- | --- | --- | --- |
+| `flow/syntax` | `error` | Malformed directive, boundary, `NodePath` (`a.b.c`), or arrow statement. | None (exact `line:col` token expectation). |
+| `flow/duplicate-id` | `error` | Duplicate `NodePath`, phase, or same-lens boundary identifier. | None. |
+| `flow/unknown-node` | `error` | Edge endpoint names an undeclared node path. | Auto-fixes to closest declared `NodePath` when unambiguous. |
+| `flow/vendor-kind` | `warning` | Cloud/product brand used as `kind=` (e.g. `s3`, `efs`, `ebs`, `glacier`, `vault`, `cloudwatch`, `loki`, `lambda`, `sqs`, `ec2`). | Rewrites to canonical vendor-neutral `kind=` and preserves brand in `tech="..."` (e.g. `kind=object-store tech="S3"`). |
+| `flow/drill-cycle` | `warning` | `drill=` links form a self-loop or cross-document cycle (`a.smd -> b.smd -> a.smd`). | None. |
+| `flow/unknown-boundary` | `warning` | Node references an undeclared boundary/phase ID when explicit declarations exist for that dimension. | Auto-fixes to closest declared ID when unambiguous. |
+| `attrs/unknown` / `attrs/value` | `error` | Unknown attribute key or misspelled enum (`kind`, `mode`, `data`, `transforms`, `ha`, `compat`, `lifecycle`). | Auto-fixes to closest valid key or enum value. |
+| `ref/unknown` | `error` | `api=`, `schema=`, `decision=`, `risk=`, `requirement=`, `constraint=`, `runbook=`, or `drill=` targets a missing `#id` or `file.smd#id`. | Suggests closest block ID in target document. |
+| `flow/unmasked-pii` | `warning` | `data=pii\|pci` reaches `trust=untrusted` or compliance sinks (`kind=ai\|external\|analytics\|notify\|lakehouse`) without `transforms=mask-pii\|tokenize\|encrypt\|anonymize`. | None (Pillar 1 compliance lint). |
+| `flow/residency-violation` | `warning` | `data=pii\|pci\|restricted` crosses between distinct regional `region=` jurisdictions (e.g. `eu-gdpr` → `us-east`) without `transforms=anonymize`. | None (Pillar 1 GDPR/residency lint). |
+| `flow/untrusted-direct-access` | `warning` | Direct edge connects `trust=untrusted` to `trust=restricted` bypassing `trust=dmz`. | None (network security lint). |
+| `flow/tier-inversion` | `info` | `mode=sync` edge from `tier=0` to `tier>=2` without `fallback=true` or `resilience=cache-fallback\|circuit-breaker`. | None (Pillar 2 & 3 resilience lint). |
+| `flow/tier0-readiness` | `info` | `tier=0` `lifecycle=live` component omits `rto=`, `rpo=` (on stateful stores), or `runbook=`. | None (Pillar 2 & 7 operational readiness lint). |
+| `flow/orphan-node` | `info` | Declared component (with no zoomable children) has zero incoming and zero outgoing edges across all lifecycle phases. | None. |
+
+## Phased Implementation Roadmap {#roadmap}
+
+Progress: :progress{basis=tasks}
+
+:::milestone{#M1 status=completed target=2027-01-15 owner=@roshanmadhushanka} Phase 1: Hierarchical `a.b.c` Grammar, 58 Vendor-Neutral Archetypes & Governance/Drill Links
+- [x] Define all 58 vendor-independent `kind` enums (with semantic trait flags and vendor-alias `--fix` map for `flow/vendor-kind`), edge/node EA attributes, and `ID_ATTRIBUTES` (`decision`, `risk`, `api`, `schema`, `requirement`, `constraint`, `runbook`, `drill`) in `extension/src/core/spec.ts` :priority[P0] @roshanmadhushanka :depends[R1,R2,R15] {#T1-1}
+- [x] Implement ```` ```flow ```` parser supporting `zoom`/`phase` directives, `boundary`, arbitrary-depth `NodePath` (`a.b.c...`) hierarchy, and single-declaration edges into :ref[FlowAstSchema] with line-accurate diagnostics :priority[P0] @roshanmadhushanka :depends[T1-1,R1] {#T1-2}
+- [x] Wire governance and cross-file `drill=path.smd#id` links into `DocumentGraph`, `flow/drill-cycle` checks, VS Code `F12` Go-to-Definition, hover cards, `F2` rename, incoming backlinks, and `smd fmt` :priority[P0] @roshanmadhushanka :depends[T1-2,R2,R12] {#T1-3}
+:::
+
+:::milestone{#M2 status=completed target=2027-02-05 owner=@roshanmadhushanka depends-on=M1} Phase 2: Scoped Lane Layout, 58-Glyph SVG Sprite, Boundaries & Edge Contracts
+- [x] Build pure-TypeScript stage-anchored lane layout & upward edge roll-up engine (`projectToScope`, `< 15 ms` p95 for 50 nodes) with visual encodings for `mode=sync`, `async`/`stream`, and `batch` :priority[P0] @roshanmadhushanka :depends[T1-2,R3,R6,R10] {#T2-1}
+- [x] Implement WCAG 2.2 AA themed inline SVG renderer (`markdownItHtml.ts` + `smd.css`), `< 8 KB` 58-archetype vendor-neutral `currentColor` SVG icon sprite + `tech=` subtitle layout, and localized UI labels (`i18n.ts`) :priority[P0] @roshanmadhushanka :depends[T2-1,R3,R15] {#T2-2}
+- [x] Add trusted preview runtime (`extension/media/runtime.js`) for orthogonal **Boundaries** switching, boundary `⇄ ingress / egress` inspection, component upstream/downstream lineage, and clickable **Edge Contract Inspector** :priority[P0] @roshanmadhushanka :depends[T2-2,R4,R5,R6] {#T2-3}
+:::
+
+:::milestone{#M3 status=completed target=2027-02-26 owner=@roshanmadhushanka depends-on=M2} Phase 3: Multi-Layer Semantic/Optical Zoom, EA Lenses & CI Policy Lints
+- [x] Implement **Semantic Layer Zoom** (clickable stacked `⊕ N` containers, automatic edge roll-up, dashed ingress/egress context stubs, breadcrumbs/`← Up`/`Escape`, cross-file `drill=` navigation) and **Optical Viewport Zoom (`−`/`100%`/`+`/drag-to-pan)** :priority[P0] @roshanmadhushanka :depends[T2-1,T2-3,R10] {#T3-1}
+- [x] Implement **Compliance & PII Lineage**, **Blast-Radius Outage Simulator** (`Tier-0`–`Tier-3`, `Multi-AZ`/`Multi-Region`, `RTO`/`RPO`, sync cascade vs. fallback/buffer), **Lifecycle Timeline** (`As-Is` → `Target`), and **FinOps / Latency / Saturation Heatmaps** :priority[P1] @roshanmadhushanka :depends[T2-3,R7,R8,R9,R11] {#T3-2}
+- [x] Implement EA policy & vendor-neutrality validators (`flow/vendor-kind` `--fix`, `flow/unmasked-pii`, `flow/residency-violation`, `flow/untrusted-direct-access`, `flow/tier-inversion`, `flow/tier0-readiness`, `flow/orphan-node`) in `rules.ts` :priority[P1] @roshanmadhushanka :depends[T1-3,R12,R15] {#T3-3}
+:::
+
+:::milestone{#M4 status=completed target=2027-03-15 owner=@roshanmadhushanka depends-on=M3} Phase 4: Exporters, `smd query`, Editor Completions & Agent Skills
+- [x] Build ```` ```flow ```` → GitHub ```` ```mermaid ```` transpiler (applying `zoom` depth edge roll-up and mapping all 52 L2 `kind` archetypes to Mermaid shapes) for `smd export --to md`, plus PDF, DOCX, Confluence, and Notion export adapters :priority[P0] @roshanmadhushanka :depends[T2-2,T3-1,R13,R15] {#T4-1}
+- [x] Implement compact `smd agent` / `smd read` topology output (`--brief` one-line pointer) and `smd query` `flow[...]` EA attribute selectors :priority[P0] @roshanmadhushanka :depends[T1-3,R14] {#T4-2}
+- [x] Ship VS Code IntelliSense completions, snippets, TextMate grammar, gallery showcase, and Option A two-stage lazy skill updates (`<= 20`-token routing line in `writer/SKILL.md`, full grammar in `references/syntax/flow.md`, `0` delta in `reader/SKILL.md` & `agent-rules.md`, rebuilt `smd.cjs`) :priority[P1] @roshanmadhushanka :depends[T4-1,T4-2,R14] {#T4-3}
+:::
+
+:::gate{#G1 kind=release status=ready owner=@roshanmadhushanka depends-on=M4} Release, ARB Completeness, Token Budget & Accessibility Gate
+- [x] Multi-layer zoom (`L1 → LN` + `drill=`), all 58 vendor-neutral icons, and all 7 EA pillars verified across unit, snapshot, Mermaid-transpiler, and `npm run test:a11y` suites :priority[P0] @roshanmadhushanka :depends[T3-1,T3-2,T3-3,T4-1] {#TG-1}
+- [x] `npm run bench:tokens` verifies `+0` MCP tokens, `+0` `reader/SKILL.md` & `agent-rules.md` tokens, `<= +20` `writer/SKILL.md` routing tokens, and `< 25` tokens per `--brief` flow pointer (:ref[D4]) :priority[P0] @roshanmadhushanka :depends[T4-2,T4-3] {#TG-2}
+- [x] 50-node multi-layer `flow` layout, roll-up, and heatmap benchmark verified `< 15 ms` p95 with zero external runtime dependencies :priority[P0] @roshanmadhushanka :depends[T2-1,T3-1,T3-2] {#TG-3}
+:::
+
+## Risks, Assumptions, Limitations & Open Questions {#risks-and-questions}
+
+:::risk-matrix Architectural & Delivery Risk Matrix
+:::
+
+:::risk{#RK1 impact=high likelihood=medium owner=@roshanmadhushanka status=open} Visual toolbar crowding from combining zoom breadcrumbs, boundary lenses, lifecycle timeline, and heatmaps
+Exposing breadcrumbs, `+`/`−` zoom, boundaries, and EA overlays simultaneously could crowd narrow viewports. Mitigate via progressive disclosure: show breadcrumbs/`← Up` only when zoomed below root or inside a `drill=` link, hide Timeline/Heatmap pills when those attributes are absent from the block, and keep the default top bar to a single compact row.
+:::
+
+:::risk{#RK2 impact=medium likelihood=medium owner=@roshanmadhushanka status=open} Non-contiguous boundary members across orthogonal lenses and single-depth GitHub Mermaid export
+Stage-anchored coordinates keep spatial positions stable across lenses, meaning a team owning Stage 1 and Stage 4 nodes spans non-adjacent columns, while `smd export --to md` emits one static Mermaid depth (`zoom` directive default). Mitigate non-adjacent nodes via linked color-matched sub-enclosures, and project rolled-up edges at the block's declared `zoom` depth for GitHub Mermaid export.
+:::
+
+:::risk{#RK3 impact=medium likelihood=low owner=@roshanmadhushanka status=open} False-positive compliance or FinOps estimates when optional attributes are omitted
+Not every diagram specifies `cost=`, `egress-cost=`, or `transforms=`. Mitigate by hiding FinOps heatmaps when cost/latency attributes are absent, firing `flow/unmasked-pii` only when `data=pii|pci` is explicitly tagged and reaches a compliance sink, and allowing `smd.config.json` rule tuning.
+:::
+
+:::assumption{#A1 status=unvalidated owner=@roshanmadhushanka review-by=2027-01-20} Flat dot-paths (`a.b.c`) + `drill=` cover 95%+ of enterprise C4 zoom hierarchies without nested block syntax
+A minimal ```` ```flow ```` block requires only `a -> b "HTTPS"`, adding multi-layer zoom requires only dots (`platform.kafka.orders`) with single-declaration edges, and multi-team repos split layers cleanly across files via `drill=path.smd#id`. If large enterprise teams also need reusable zone/bus definitions across files, shared catalog imports (:ref[Q2]) move from :priority[P2] to :priority[P0].
+:::
+
+:::limitation{#L1 status=open affects=R13 owner=@roshanmadhushanka} Plain GitHub Markdown export (`--to md`) renders one static zoom depth and boundary lens
+Because `github.com` strips JavaScript and renders static Mermaid, interactive click-to-zoom (`⊕ N`), optical pan/zoom, boundary switching, outage simulation, and FinOps heatmaps require VS Code preview, the web playground, `smd export --to html`, or `smd build` (cross-file `drill=` links can still emit clickable Mermaid `click` links where supported).
+:::
+
+:::question{#Q1 status=open owner=@roshanmadhushanka due=2027-01-10} Keep node positions fixed across boundary lenses or offer an opt-in re-cluster toggle?
+Fixed stage-lane coordinates preserve the spatial mental map across boundary, heatmap, and timeline switches, whereas per-lens re-clustering guarantees a single contiguous box per team or region. **Interim fallback:** Keep coordinates fixed by `stage` in v1 and render shared-badge linked sub-enclosures for non-adjacent members (:ref[RK2]).
+:::
+
+:::question{#Q2 status=open owner=@roshanmadhushanka due=2027-01-15} Support shared workspace catalogs for VPC zones, FinOps rates, and platform buses in v1?
+Enterprise repositories often share identical `boundary` definitions (`eu-gdpr` VPCs, `egress-cost` rates, `Kafka` clusters) across dozens of service RFCs. **Interim fallback:** Defer `import` of shared `flow` catalogs to v1.1 while supporting cross-file `drill=path.smd#id` zoom and cross-file governance links (`runbook=`, `schema=`) in v1 (:ref[R2], :ref[R10]).
+:::
+
+## Glossary {#glossary}
+
+:::glossary Enterprise Architecture DSL Glossary
+- **Blast radius**: The downstream services and user journeys halted or degraded when a component fails, separated into synchronous hard outages versus buffered or fallback-protected degradation.
+- **Boundary lens**: An orthogonal grouping dimension (Network Zone, Team Ownership, Service Domain, Residency Region, or Lifecycle) projected over one underlying component graph.
+- **C4 model**: Simon Brown's hierarchical architecture abstraction (L1 Context, L2 Containers, L3+ Components/Internals) realized here via `a.b.c` dot-path zoom, automatic edge roll-up, and `drill=` links.
+- **CDC**: Change Data Capture streaming committed database write-ahead log changes into an asynchronous event bus.
+- **DLQ**: Dead-Letter Queue quarantining poison-pill or schema-violating messages for automated backoff replay or operator inspection.
+- **Edge roll-up**: Automatic projection of deep leaf-to-leaf edges (`gw -> kafka.orders`) onto visible ancestor containers (`gw -> kafka`) when viewing an abstract zoom layer.
+- **FinOps**: Cloud financial operations tracking service run cost (`$/mo`) and hidden cross-AZ or cross-VPC data-transfer egress fees across architectural boundaries.
+- **PII**: Personally Identifiable Information governed by masking, tokenization, encryption, or anonymization gates and regional residency rules.
+- **RPO**: Recovery Point Objective defining the maximum tolerable data-loss window during a disaster event.
+- **RTO**: Recovery Time Objective defining the maximum tolerable service restoration duration after an outage.
+:::
+
+## Rules for Implementers {#implementation-rules}
+
+:::agent{title="Binding constraints for implementing the Semantic Data-Flow DSL"}
+- Implement ```` ```flow ```` as an additive spec v2 fenced block in `extension/src/core/` with zero external layout or icon-pack dependencies, shipping all 58 vendor-independent `currentColor` SVG component glyphs (`< 8 KB` total) paired with optional `tech=` labels and `flow/vendor-kind` `--fix` auto-devendoring (:ref[C1], :ref[C2], :ref[D1], :ref[D2], :ref[D3], :ref[R15]).
+- Support arbitrary-depth `NodePath` (`a.b.c...`) semantic zoom via automatic upward edge roll-up, stacked `⊕ N` container indicators, dashed ingress/egress context stubs, breadcrumbs/`Escape`, cross-file `drill=path.smd#id` links, and optical `+`/`−`/pan viewport controls (:ref[D1], :ref[D2], :ref[R10]).
+- Support all 7 Enterprise Architecture pillars opt-in via progressive disclosure: hide preview controls (Breadcrumbs, Timeline, FinOps/Latency/Saturation Heatmaps, PII Lineage) whose attributes or depth are absent from a given ```` ```flow ```` block (:ref[RK1], :ref[A1]).
+- Reuse `.smd`'s `{key=value #id}` tokenizer and `DocumentGraph` resolver so governance and zoom references (`decision=`, `risk=`, `api=`, `schema=`, `requirement=`, `constraint=`, `runbook=`, `drill=`) work identically to container ID attributes (:ref[R1], :ref[R2]).
+- Keep all interactive preview logic inside trusted `extension/media/runtime.js`; static SVG output MUST remain legible and WCAG 2.2 AA compliant in print, PDF, and JS-disabled HTML (:ref[C2], :ref[R3]).
+- Guarantee every valid ```` ```flow ```` block transpiles to valid GitHub ```` ```mermaid ```` (`flowchart` with rolled-up edges at `zoom` depth) on `smd export --to md` (:ref[C3], :ref[R13]).
+- Until open questions `Q1` and `Q2` are resolved, keep node coordinates anchored to deterministic `stage` lanes across lens switches and keep ```` ```flow ```` topology declarations self-contained per block (using `drill=` for cross-file zoom).
+- Respect :ref[C4] and :ref[D4] (Option A lazy skill loading): add zero top-level skills, zero tokens to MCP tool schemas, `reader/SKILL.md`, and `agent-rules.md`, at most `<= 20` conditional routing tokens in `writer/SKILL.md` (placing full grammar in on-demand `references/syntax/flow.md`), condense ```` ```flow ```` to a single summary pointer line in `smd agent --brief`, and never mark any `:::requirement` as `verified` automatically.
+:::

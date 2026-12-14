@@ -459,7 +459,7 @@
   }
 
   // Code, tables, diagrams and math wider than the page scroll sideways; a keyboard can scroll them once focused.
-  const SCROLLERS = '.smd-code pre, .smd-table-wrap, .smd-diagram, .smd-math-block, .smd-risk-matrix-wrap';
+  const SCROLLERS = '.smd-code pre, .smd-table-wrap, .smd-diagram, .smd-flow-viewport, .smd-math-block, .smd-risk-matrix-wrap';
   let scrollersTimer;
 
   function refreshScrollers() {
@@ -1457,6 +1457,990 @@
     });
   }
 
+  /** Interactive Semantic Data-Flow & Enterprise Architecture Explorer (```flow) */
+  const FLOW_PALETTE = ['blue', 'teal', 'indigo', 'amber', 'purple', 'green', 'cyan', 'orange', 'pink', 'red'];
+  const FLOW_PII_GATES = new Set(['mask-pii', 'tokenize', 'encrypt', 'anonymize']);
+
+  function truncFlow(s, n) {
+    const str = String(s || '');
+    return str.length <= n ? str : str.slice(0, Math.max(1, n - 1)) + '…';
+  }
+
+  function flowEffectiveRootDepth(data) {
+    if ((data.maxDepth || 1) <= 1) return 1;
+    if (data.explicitZoom === null || data.explicitZoom === undefined) return data.initialZoomDepth || 1;
+    const hasSub = (data.nodes || []).some((n) => n.depth === data.explicitZoom && n.subresource);
+    if (hasSub && data.explicitZoom > 1) return data.explicitZoom - 1;
+    return Math.min(Math.max(1, data.explicitZoom), data.maxDepth);
+  }
+
+  function flowActiveInPhase(lifecycle, itemPhase, phases, selectedPhase) {
+    if (!selectedPhase || selectedPhase === 'all') return true;
+    if (!phases || !phases.length) {
+      if (selectedPhase === 'as-is' && lifecycle === 'planned') return false;
+      if (selectedPhase === 'target' && lifecycle === 'deprecated') return false;
+      return true;
+    }
+    const idx = phases.findIndex((p) => p.id === selectedPhase);
+    if (idx < 0) return true;
+    const isFirst = idx === 0;
+    const isLast = idx === phases.length - 1 && phases.length > 1;
+    if (itemPhase) {
+      const pIdx = phases.findIndex((p) => p.id === itemPhase);
+      if (pIdx >= 0 && pIdx > idx) return false;
+    } else if (lifecycle === 'planned' && isFirst) return false;
+    if (lifecycle === 'deprecated' && isLast) return false;
+    return true;
+  }
+
+  function flowProjectScope(data, scopeNodeId, phaseFilter) {
+    const nodeById = new Map((data.nodes || []).map((n) => [n.id, n]));
+    const scopeNode = scopeNodeId ? nodeById.get(scopeNodeId) : null;
+    const activeScopeId = scopeNode ? scopeNode.id : null;
+    const breadcrumbs = [{ id: null, label: 'L1 Overview' }];
+    if (scopeNode) {
+      for (let d = 1; d <= scopeNode.path.length; d++) {
+        const ancId = scopeNode.path.slice(0, d).join('.');
+        const anc = nodeById.get(ancId);
+        breadcrumbs.push({ id: ancId, label: (anc && anc.label) || scopeNode.path[d - 1] });
+      }
+    }
+    const visibleDepth = scopeNode ? scopeNode.depth + 1 : flowEffectiveRootDepth(data);
+    const activeIds = new Set();
+    (data.nodes || []).forEach((n) => {
+      if (flowActiveInPhase(n.lifecycle, n.phase, data.phases, phaseFilter)) activeIds.add(n.id);
+    });
+    const descCount = (id) => {
+      const n = nodeById.get(id);
+      if (!n) return 0;
+      let total = 0;
+      (n.childIds || []).forEach((cid) => {
+        if (activeIds.has(cid)) total += 1 + descCount(cid);
+      });
+      return total;
+    };
+    const primary = new Map();
+    if (!scopeNode) {
+      (data.nodes || []).forEach((n) => {
+        if (!activeIds.has(n.id)) return;
+        const activeKids = (n.childIds || []).filter((c) => activeIds.has(c));
+        if (n.depth === visibleDepth || (n.depth < visibleDepth && activeKids.length === 0)) primary.set(n.id, n);
+      });
+    } else {
+      (scopeNode.childIds || []).forEach((cid) => {
+        const c = nodeById.get(cid);
+        if (c && activeIds.has(c.id)) primary.set(c.id, c);
+      });
+    }
+    const mapEnd = (rawId) => {
+      if (!activeIds.has(rawId)) return null;
+      if (primary.has(rawId)) return { id: rawId };
+      const parts = rawId.split('.');
+      for (let d = parts.length - 1; d >= 1; d--) {
+        const anc = parts.slice(0, d).join('.');
+        if (primary.has(anc)) return { id: anc };
+      }
+      if (!scopeNode || rawId === scopeNode.id) return null;
+      let common = 0;
+      while (common < scopeNode.path.length && common < parts.length && scopeNode.path[common] === parts[common]) common++;
+      const extId = parts.slice(0, Math.max(1, Math.min(parts.length, common + 1))).join('.');
+      const extNode = nodeById.get(extId) || nodeById.get(rawId);
+      if (!extNode || !activeIds.has(extNode.id)) return null;
+      return { id: extNode.id, external: extNode };
+    };
+    const ingress = new Map();
+    const egress = new Map();
+    const buckets = new Map();
+    (data.edges || []).forEach((e) => {
+      if (!flowActiveInPhase(e.lifecycle, e.phase, data.phases, phaseFilter)) return;
+      const mf = mapEnd(e.from);
+      const mt = mapEnd(e.to);
+      if (!mf || !mt || (mf.external && mt.external)) return;
+      if (mf.id === mt.id && !mf.external && !mt.external) return;
+      let fId = mf.id;
+      let tId = mt.id;
+      if (mf.external) { fId = '__in__:' + mf.external.id; ingress.set(fId, mf.external); }
+      if (mt.external) { tId = '__out__:' + mt.external.id; egress.set(tId, mt.external); }
+      const k = fId + '\0' + tId;
+      if (!buckets.has(k)) buckets.set(k, { from: fId, to: tId, edges: [] });
+      buckets.get(k).edges.push(e);
+    });
+    const nodes = [];
+    ingress.forEach((ext, sid) => nodes.push({
+      id: sid, label: ext.label, kind: ext.kind, tech: ext.tech, lenses: ext.lenses || {},
+      childCount: 0, zoomable: false, stub: 'ingress', stubJumpScope: ext.parentId, sourceNode: ext,
+    }));
+    primary.forEach((n) => {
+      const kids = (n.childIds || []).filter((c) => activeIds.has(c)).length;
+      nodes.push({
+        id: n.id, label: n.label, kind: n.kind, tech: n.tech, stage: n.stage, lenses: n.lenses || {},
+        childCount: kids > 0 ? kids : descCount(n.id), zoomable: kids > 0, drill: n.drill, sourceNode: n,
+      });
+    });
+    egress.forEach((ext, sid) => nodes.push({
+      id: sid, label: ext.label, kind: ext.kind, tech: ext.tech, lenses: ext.lenses || {},
+      childCount: 0, zoomable: false, stub: 'egress', stubJumpScope: ext.parentId, sourceNode: ext,
+    }));
+    const prio = ['sync', 'stream', 'async', 'batch', 'control'];
+    const edges = [];
+    let ei = 0;
+    buckets.forEach((b) => {
+      ei++;
+      const sorted = b.edges.slice().sort((x, y) => prio.indexOf(x.mode) - prio.indexOf(y.mode));
+      const p = sorted[0];
+      const lbl = b.edges.length === 1 ? p.label : (p.label ? p.label + ' (+' + (b.edges.length - 1) + ')' : b.edges.length + ' flows');
+      edges.push({
+        id: 'pe' + ei, from: b.from, to: b.to, op: p.op, label: lbl, mode: p.mode || 'sync',
+        dotted: b.edges.every((x) => x.dotted), bidirectional: b.edges.some((x) => x.bidirectional),
+        rolledUpCount: b.edges.length, sourceEdges: b.edges, primaryEdge: p,
+      });
+    });
+    return { scopeNodeId: activeScopeId, scopeNode, breadcrumbs, visibleDepth, nodes, edges };
+  }
+
+  function flowLayoutScope(data, proj, activeLens) {
+    const dir = data.direction === 'tb' ? 'tb' : 'lr';
+    const isZoomed = proj.scopeNodeId !== null;
+    const nodeW = 192, nodeH = 66, stubW = 148, stubH = 50, gapX = 76, gapY = 30, padX = 26;
+    const padTop = (data.stages && data.stages.length > 0) || isZoomed ? 56 : 34;
+    const padBottom = 34;
+    if (!proj.nodes.length) return { width: 420, height: 120, direction: dir, activeLens, lanes: [], boundaries: [], nodes: [], edges: [] };
+
+    const stageRank = new Map((data.stages || []).map((s, idx) => [s.id, idx]));
+    const primaryNodes = proj.nodes.filter((n) => !n.stub);
+    const ingressNodes = proj.nodes.filter((n) => n.stub === 'ingress');
+    const egressNodes = proj.nodes.filter((n) => n.stub === 'egress');
+
+    const rawCol = new Map();
+    const pSet = new Set(primaryNodes.map((n) => n.id));
+    const outAdj = new Map(primaryNodes.map((n) => [n.id, []]));
+    const indeg = new Map(primaryNodes.map((n) => [n.id, 0]));
+    proj.edges.forEach((e) => {
+      if (!pSet.has(e.from) || !pSet.has(e.to) || e.from === e.to || e.primaryEdge.fallback) return;
+      outAdj.get(e.from).push(e.to);
+      indeg.set(e.to, (indeg.get(e.to) || 0) + 1);
+    });
+    const q = [];
+    primaryNodes.forEach((n) => {
+      if (!isZoomed && n.stage && stageRank.has(n.stage)) rawCol.set(n.id, stageRank.get(n.stage));
+      if ((indeg.get(n.id) || 0) === 0) q.push(n.id);
+    });
+    q.forEach((id) => { if (!rawCol.has(id)) rawCol.set(id, 0); });
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h];
+      const cu = rawCol.get(u) || 0;
+      (outAdj.get(u) || []).forEach((v) => {
+        const vn = primaryNodes.find((p) => p.id === v);
+        if (isZoomed || !(vn && vn.stage && stageRank.has(vn.stage))) rawCol.set(v, Math.max(rawCol.get(v) || 0, cu + 1));
+        indeg.set(v, (indeg.get(v) || 1) - 1);
+        if (indeg.get(v) === 0) q.push(v);
+      });
+    }
+    primaryNodes.forEach((n) => { if (!rawCol.has(n.id)) rawCol.set(n.id, 0); });
+
+    const distCols = Array.from(new Set(primaryNodes.map((n) => rawCol.get(n.id) || 0))).sort((a, b) => a - b);
+    const colShift = ingressNodes.length > 0 ? 1 : 0;
+    const colMap = new Map(distCols.map((c, idx) => [c, idx + colShift]));
+    const nodeCol = new Map();
+    ingressNodes.forEach((n) => nodeCol.set(n.id, 0));
+    primaryNodes.forEach((n) => nodeCol.set(n.id, colMap.get(rawCol.get(n.id) || 0)));
+    const egressCol = colShift + Math.max(1, distCols.length);
+    egressNodes.forEach((n) => nodeCol.set(n.id, egressCol));
+    const totalCols = egressNodes.length > 0 ? egressCol + 1 : colShift + Math.max(1, distCols.length);
+
+    const columns = Array.from({ length: totalCols }, () => []);
+    const declIdx = new Map(proj.nodes.map((n, i) => [n.id, i]));
+    proj.nodes.forEach((n) => columns[nodeCol.get(n.id) || 0].push(n));
+
+    const lensOrder = new Map();
+    (data.boundaries || []).filter((b) => b.lens === activeLens).forEach((b, i) => lensOrder.set(b.id, i));
+    const rowOf = new Map();
+    columns.forEach((colList) => {
+      colList.sort((a, b) => {
+        const la = (a.lenses && a.lenses[activeLens]) || '';
+        const lb = (b.lenses && b.lenses[activeLens]) || '';
+        if (la !== lb && activeLens !== 'none') {
+          const oa = lensOrder.has(la) ? lensOrder.get(la) : 999;
+          const ob = lensOrder.has(lb) ? lensOrder.get(lb) : 999;
+          if (oa !== ob) return oa - ob;
+          return la.localeCompare(lb);
+        }
+        return (declIdx.get(a.id) || 0) - (declIdx.get(b.id) || 0);
+      });
+      colList.forEach((n, idx) => rowOf.set(n.id, idx));
+    });
+
+    const neighRows = (id, delta) => {
+      const mc = nodeCol.get(id) || 0;
+      const out = [];
+      proj.edges.forEach((e) => {
+        const o = e.from === id ? e.to : (e.to === id ? e.from : null);
+        if (!o) return;
+        const oc = nodeCol.get(o) || 0;
+        if ((delta < 0 && oc < mc) || (delta > 0 && oc > mc)) {
+          if (rowOf.has(o)) out.push(rowOf.get(o));
+        }
+      });
+      return out;
+    };
+    const sortBary = (list, delta) => {
+      const bary = new Map();
+      list.forEach((n) => {
+        const r = neighRows(n.id, delta);
+        bary.set(n.id, r.length ? r.reduce((a, b) => a + b, 0) / r.length : (rowOf.get(n.id) || 0));
+      });
+      list.sort((a, b) => {
+        const diff = (bary.get(a.id) || 0) - (bary.get(b.id) || 0);
+        if (Math.abs(diff) > 0.05) return diff;
+        const la = (a.lenses && a.lenses[activeLens]) || '';
+        const lb = (b.lenses && b.lenses[activeLens]) || '';
+        if (la !== lb && activeLens !== 'none') {
+          const oa = lensOrder.has(la) ? lensOrder.get(la) : 999;
+          const ob = lensOrder.has(lb) ? lensOrder.get(lb) : 999;
+          if (oa !== ob) return oa - ob;
+        }
+        return (declIdx.get(a.id) || 0) - (declIdx.get(b.id) || 0);
+      });
+    };
+    for (let pass = 0; pass < 2; pass++) {
+      for (let c = 1; c < totalCols; c++) { sortBary(columns[c], -1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
+      for (let c = totalCols - 2; c >= 0; c--) { sortBary(columns[c], 1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
+    }
+
+    const colWidths = columns.map((list) => (list.length > 0 && list.every((n) => Boolean(n.stub)) ? stubW : nodeW));
+    const colX = [];
+    let cx = padX;
+    for (let c = 0; c < totalCols; c++) { colX.push(cx); cx += colWidths[c] + (c < totalCols - 1 ? gapX : 0); }
+    const maxRows = Math.max(1, ...columns.map((l) => l.length));
+    const contentH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
+    const nodeBoxes = [];
+    const boxById = new Map();
+    for (let c = 0; c < totalCols; c++) {
+      const list = columns[c];
+      if (!list.length) continue;
+      const isStub = list.every((n) => Boolean(n.stub));
+      const ih = isStub ? stubH : nodeH;
+      const stackH = list.length * ih + Math.max(0, list.length - 1) * gapY;
+      const sy = padTop + (isZoomed ? 14 : 0) + Math.round((contentH - stackH) / 2);
+      list.forEach((n, r) => {
+        const w = n.stub ? stubW : nodeW;
+        const h = n.stub ? stubH : nodeH;
+        const box = dir === 'lr'
+          ? { id: n.id, node: n, col: c, row: r, x: colX[c] + Math.round((colWidths[c] - w) / 2), y: sy + r * (ih + gapY), width: w, height: h }
+          : { id: n.id, node: n, col: c, row: r, x: padX + r * (nodeW + 28), y: padTop + c * (nodeH + 58), width: w, height: h };
+        nodeBoxes.push(box);
+        boxById.set(n.id, box);
+      });
+    }
+    const width = dir === 'lr' ? cx + padX : Math.max(360, padX * 2 + maxRows * nodeW + Math.max(0, maxRows - 1) * 28);
+    const height = dir === 'lr' ? padTop + contentH + padBottom + (isZoomed ? 22 : 0) : padTop + totalCols * nodeH + Math.max(0, totalCols - 1) * 58 + padBottom;
+
+    const lanes = [];
+    if (dir === 'lr') {
+      if (isZoomed) {
+        if (ingressNodes.length) lanes.push({ label: 'External Callers', x: colX[0], y: 18, width: colWidths[0] });
+        if (egressNodes.length) lanes.push({ label: 'External Consumers', x: colX[egressCol], y: 18, width: colWidths[egressCol] });
+      } else if (data.stages && data.stages.length) {
+        const byRank = new Map(data.stages.map((s, idx) => [idx, s]));
+        distCols.forEach((rc, idx) => {
+          const st = byRank.get(rc);
+          const ci = idx + colShift;
+          if (st) lanes.push({ label: st.label, x: colX[ci], y: 18, width: colWidths[ci] });
+        });
+      }
+    }
+
+    let scopeFrame = null;
+    if (isZoomed && proj.scopeNode && primaryNodes.length) {
+      const pbs = primaryNodes.map((n) => boxById.get(n.id)).filter(Boolean);
+      const minX = Math.min(...pbs.map((b) => b.x)) - 16;
+      const minY = Math.min(...pbs.map((b) => b.y)) - 26;
+      const maxX = Math.max(...pbs.map((b) => b.x + b.width)) + 16;
+      const maxY = Math.max(...pbs.map((b) => b.y + b.height)) + 14;
+      scopeFrame = { label: proj.scopeNode.label + ' (' + proj.scopeNode.id + '.*)', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+    }
+
+    // Boundary enclosures
+    const boundaries = [];
+    if (activeLens && activeLens !== 'none') {
+      const expMap = new Map();
+      (data.boundaries || []).filter((b) => b.lens === activeLens).forEach((b) => expMap.set(b.id, b));
+      const members = new Map();
+      primaryNodes.forEach((n) => {
+        const val = n.lenses && n.lenses[activeLens];
+        const bx = val && boxById.get(n.id);
+        if (!bx) return;
+        if (!members.has(val)) members.set(val, []);
+        members.get(val).push(bx);
+      });
+      const allP = primaryNodes.map((n) => boxById.get(n.id)).filter(Boolean);
+      const keys = [...Array.from(expMap.keys()).filter((k) => members.has(k)), ...Array.from(members.keys()).filter((k) => !expMap.has(k))];
+      keys.forEach((gid, idx) => {
+        const mems = members.get(gid);
+        const decl = expMap.get(gid);
+        const color = (decl && decl.color) || FLOW_PALETTE[idx % FLOW_PALETTE.length];
+        const memSet = new Set(mems.map((m) => m.id));
+        const foreign = allP.filter((b) => !memSet.has(b.id));
+        const hasForeign = (grp) => {
+          const x0 = Math.min(...grp.map((b) => b.x)), x1 = Math.max(...grp.map((b) => b.x + b.width));
+          const y0 = Math.min(...grp.map((b) => b.y)), y1 = Math.max(...grp.map((b) => b.y + b.height));
+          return foreign.some((f) => { const fcx = f.x + f.width / 2, fcy = f.y + f.height / 2; return fcx >= x0 && fcx <= x1 && fcy >= y0 && fcy <= y1; });
+        };
+        let clusters = [mems.slice()];
+        if (mems.length > 1 && hasForeign(mems)) {
+          clusters = [];
+          mems.slice().sort((a, b) => a.col - b.col || a.row - b.row).forEach((bx) => {
+            const hit = clusters.find((cl) => !hasForeign([...cl, bx]));
+            if (hit) hit.push(bx); else clusters.push([bx]);
+          });
+        }
+        const subBoxes = clusters.map((cl) => {
+          const x0 = Math.min(...cl.map((b) => b.x)) - 10, y0 = Math.min(...cl.map((b) => b.y)) - 22;
+          const x1 = Math.max(...cl.map((b) => b.x + b.width)) + 10, y1 = Math.max(...cl.map((b) => b.y + b.height)) + 10;
+          return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+        });
+        const bridges = [];
+        for (let i = 0; i + 1 < subBoxes.length; i++) {
+          bridges.push({ x1: subBoxes[i].x + subBoxes[i].width, y1: subBoxes[i].y + 12, x2: subBoxes[i + 1].x, y2: subBoxes[i + 1].y + 12 });
+        }
+        boundaries.push({
+          boundaryId: gid, lens: activeLens, label: (decl && decl.label) || gid,
+          trust: decl && decl.trust, cidr: decl && decl.cidr, region: decl && decl.region,
+          egressCost: decl && decl.egressCost, color, memberIds: mems.map((m) => m.id),
+          subBoxes, bridges, boundary: decl,
+        });
+      });
+    }
+
+    // Route edges
+    const outBy = new Map(), inBy = new Map();
+    proj.edges.forEach((e) => {
+      if (!boxById.has(e.from) || !boxById.has(e.to)) return;
+      if (!outBy.has(e.from)) outBy.set(e.from, []);
+      outBy.get(e.from).push(e);
+      if (!inBy.has(e.to)) inBy.set(e.to, []);
+      inBy.get(e.to).push(e);
+    });
+    const pOff = (list, eid, span) => {
+      if (!list || list.length <= 1) return 0;
+      const idx = list.findIndex((x) => x.id === eid);
+      return idx < 0 ? 0 : Math.round((idx - (list.length - 1) / 2) * Math.min(8, span / list.length));
+    };
+    const edges = [];
+    proj.edges.forEach((e) => {
+      const a = boxById.get(e.from), b = boxById.get(e.to);
+      if (!a || !b) return;
+      const o1 = pOff(outBy.get(e.from), e.id, a.height * 0.55);
+      const o2 = pOff(inBy.get(e.to), e.id, b.height * 0.55);
+      if (dir === 'tb') {
+        const x1 = Math.round(a.x + a.width / 2), y1 = a.y + a.height, x2 = Math.round(b.x + b.width / 2), y2 = b.y;
+        const dy = Math.max(22, Math.round(Math.abs(y2 - y1) * 0.5));
+        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2) - 4, arrowAngleDeg: 90, startX: x1, startY: y1, endX: x2, endY: y2 });
+      } else if (b.col > a.col) {
+        const x1 = a.x + a.width, y1 = Math.round(a.y + a.height / 2 + o1), x2 = b.x, y2 = Math.round(b.y + b.height / 2 + o2);
+        const dx = Math.max(28, Math.round((x2 - x1) * 0.48));
+        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2) - 6, arrowAngleDeg: 0, startX: x1, startY: y1, endX: x2, endY: y2 });
+      } else if (b.col === a.col) {
+        const down = b.y >= a.y;
+        const x1 = Math.round(a.x + a.width / 2 + o1), y1 = down ? a.y + a.height : a.y;
+        const x2 = Math.round(b.x + b.width / 2 + o2), y2 = down ? b.y : b.y + b.height;
+        const dy = Math.max(14, Math.round(Math.abs(y2 - y1) * 0.45));
+        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + (down ? dy : -dy)}, ${x2} ${y2 - (down ? dy : -dy)}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2) + 8, labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: down ? 90 : -90, startX: x1, startY: y1, endX: x2, endY: y2 });
+      } else {
+        const below = a.y >= b.y;
+        const x1 = Math.round(a.x + a.width / 2 + o1), y1 = below ? a.y + a.height : a.y;
+        const x2 = Math.round(b.x + b.width / 2 + o2), y2 = below ? b.y + b.height : b.y;
+        const cy = below ? Math.max(a.y + a.height, b.y + b.height) + 28 : Math.min(a.y, b.y) - 28;
+        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: cy + (below ? 4 : -6), arrowAngleDeg: below ? -90 : 90, startX: x1, startY: y1, endX: x2, endY: y2 });
+      }
+    });
+    return { width, height, direction: dir, activeLens, lanes, scopeFrame, boundaries, nodes: nodeBoxes, edges };
+  }
+
+  function initFlowDiagrams(scope) {
+    const hosts = Array.from(scope.querySelectorAll('.smd-flow[data-smd-flow]'));
+    hosts.forEach((host) => {
+      if (host.getAttribute('data-flow-hydrated') === 'true') return;
+      host.setAttribute('data-flow-hydrated', 'true');
+      let data;
+      try { data = JSON.parse(host.getAttribute('data-smd-flow') || '{}'); } catch { return; }
+      if (!data || !Array.isArray(data.nodes)) return;
+
+      const stageEl = host.querySelector('.smd-flow-stage');
+      const viewportEl = host.querySelector('.smd-flow-viewport');
+      const inspectorEl = host.querySelector('[data-flow-inspector]');
+      const crumbListEl = host.querySelector('[data-flow-crumb-list]');
+      const upBtn = host.querySelector('[data-flow-action="zoom-up"]');
+      const zoomPctBtn = host.querySelector('.smd-flow-zoom-pct');
+      if (!stageEl || !viewportEl) return;
+
+      const refHrefMap = new Map();
+      host.querySelectorAll('.smd-flow-refs a[data-flow-ref]').forEach((a) => {
+        refHrefMap.set(a.getAttribute('data-flow-ref'), a.getAttribute('href') || '#');
+      });
+      const hrefFor = (raw) => refHrefMap.get(raw) || (String(raw).startsWith('#') ? raw : '#' + raw);
+      const refLinksHtml = (refs) => {
+        if (!refs) return '';
+        return Object.entries(refs).filter(([, v]) => Boolean(v)).map(([k, v]) => (
+          `<a class="smd-flow-ref-link" href="${escapeHtml(hrefFor(v))}">${escapeHtml(k + ':' + v)}</a>`
+        )).join(' ');
+      };
+
+      const state = {
+        scopeNodeId: null,
+        lens: data.defaultLens || 'zone',
+        overlay: 'lineage',
+        phase: 'all',
+        zoomPct: 100,
+        selected: null, // { kind: 'node' | 'edge' | 'boundary', id: string }
+      };
+
+      let currentProj = null;
+      let currentLayout = null;
+
+      function applyOpticalZoom() {
+        const scale = state.zoomPct / 100;
+        stageEl.style.transform = scale === 1 ? '' : `scale(${scale})`;
+        if (zoomPctBtn) zoomPctBtn.textContent = state.zoomPct + '%';
+      }
+
+      function iconGroup(kind, x, y, size) {
+        const p = (data.icons && data.icons[kind]) || (data.icons && data.icons.service) || '';
+        const sc = (size / 24).toFixed(4);
+        return `<g class="smd-flow-glyph" transform="translate(${x},${y}) scale(${sc})" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</g>`;
+      }
+
+      function computeOverlayStates(proj) {
+        const nodeHeat = new Map();
+        const edgeHeat = new Map();
+        const nodeOutage = new Map();
+        const edgeOutage = new Map();
+        const nodeExtraMeta = new Map();
+
+        if (state.overlay === 'compliance') {
+          proj.nodes.forEach((pn) => {
+            const s = pn.sourceNode;
+            if ((s.transforms || []).some((t) => FLOW_PII_GATES.has(t))) {
+              nodeHeat.set(pn.id, 'ok');
+              nodeExtraMeta.set(pn.id, '⛨ ' + s.transforms.join(','));
+            } else if (s.retention) {
+              nodeExtraMeta.set(pn.id, 'ret ' + s.retention);
+            }
+          });
+          const pById = new Map(proj.nodes.map((n) => [n.id, n.sourceNode]));
+          proj.edges.forEach((pe) => {
+            const p = pe.primaryEdge;
+            const src = pById.get(pe.from), dst = pById.get(pe.to);
+            const crossReg = src && dst && src.region && dst.region && src.region !== 'global' && dst.region !== 'global' && src.region !== dst.region;
+            if ((p.data === 'pii' || p.data === 'pci') && !(p.transforms || []).some((t) => FLOW_PII_GATES.has(t))) {
+              edgeHeat.set(pe.id, crossReg ? 'crit' : 'warn');
+            } else if (p.data === 'masked' || (p.transforms || []).some((t) => FLOW_PII_GATES.has(t))) {
+              edgeHeat.set(pe.id, 'ok');
+            }
+          });
+        } else if (state.overlay === 'outage' && state.selected && state.selected.kind === 'node') {
+          const origin = state.selected.id;
+          nodeOutage.set(origin, 'down');
+          const pNodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
+          // Walk callers/consumers affected by `origin` going down
+          const queue = [origin];
+          const visited = new Set([origin]);
+          while (queue.length) {
+            const cur = queue.shift();
+            proj.edges.forEach((pe) => {
+              // Both downstream consumers of `cur` and upstream sync callers calling `cur` fail if unguarded
+              const isDownstream = pe.from === cur;
+              const isSyncCaller = pe.to === cur && pe.mode === 'sync';
+              if (!isDownstream && !isSyncCaller) return;
+              const otherId = isDownstream ? pe.to : pe.from;
+              const other = pNodeMap.get(otherId);
+              const p = pe.primaryEdge;
+              const buffered = pe.mode === 'async' || pe.mode === 'stream' || pe.mode === 'batch'
+                || p.fallback || Boolean(p.resilience) || (other && other.sourceNode.buffered);
+              if (buffered) {
+                if (!edgeOutage.has(pe.id)) edgeOutage.set(pe.id, 'degraded');
+                if (otherId !== origin && !nodeOutage.has(otherId)) nodeOutage.set(otherId, 'degraded');
+              } else {
+                edgeOutage.set(pe.id, 'hard');
+                if (otherId !== origin && nodeOutage.get(otherId) !== 'hard') {
+                  nodeOutage.set(otherId, 'hard');
+                  if (!visited.has(otherId)) { visited.add(otherId); queue.push(otherId); }
+                }
+              }
+            });
+          }
+        } else if (state.overlay === 'finops') {
+          const costs = proj.nodes.map((n) => n.sourceNode.costMonthly || 0).filter((c) => c > 0);
+          const maxC = Math.max(1, ...costs);
+          proj.nodes.forEach((pn) => {
+            const c = pn.sourceNode.costMonthly;
+            if (!c) return;
+            nodeHeat.set(pn.id, c >= maxC * 0.7 ? 'crit' : (c >= maxC * 0.35 ? 'warn' : 'ok'));
+            nodeExtraMeta.set(pn.id, pn.sourceNode.cost);
+          });
+          proj.edges.forEach((pe) => {
+            const c = pe.primaryEdge.costMonthly;
+            if (c) edgeHeat.set(pe.id, c >= 400 ? 'crit' : (c >= 150 ? 'warn' : 'ok'));
+          });
+        } else if (state.overlay === 'latency') {
+          proj.nodes.forEach((pn) => {
+            const ms = pn.sourceNode.p99Ms;
+            if (ms === null || ms === undefined) return;
+            nodeHeat.set(pn.id, ms >= 200 ? 'crit' : (ms >= 30 ? 'warn' : 'ok'));
+            nodeExtraMeta.set(pn.id, 'p99 ' + pn.sourceNode.p99);
+          });
+          proj.edges.forEach((pe) => {
+            const ms = pe.primaryEdge.p99Ms;
+            if (ms !== null && ms !== undefined) edgeHeat.set(pe.id, ms >= 100 ? 'crit' : (ms >= 15 ? 'warn' : 'ok'));
+          });
+        } else if (state.overlay === 'saturation') {
+          proj.nodes.forEach((pn) => {
+            const pct = pn.sourceNode.saturationPct;
+            if (pct === null || pct === undefined) return;
+            nodeHeat.set(pn.id, pct >= 80 ? 'crit' : (pct >= 60 ? 'warn' : 'ok'));
+            nodeExtraMeta.set(pn.id, 'sat ' + pn.sourceNode.saturation);
+          });
+        }
+        return { nodeHeat, edgeHeat, nodeOutage, edgeOutage, nodeExtraMeta };
+      }
+
+      function computeLineageHighlight(proj) {
+        if (!state.selected) return null;
+        if (state.overlay === 'outage' && state.selected.kind === 'node') return null;
+        const hiNodes = new Set();
+        const hiEdges = new Set();
+        const hiBounds = new Set();
+
+        if (state.selected.kind === 'node') {
+          const target = state.selected.id;
+          hiNodes.add(target);
+          // BFS upstream & downstream
+          const walk = (dir) => {
+            const q = [target];
+            const seen = new Set([target]);
+            while (q.length) {
+              const cur = q.shift();
+              proj.edges.forEach((e) => {
+                if (dir === 'up' && e.to === cur) {
+                  hiEdges.add(e.id);
+                  if (!seen.has(e.from)) { seen.add(e.from); hiNodes.add(e.from); q.push(e.from); }
+                } else if (dir === 'down' && e.from === cur) {
+                  hiEdges.add(e.id);
+                  if (!seen.has(e.to)) { seen.add(e.to); hiNodes.add(e.to); q.push(e.to); }
+                }
+              });
+            }
+          };
+          walk('up');
+          walk('down');
+        } else if (state.selected.kind === 'edge') {
+          const pe = proj.edges.find((e) => e.id === state.selected.id);
+          if (pe) {
+            hiEdges.add(pe.id);
+            hiNodes.add(pe.from);
+            hiNodes.add(pe.to);
+          }
+        } else if (state.selected.kind === 'boundary') {
+          const bid = state.selected.id;
+          hiBounds.add(bid);
+          proj.nodes.forEach((n) => {
+            if (!n.stub && n.lenses && n.lenses[state.lens] === bid) hiNodes.add(n.id);
+          });
+          proj.edges.forEach((e) => {
+            if (hiNodes.has(e.from) || hiNodes.has(e.to)) {
+              hiEdges.add(e.id);
+              hiNodes.add(e.from);
+              hiNodes.add(e.to);
+            }
+          });
+        }
+        return { hiNodes, hiEdges, hiBounds };
+      }
+
+      function renderBreadcrumbs(proj) {
+        if (upBtn) upBtn.hidden = proj.scopeNodeId === null;
+        if (!crumbListEl) return;
+        crumbListEl.innerHTML = proj.breadcrumbs.map((cr, idx) => {
+          const isLast = idx === proj.breadcrumbs.length - 1;
+          const sep = idx > 0 ? '<span class="smd-flow-crumb-sep" aria-hidden="true">›</span>' : '';
+          if (isLast) return `${sep}<span class="smd-flow-crumb-current">${escapeHtml(cr.label)}</span>`;
+          return `${sep}<button type="button" class="smd-flow-crumb-btn" data-flow-crumb="${escapeHtml(cr.id || '')}">${escapeHtml(cr.label)}</button>`;
+        }).join('');
+      }
+
+      function renderInspector(proj, layout, ov) {
+        if (!inspectorEl) return;
+        const pNodeMap = new Map(proj.nodes.map((n) => [n.id, n]));
+
+        if (!state.selected) {
+          if (state.overlay === 'outage') {
+            inspectorEl.innerHTML = `<span class="smd-flow-insp-hint"><strong>Outage &amp; Blast-Radius Simulator:</strong> Click any component to simulate it going DOWN and trace hard synchronous cascades vs. queue/fallback degradation.</span>`;
+            return;
+          }
+          if (state.overlay === 'finops') {
+            const nodeSpend = proj.nodes.filter((n) => !n.stub).reduce((s, n) => s + (n.sourceNode.costMonthly || 0), 0);
+            const edgeSpend = proj.edges.reduce((s, e) => s + (e.primaryEdge.costMonthly || 0), 0);
+            let egressCrossings = 0;
+            proj.edges.forEach((e) => {
+              const a = pNodeMap.get(e.from), b = pNodeMap.get(e.to);
+              if (a && b && a.lenses[state.lens] !== b.lenses[state.lens]) egressCrossings++;
+            });
+            inspectorEl.innerHTML = `<div class="smd-flow-insp-row"><strong>FinOps Cost Summary:</strong> <span class="smd-flow-pill">$${Math.round(nodeSpend + edgeSpend).toLocaleString('en-US')}/mo visible</span> <span class="smd-flow-pill">${egressCrossings} cross-boundary egress flows</span></div>`;
+            return;
+          }
+          if (state.overlay === 'compliance') {
+            const piiFlows = proj.edges.filter((e) => e.primaryEdge.data === 'pii' || e.primaryEdge.data === 'pci').length;
+            const maskedFlows = proj.edges.filter((e) => e.primaryEdge.data === 'masked' || (e.primaryEdge.transforms || []).length > 0).length;
+            inspectorEl.innerHTML = `<div class="smd-flow-insp-row"><strong>Compliance &amp; PII Lineage:</strong> <span class="smd-flow-pill smd-flow-pill-warn">${piiFlows} raw PII/PCI flows</span> <span class="smd-flow-pill smd-flow-pill-ok">${maskedFlows} masked/transformed flows</span></div>`;
+            return;
+          }
+          const scopeText = proj.scopeNode ? `Zoomed inside <strong>${escapeHtml(proj.scopeNode.label)}</strong> (${proj.nodes.filter((n) => !n.stub).length} internals)` : `Overview (${proj.nodes.length} visible components, ${proj.edges.length} flows)`;
+          inspectorEl.innerHTML = `<span class="smd-flow-insp-hint">${scopeText}. Click a component for lineage, an arrow for its contract, a boundary for ingress/egress, or ⊕ to zoom inside.</span>`;
+          return;
+        }
+
+        if (state.selected.kind === 'node') {
+          const pn = pNodeMap.get(state.selected.id);
+          if (!pn) return;
+          const s = pn.sourceNode;
+          const pills = [];
+          pills.push(`<span class="smd-flow-pill">${escapeHtml(pn.kind)}${pn.tech ? ' · ' + escapeHtml(pn.tech) : ''}</span>`);
+          if (s.tier !== null && s.tier !== undefined) pills.push(`<span class="smd-flow-pill${s.tier === 0 ? ' smd-flow-pill-crit' : ''}">Tier-${s.tier}</span>`);
+          if (s.ha) pills.push(`<span class="smd-flow-pill">${escapeHtml(s.ha)}</span>`);
+          if (s.rto || s.rpo) pills.push(`<span class="smd-flow-pill">RTO ${escapeHtml(s.rto || '—')} / RPO ${escapeHtml(s.rpo || '—')}</span>`);
+          if (s.slo) pills.push(`<span class="smd-flow-pill">SLO ${escapeHtml(s.slo)}</span>`);
+          if (s.retention) pills.push(`<span class="smd-flow-pill">Retention ${escapeHtml(s.retention)}</span>`);
+          if (s.cost) pills.push(`<span class="smd-flow-pill">${escapeHtml(s.cost)}</span>`);
+          if (s.p99) pills.push(`<span class="smd-flow-pill">p99 ${escapeHtml(s.p99)}</span>`);
+          if (s.saturation) pills.push(`<span class="smd-flow-pill">Sat ${escapeHtml(s.saturation)}</span>`);
+          if (s.lifecycle && s.lifecycle !== 'live') pills.push(`<span class="smd-flow-pill smd-flow-pill-warn">${escapeHtml(s.lifecycle)}${s.sunset ? ' (' + escapeHtml(s.sunset) + ')' : ''}</span>`);
+
+          const actions = [];
+          if (pn.zoomable) {
+            actions.push(`<button type="button" class="smd-flow-chip-btn" data-flow-zoom-into="${escapeHtml(pn.id)}">⊕ Zoom inside (${pn.childCount})</button>`);
+          }
+          if (pn.drill) {
+            actions.push(`<a class="smd-flow-ref-link" href="${escapeHtml(hrefFor(pn.drill))}">↗ Drill diagram (${escapeHtml(pn.drill)})</a>`);
+          }
+
+          if (state.overlay === 'outage') {
+            let hardCount = 0, degCount = 0;
+            ov.nodeOutage.forEach((val, nid) => { if (nid !== pn.id) { if (val === 'hard') hardCount++; else if (val === 'degraded') degCount++; } });
+            inspectorEl.innerHTML =
+              `<div class="smd-flow-insp-row"><strong>Simulated Outage: ${escapeHtml(pn.label)} DOWN</strong> ` +
+              `<span class="smd-flow-pill smd-flow-pill-crit">${hardCount} Hard Cascading Outage</span> ` +
+              `<span class="smd-flow-pill smd-flow-pill-warn">${degCount} Gracefully Degraded / Buffered</span> ${pills.join(' ')} ${refLinksHtml(s.refs)}</div>`;
+            return;
+          }
+
+          const myGroup = pn.lenses && pn.lenses[state.lens];
+          const upChips = proj.edges.filter((e) => e.to === pn.id).map((e) => {
+            const other = pNodeMap.get(e.from);
+            const cross = other && state.lens !== 'none' && (other.lenses && other.lenses[state.lens]) !== myGroup ? ' ⇄' : '';
+            return `<button type="button" class="smd-flow-chip-btn" data-flow-select-node="${escapeHtml(e.from)}">← ${escapeHtml((other && other.label) || e.from)}${cross}</button>`;
+          }).join(' ');
+          const downChips = proj.edges.filter((e) => e.from === pn.id).map((e) => {
+            const other = pNodeMap.get(e.to);
+            const cross = other && state.lens !== 'none' && (other.lenses && other.lenses[state.lens]) !== myGroup ? ' ⇄' : '';
+            return `<button type="button" class="smd-flow-chip-btn" data-flow-select-node="${escapeHtml(e.to)}">→ ${escapeHtml((other && other.label) || e.to)}${cross}</button>`;
+          }).join(' ');
+
+          inspectorEl.innerHTML =
+            `<div class="smd-flow-insp-row"><strong>${escapeHtml(pn.label)}</strong> <code>${escapeHtml(s.id)}</code> ${pills.join(' ')} ${actions.join(' ')} ${refLinksHtml(s.refs)}</div>` +
+            ((upChips || downChips) ? `<div class="smd-flow-insp-row">${upChips} ${downChips}</div>` : '');
+          return;
+        }
+
+        if (state.selected.kind === 'edge') {
+          const pe = proj.edges.find((e) => e.id === state.selected.id);
+          if (!pe) return;
+          const p = pe.primaryEdge;
+          const pills = [`<span class="smd-flow-pill">mode: ${escapeHtml(pe.mode)}</span>`];
+          if (p.auth) pills.push(`<span class="smd-flow-pill">auth: ${escapeHtml(p.auth)}</span>`);
+          if (p.compat) pills.push(`<span class="smd-flow-pill">compat: ${escapeHtml(p.compat)}</span>`);
+          if (p.throughput) pills.push(`<span class="smd-flow-pill">${escapeHtml(p.throughput)}</span>`);
+          if (p.delivery) pills.push(`<span class="smd-flow-pill">${escapeHtml(p.delivery)}${p.idempotent ? ' (idempotent)' : ''}</span>`);
+          if (p.data) pills.push(`<span class="smd-flow-pill${p.data === 'pii' || p.data === 'pci' ? ' smd-flow-pill-warn' : ''}">data: ${escapeHtml(p.data)}</span>`);
+          if (p.transforms && p.transforms.length) pills.push(`<span class="smd-flow-pill smd-flow-pill-ok">⛨ ${escapeHtml(p.transforms.join(', '))}</span>`);
+          if (p.resilience) pills.push(`<span class="smd-flow-pill">resilience: ${escapeHtml(p.resilience)}</span>`);
+          if (p.p99) pills.push(`<span class="smd-flow-pill">p99: ${escapeHtml(p.p99)}</span>`);
+          if (p.cost) pills.push(`<span class="smd-flow-pill">cost: ${escapeHtml(p.cost)}</span>`);
+          if (pe.rolledUpCount > 1) pills.push(`<span class="smd-flow-pill">${pe.rolledUpCount} rolled-up leaf flows</span>`);
+
+          inspectorEl.innerHTML =
+            `<div class="smd-flow-insp-row"><strong>Edge Contract:</strong> <code>${escapeHtml(p.from)} ${escapeHtml(p.op)} ${escapeHtml(p.to)}</code>` +
+            `${pe.label ? ` "${escapeHtml(pe.label)}"` : ''} ${pills.join(' ')} ${refLinksHtml(p.refs)}</div>`;
+          return;
+        }
+
+        if (state.selected.kind === 'boundary') {
+          const lb = layout.boundaries.find((b) => b.boundaryId === state.selected.id);
+          if (!lb) return;
+          const mSet = new Set(lb.memberIds);
+          const ingressCount = proj.edges.filter((e) => !mSet.has(e.from) && mSet.has(e.to)).length;
+          const egressCount = proj.edges.filter((e) => mSet.has(e.from) && !mSet.has(e.to)).length;
+          const pills = [
+            `<span class="smd-flow-pill">${lb.memberIds.length} components</span>`,
+            `<span class="smd-flow-pill">⇄ ${ingressCount} ingress · ${egressCount} egress</span>`,
+          ];
+          if (lb.trust) pills.push(`<span class="smd-flow-pill">trust: ${escapeHtml(lb.trust)}</span>`);
+          if (lb.cidr) pills.push(`<span class="smd-flow-pill">${escapeHtml(lb.cidr)}</span>`);
+          if (lb.region) pills.push(`<span class="smd-flow-pill">region: ${escapeHtml(lb.region)}</span>`);
+          if (lb.egressCost) pills.push(`<span class="smd-flow-pill">egress: ${escapeHtml(lb.egressCost)}</span>`);
+
+          inspectorEl.innerHTML =
+            `<div class="smd-flow-insp-row"><strong>Boundary: ${escapeHtml(lb.label)}</strong> (${escapeHtml(lb.lens)}) ${pills.join(' ')} ${refLinksHtml(lb.boundary && lb.boundary.refs)}</div>`;
+        }
+      }
+
+      function renderDiagram() {
+        currentProj = flowProjectScope(data, state.scopeNodeId, state.phase);
+        currentLayout = flowLayoutScope(data, currentProj, state.lens);
+        const ov = computeOverlayStates(currentProj);
+        const hi = computeLineageHighlight(currentProj);
+
+        const lanesHtml = currentLayout.lanes.map((l) => (
+          `<g class="smd-flow-lane" aria-hidden="true"><text x="${Math.round(l.x + l.width / 2)}" y="${l.y}" text-anchor="middle" class="smd-flow-lane-title">${escapeHtml(truncFlow(l.label, 24))}</text></g>`
+        )).join('');
+
+        const frameHtml = currentLayout.scopeFrame
+          ? `<g class="smd-flow-scope-frame"><rect x="${currentLayout.scopeFrame.x}" y="${currentLayout.scopeFrame.y}" width="${currentLayout.scopeFrame.width}" height="${currentLayout.scopeFrame.height}" rx="12" ry="12"/><text x="${currentLayout.scopeFrame.x + 12}" y="${currentLayout.scopeFrame.y + 16}" class="smd-flow-scope-title">${escapeHtml(currentLayout.scopeFrame.label)}</text></g>`
+          : '';
+
+        const boundsHtml = currentLayout.boundaries.map((b) => {
+          const stroke = 'var(--smd-' + b.color + ', var(--smd-indigo))';
+          const fill = 'var(--smd-' + b.color + '-soft, var(--smd-indigo-soft))';
+          const badges = [b.cidr, b.region, b.trust ? 'trust:' + b.trust : '', b.egressCost ? 'egress:' + b.egressCost : ''].filter(Boolean).join(' · ');
+          const sel = state.selected && state.selected.kind === 'boundary' && state.selected.id === b.boundaryId ? ' data-selected="true"' : '';
+          const dim = hi && state.selected.kind === 'boundary' && !hi.hiBounds.has(b.boundaryId) ? ' data-dimmed="true"' : '';
+          const bridges = b.bridges.map((br) => `<line x1="${br.x1}" y1="${br.y1}" x2="${br.x2}" y2="${br.y2}" class="smd-flow-boundary-bridge" style="stroke:${stroke}"/>`).join('');
+          const rects = b.subBoxes.map((sb, idx) => {
+            const cap = idx === 0 ? (badges ? `${b.label} (${badges})` : b.label) : `${b.label} (cont.)`;
+            return `<rect x="${sb.x}" y="${sb.y}" width="${sb.width}" height="${sb.height}" rx="10" ry="10" class="smd-flow-boundary-rect" style="stroke:${stroke};fill:${fill}"/><text x="${sb.x + 10}" y="${sb.y + 14}" class="smd-flow-boundary-label" style="fill:${stroke}">${escapeHtml(truncFlow(cap, Math.max(16, Math.floor(sb.width / 6.5))))}</text>`;
+          }).join('');
+          return `<g class="smd-flow-boundary" data-flow-boundary="${escapeHtml(b.boundaryId)}"${sel}${dim} tabindex="0" role="button" aria-label="${escapeHtml('Boundary ' + b.label)}">${bridges}${rects}</g>`;
+        }).join('');
+
+        const edgesHtml = currentLayout.edges.map((r) => {
+          const e = r.edge;
+          const p = e.primaryEdge;
+          const cls = ['smd-flow-edge', 'smd-flow-edge-' + e.mode.replace(/[^a-z0-9-]/g, ''), e.dotted || p.fallback ? 'smd-flow-edge-dotted' : ''].filter(Boolean).join(' ');
+          const sel = state.selected && state.selected.kind === 'edge' && state.selected.id === r.id ? ' data-selected="true"' : '';
+          const dim = hi && !hi.hiEdges.has(r.id) ? ' data-dimmed="true"' : '';
+          const heat = ov.edgeHeat.has(r.id) ? ` data-heat="${ov.edgeHeat.get(r.id)}"` : '';
+          const out = ov.edgeOutage.has(r.id) ? ` data-outage="${ov.edgeOutage.get(r.id)}"` : '';
+          const arrow = `<polygon points="0,0 -8,-3.8 -8,3.8" transform="translate(${r.endX},${r.endY}) rotate(${r.arrowAngleDeg})" class="smd-flow-arrow"/>`;
+          const bi = e.bidirectional ? `<polygon points="0,0 8,-3.8 8,3.8" transform="translate(${r.startX},${r.startY}) rotate(${r.arrowAngleDeg})" class="smd-flow-arrow"/>` : '';
+          const tag = e.mode === 'batch' ? '⏱ ' : (e.mode === 'stream' || e.mode === 'async' ? '≋ ' : '');
+          let lblText = e.label ? tag + truncFlow(e.label, 22) : '';
+          if (state.overlay === 'compliance' && p.data) lblText = `[${p.data.toUpperCase()}] ${truncFlow(e.label, 14)}`;
+          else if (state.overlay === 'finops' && p.cost) lblText = `${p.cost} · ${truncFlow(e.label, 12)}`;
+          const lbl = lblText ? `<text x="${r.labelX}" y="${r.labelY}" text-anchor="middle" class="smd-flow-edge-label">${escapeHtml(lblText)}</text>` : '';
+          return `<g class="${cls}" data-flow-edge="${escapeHtml(r.id)}"${sel}${dim}${heat}${out} tabindex="0" role="button" aria-label="${escapeHtml('Flow ' + e.from + ' to ' + e.to)}"><path d="${r.pathD}" class="smd-flow-edge-hit" fill="none"/><path d="${r.pathD}" class="smd-flow-edge-line" fill="none"/>${arrow}${bi}${lbl}</g>`;
+        }).join('');
+
+        const nodesHtml = currentLayout.nodes.map((bx) => {
+          const n = bx.node, s = n.sourceNode, x = bx.x, y = bx.y, w = bx.width, h = bx.height;
+          const sel = state.selected && state.selected.kind === 'node' && state.selected.id === n.id ? ' data-selected="true"' : '';
+          const dim = hi && !hi.hiNodes.has(n.id) ? ' data-dimmed="true"' : '';
+          const heat = ov.nodeHeat.has(n.id) ? ` data-heat="${ov.nodeHeat.get(n.id)}"` : '';
+          const out = ov.nodeOutage.has(n.id) ? ` data-outage="${ov.nodeOutage.get(n.id)}"` : '';
+
+          if (n.stub) {
+            const sl = n.stub === 'ingress' ? '◀ ' + n.label : n.label + ' ▶';
+            return `<g class="smd-flow-node smd-flow-node-stub" data-flow-node="${escapeHtml(n.id)}" data-flow-jump="${escapeHtml(n.stubJumpScope || '')}"${sel}${dim}${out} tabindex="0" role="button" aria-label="${escapeHtml('External ' + n.stub + ' ' + n.label)}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" ry="8" class="smd-flow-card"/>${iconGroup(n.kind, x + 10, y + 10, 15)}<text x="${x + 31}" y="${y + 22}" class="smd-flow-node-title">${escapeHtml(truncFlow(sl, 16))}</text><text x="${x + 31}" y="${y + 38}" class="smd-flow-node-sub">${escapeHtml(n.stub === 'ingress' ? 'External caller' : 'External consumer')}</text></g>`;
+          }
+
+          const cls = ['smd-flow-node', 'smd-flow-kind-' + n.kind, 'smd-flow-lifecycle-' + (s.lifecycle || 'live'), n.zoomable ? 'smd-flow-node-zoomable' : ''].filter(Boolean).join(' ');
+          const stack = n.zoomable ? `<rect x="${x + 4}" y="${y + 4}" width="${w}" height="${h}" rx="9" ry="9" class="smd-flow-card-stack" aria-hidden="true"/>` : '';
+          const subParts = [n.tech || n.kind];
+          if (s.tier !== null && s.tier !== undefined) subParts.push('T' + s.tier);
+          if (s.retention) subParts.push(s.retention);
+          if (s.sunset) subParts.push('sunset ' + s.sunset);
+
+          let badge = '';
+          if (ov.nodeOutage.has(n.id)) {
+            const st = ov.nodeOutage.get(n.id);
+            const txt = st === 'down' ? 'DOWN' : (st === 'hard' ? 'OUTAGE' : 'BUFFERED');
+            const bw = txt.length * 6.2 + 10;
+            badge = `<g class="smd-flow-tier0-pill"><rect x="${x + w - bw - 6}" y="${y + 7}" width="${bw}" height="16" rx="5" ry="5"/><text x="${Math.round(x + w - bw / 2 - 6)}" y="${y + 18.5}" text-anchor="middle">${txt}</text></g>`;
+          } else if (n.zoomable) {
+            const txt = '⊕ ' + n.childCount;
+            const bw = Math.max(32, txt.length * 6.5 + 10);
+            badge = `<g class="smd-flow-expand-pill" data-flow-zoom-into="${escapeHtml(n.id)}"><rect x="${x + w - bw - 7}" y="${y + 7}" width="${bw}" height="17" rx="8.5" ry="8.5"/><text x="${Math.round(x + w - bw / 2 - 7)}" y="${y + 19}" text-anchor="middle">${escapeHtml(txt)}</text></g>`;
+          } else if (n.drill) {
+            badge = `<g class="smd-flow-drill-pill" data-flow-drill-ref="${escapeHtml(n.drill)}"><rect x="${x + w - 33}" y="${y + 7}" width="26" height="17" rx="8.5" ry="8.5"/><text x="${x + w - 20}" y="${y + 19}" text-anchor="middle">↗</text></g>`;
+          } else if (s.tier === 0) {
+            badge = `<g class="smd-flow-tier0-pill" aria-hidden="true"><rect x="${x + w - 31}" y="${y + 7}" width="24" height="16" rx="5" ry="5"/><text x="${x + w - 19}" y="${y + 18.5}" text-anchor="middle">T0</text></g>`;
+          }
+
+          const metaParts = [];
+          if (ov.nodeExtraMeta.has(n.id)) metaParts.push(ov.nodeExtraMeta.get(n.id));
+          if (s.ha) metaParts.push(s.ha);
+          if (s.cost && state.overlay !== 'finops') metaParts.push(s.cost);
+          if (s.p99 && state.overlay !== 'latency') metaParts.push('p99 ' + s.p99);
+          const metaLine = metaParts.length ? `<text x="${x + 10}" y="${y + 57}" class="smd-flow-node-meta">${escapeHtml(truncFlow(metaParts.join(' · '), 31))}</text>` : '';
+
+          return `<g class="${cls}" data-flow-node="${escapeHtml(n.id)}"${sel}${dim}${heat}${out} tabindex="0" role="button" aria-label="${escapeHtml(n.label + ' (' + n.kind + ')')}">${stack}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="9" ry="9" class="smd-flow-card"/><rect x="${x + 9}" y="${y + 11}" width="26" height="26" rx="6" ry="6" class="smd-flow-icon-box" aria-hidden="true"/>${iconGroup(n.kind, x + 14, y + 16, 16)}<text x="${x + 42}" y="${y + 24}" class="smd-flow-node-title">${escapeHtml(truncFlow(n.label, badge ? 16 : 22))}</text><text x="${x + 42}" y="${y + 41}" class="smd-flow-node-sub">${escapeHtml(truncFlow(subParts.join(' · '), 24))}</text>${metaLine}${badge}</g>`;
+        }).join('');
+
+        const aria = (data.title || 'Architecture flow') + ' — ' + currentProj.nodes.length + ' visible nodes';
+        stageEl.innerHTML = `<svg class="smd-flow-svg" viewBox="0 0 ${currentLayout.width} ${currentLayout.height}" width="${currentLayout.width}" height="${currentLayout.height}" role="group" aria-label="${escapeHtml(aria)}"><title>${escapeHtml(aria)}</title>${lanesHtml}${frameHtml}<g class="smd-flow-boundaries">${boundsHtml}</g><g class="smd-flow-edges">${edgesHtml}</g><g class="smd-flow-nodes">${nodesHtml}</g></svg>`;
+
+        renderBreadcrumbs(currentProj);
+        renderInspector(currentProj, currentLayout, ov);
+        applyOpticalZoom();
+      }
+
+      // Event Delegation inside this `.smd-flow` widget
+      host.addEventListener('change', (e) => {
+        const sel = e.target && e.target.closest && e.target.closest('[data-flow-select]');
+        if (!sel) return;
+        const kind = sel.getAttribute('data-flow-select');
+        if (kind === 'lens') state.lens = sel.value;
+        else if (kind === 'overlay') state.overlay = sel.value;
+        else if (kind === 'phase') { state.phase = sel.value; state.selected = null; }
+        renderDiagram();
+      });
+
+      host.addEventListener('click', (e) => {
+        const t = e.target;
+        if (!t || !t.closest) return;
+
+        const zoomInto = t.closest('[data-flow-zoom-into]');
+        if (zoomInto) {
+          e.stopPropagation();
+          state.scopeNodeId = zoomInto.getAttribute('data-flow-zoom-into') || null;
+          state.selected = null;
+          renderDiagram();
+          return;
+        }
+
+        const drillEl = t.closest('[data-flow-drill-ref]');
+        if (drillEl) {
+          e.stopPropagation();
+          const raw = drillEl.getAttribute('data-flow-drill-ref');
+          const anchor = host.querySelector(`.smd-flow-refs a[data-flow-ref="${CSS.escape ? CSS.escape(raw) : raw}"]`);
+          if (anchor) anchor.click();
+          return;
+        }
+
+        const crumb = t.closest('[data-flow-crumb]');
+        if (crumb) {
+          state.scopeNodeId = crumb.getAttribute('data-flow-crumb') || null;
+          state.selected = null;
+          renderDiagram();
+          return;
+        }
+
+        const selectChip = t.closest('[data-flow-select-node]');
+        if (selectChip) {
+          state.selected = { kind: 'node', id: selectChip.getAttribute('data-flow-select-node') };
+          renderDiagram();
+          return;
+        }
+
+        const actBtn = t.closest('[data-flow-action]');
+        if (actBtn) {
+          const act = actBtn.getAttribute('data-flow-action');
+          if (act === 'zoom-up' && state.scopeNodeId) {
+            const parts = state.scopeNodeId.split('.');
+            state.scopeNodeId = parts.length > 1 ? parts.slice(0, -1).join('.') : null;
+            state.selected = null;
+            renderDiagram();
+          } else if (act === 'opt-in') {
+            state.zoomPct = Math.min(220, state.zoomPct + 20);
+            applyOpticalZoom();
+          } else if (act === 'opt-out') {
+            state.zoomPct = Math.max(50, state.zoomPct - 20);
+            applyOpticalZoom();
+          } else if (act === 'opt-reset') {
+            state.zoomPct = 100;
+            applyOpticalZoom();
+          }
+          return;
+        }
+
+        const nodeEl = t.closest('[data-flow-node]');
+        if (nodeEl) {
+          const nid = nodeEl.getAttribute('data-flow-node');
+          state.selected = (state.selected && state.selected.kind === 'node' && state.selected.id === nid) ? null : { kind: 'node', id: nid };
+          renderDiagram();
+          return;
+        }
+
+        const edgeEl = t.closest('[data-flow-edge]');
+        if (edgeEl) {
+          const eid = edgeEl.getAttribute('data-flow-edge');
+          state.selected = (state.selected && state.selected.kind === 'edge' && state.selected.id === eid) ? null : { kind: 'edge', id: eid };
+          renderDiagram();
+          return;
+        }
+
+        const boundEl = t.closest('[data-flow-boundary]');
+        if (boundEl) {
+          const bid = boundEl.getAttribute('data-flow-boundary');
+          state.selected = (state.selected && state.selected.kind === 'boundary' && state.selected.id === bid) ? null : { kind: 'boundary', id: bid };
+          renderDiagram();
+          return;
+        }
+
+        // Empty canvas background click clears active selection
+        if ((t === viewportEl || t.classList.contains('smd-flow-svg')) && state.selected) {
+          state.selected = null;
+          renderDiagram();
+        }
+      });
+
+      host.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (state.selected) {
+            e.preventDefault();
+            state.selected = null;
+            renderDiagram();
+          } else if (state.scopeNodeId) {
+            e.preventDefault();
+            const parts = state.scopeNodeId.split('.');
+            state.scopeNodeId = parts.length > 1 ? parts.slice(0, -1).join('.') : null;
+            renderDiagram();
+          }
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') {
+          const t = e.target;
+          if (!t || !t.closest || t.tagName === 'BUTTON' || t.tagName === 'SELECT' || t.tagName === 'A') return;
+          const nodeEl = t.closest('[data-flow-node]');
+          const edgeEl = t.closest('[data-flow-edge]');
+          const boundEl = t.closest('[data-flow-boundary]');
+          if (nodeEl || edgeEl || boundEl) {
+            e.preventDefault();
+            t.click();
+          }
+        }
+      });
+
+      // Drag-to-pan on `.smd-flow-viewport`
+      let pan = null;
+      viewportEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        const t = e.target;
+        if (t && t.closest && t.closest('[data-flow-node],[data-flow-edge],[data-flow-boundary],button,select,a')) return;
+        pan = { x: e.clientX, y: e.clientY, left: viewportEl.scrollLeft, top: viewportEl.scrollTop };
+        viewportEl.classList.add('smd-flow-panning');
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!pan) return;
+        viewportEl.scrollLeft = pan.left - (e.clientX - pan.x);
+        viewportEl.scrollTop = pan.top - (e.clientY - pan.y);
+      });
+      window.addEventListener('mouseup', () => {
+        if (!pan) return;
+        pan = null;
+        viewportEl.classList.remove('smd-flow-panning');
+      });
+    });
+  }
+
   /** Synchronous work (tabs, details, cached diagrams) is done when this returns; the promise settles after new diagrams render. */
   async function hydrate(scope, heights) {
     applyTheme();
@@ -1472,6 +2456,7 @@
     initLensBar(scope);
     initPreviewViewTabs();
     initGraphExplorer(scope);
+    initFlowDiagrams(scope);
     refreshScrollers();
     await renderDiagrams(scope, heights);
     refreshScrollers();

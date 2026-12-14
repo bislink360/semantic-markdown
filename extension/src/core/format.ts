@@ -87,9 +87,12 @@ function formatBody(lines: string[], spec: SpecVersion): Line[] {
 const readCode: BlockReader = (b, i) => {
   const fenceOpen = codeFenceOpen(b.lines[i]);
   if (!fenceOpen) return null;
+  const isFlow = /^\s*flow(?:\s|$)/i.test(fenceOpen.info);
   push(b, b.lines[i].trimEnd(), 'codeOpen');
   let j = i + 1;
-  for (; j < b.lines.length && !closesFenceLine(b.lines[j], fenceOpen.char, fenceOpen.len); j++) push(b, b.lines[j], 'code');
+  for (; j < b.lines.length && !closesFenceLine(b.lines[j], fenceOpen.char, fenceOpen.len); j++) {
+    push(b, isFlow ? b.lines[j].trimEnd() : b.lines[j], 'code');
+  }
   if (j < b.lines.length) push(b, b.lines[j].trimEnd(), 'codeClose');
   return j;
 };

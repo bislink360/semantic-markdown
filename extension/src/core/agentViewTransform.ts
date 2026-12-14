@@ -6,6 +6,7 @@ import { closedBy, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, isKnownContain
 import { documentBlocks, type DocumentBlock } from './documentBlocks';
 import { evidenceRecords, type EvidenceRecord } from './evidence';
 import { parseFenceInfo, sliceLines } from './fence';
+import { parseFlowBlock, type FlowBlock } from './flowParser';
 import type { Figure } from './figures';
 import { parseFrontMatter } from './frontmatter';
 import { idUses } from './idRefs';
@@ -722,12 +723,60 @@ function withoutBlankEnds(lines: string[]): string[] {
   return lines.slice(first, last + 1);
 }
 
+function formatFlowAgentTopology(fb: FlowBlock): string[] {
+  const headAttrs = [
+    fb.title ? ` title="${fb.title.replace(/"/g, '&quot;')}"` : '',
+    ` lens="${fb.defaultLens}"`,
+    fb.direction !== 'lr' ? ` direction="${fb.direction}"` : '',
+    fb.maxDepth > 1 ? ` zoom="${fb.initialZoomDepth}" depth="${fb.maxDepth}"` : '',
+  ].join('');
+  const out = [`<flow${headAttrs}>`];
+  const fmtAttrs = (attrs: Readonly<Record<string, string>>) => {
+    const entries = Object.entries(attrs).filter(([k]) => k !== 'color');
+    if (!entries.length) return '';
+    return ` {${entries.map(([k, v]) => (/[\s"{}=]/.test(v) ? `${k}="${v}"` : `${k}=${v}`)).join(' ')}}`;
+  };
+  for (const s of fb.stages) {
+    if (s.explicit) out.push(`  stage ${s.id} "${s.label}"`);
+  }
+  for (const p of fb.phases) {
+    out.push(`  phase ${p.id} "${p.label}"`);
+  }
+  for (const b of fb.boundaries) {
+    out.push(`  boundary ${b.id} "${b.label}"${fmtAttrs(b.attrs)}`);
+  }
+  for (const n of fb.nodes) {
+    if (n.implicit) continue;
+    out.push(`  ${n.id} "${n.label}"${fmtAttrs(n.attrs)}`);
+  }
+  for (const e of fb.edges) {
+    const lbl = e.label ? ` "${e.label}"` : '';
+    out.push(`  ${e.from} ${e.op} ${e.to}${lbl}${fmtAttrs(e.attrs)}`);
+  }
+  out.push('</flow>');
+  return out;
+}
+
 interface RenderedFence { lines: string[]; omission?: Omit<Omission, 'file' | 'lines'> }
 
 function renderFence(fence: { start: number; body: string[]; info: string }, endLine: number, options: TransformOptions): RenderedFence {
   const info = parseFenceInfo(fence.info);
   const lang = info.lang.toLowerCase();
   const ref = `L${fence.start + 1}-L${endLine + 1}`;
+  if (lang === 'flow') {
+    const fb = parseFlowBlock(fence.body, { fenceLine: fence.start, endLine, title: info.title });
+    const explicitNodes = fb.nodes.filter((n) => !n.implicit).length;
+    if (options.brief) {
+      const shortTitle = fb.title
+        ? ` "${fb.title.replace(/"/g, '').slice(0, 34)}${fb.title.length > 34 ? '…' : ''}"`
+        : '';
+      return {
+        lines: [`[flow${shortTitle}: ${explicitNodes} nodes (depth ${fb.maxDepth}), ${fb.edges.length} edges, ${fb.boundaries.length} boundaries — see ${ref}]`],
+        omission: { kind: 'diagram', reason: 'a flow diagram is condensed to one line in brief views' },
+      };
+    }
+    return { lines: formatFlowAgentTopology(fb) };
+  }
   if (lang === 'mermaid') {
     if (!options.brief) return { lines: ['```mermaid', ...fence.body, '```'] };
     const kind = fence.body.find((l) => l.trim() && !l.trim().startsWith('%%'))?.trim().split(/[\s;:]/)[0] ?? 'diagram';

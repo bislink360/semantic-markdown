@@ -174,7 +174,7 @@ const words = (s: string) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).jo
  * Lines with fewer than 3 words, and pointers the view writes itself (`[code: …]`), have none.
  */
 export function keyPhrase(line: string): string | undefined {
-  if (/^\s*\[(code|diagram|details|include|section omitted|image|risk matrix)\b/.test(line)) return undefined;
+  if (/^\s*\[(code|diagram|flow|details|include|section omitted|image|risk matrix)\b/.test(line)) return undefined;
   // Text the view writes itself: tags with their attributes, the API header's method and path, task due dates.
   const own = line.replace(/<[^>\n]*>/g, ' ').replace(/^\s*API [A-Z]+ \S+ —/, ' ').replace(/\(due [^)]*\)/g, ' ');
   const fragments = own.split(/[[\](){}<>|*`_=:#@"]+|--/).map((f) => words(f).split(' ').filter(Boolean));

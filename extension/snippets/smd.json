@@ -152,6 +152,31 @@
       ":kbd[${1:Ctrl+S}]$0"
     ]
   },
+  "Data-flow architecture": {
+    "prefix": [
+      "flow",
+      "dataflow",
+      "architecture"
+    ],
+    "description": "Zoomable vendor-independent enterprise data-flow diagram (```flow)",
+    "body": [
+      "```flow title=\"${1:System Data Flow}\"",
+      "lens zone",
+      "direction lr",
+      "",
+      "boundary dmz \"${2:Edge DMZ}\" {lens=zone trust=dmz color=amber}",
+      "boundary app \"${3:Core VPC}\" {lens=zone trust=private color=blue}",
+      "",
+      "gw  \"${4:API Gateway}\"    {kind=gateway tech=\"Envoy\" stage=ingest zone=dmz tier=0}",
+      "bus \"${5:Event Bus}\"      {kind=bus tech=\"Kafka\" stage=process zone=app tier=0 retention=\"7d\"}",
+      "db  \"${6:Orders Store}\"   {kind=db tech=\"Postgres\" stage=serve zone=app tier=0 ha=multi-az}",
+      "",
+      "gw  -> bus \"${7:Publish Events}\" {mode=async data=pii auth=mtls delivery=at-least-once}",
+      "bus -> db  \"${8:Persist State}\"  {mode=stream transforms=mask-pii delivery=exactly-once}",
+      "```",
+      "$0"
+    ]
+  },
   "Mermaid flowchart": {
     "prefix": [
       "mermaid",
