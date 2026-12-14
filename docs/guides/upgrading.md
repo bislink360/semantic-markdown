@@ -4,11 +4,20 @@ What changes when you move across a major release, and what to do about it. What
 
 ## Contents
 
+- [Upgrading to 8.0](#upgrading-to-80)
 - [Upgrading to 7.0](#upgrading-to-70)
 - [Upgrading to 6.0](#upgrading-to-60)
 - [Upgrading to 5.0](#upgrading-to-50)
 - [Moving from Styled Markdown](#moving-from-styled-markdown) (3.0)
 - [Upgrading to 2.0](#upgrading-to-20)
+
+## Upgrading to 8.0
+
+8.0 adds the Adaptive Semantic Markdown Graph Layer (`.semantic-md/graph.db`), interactive **`Preview | Graph`** explorer in VS Code and the Web Playground, 13 rich semantic containers and 5 Spec v2 inline directives, and completes three cleanup/validation alignments:
+
+- **`--include-human` CLI option and MCP `agent` tool `includeHuman` parameter removed.** Both have been no-ops since 6.0.0 because `:::human` blocks never reach agents through CLI or MCP commands. Passing `--include-human` to `smd agent` or `smd read` now warns as an unknown option, and the legacy MCP `agent` tool rejects `includeHuman` under `additionalProperties: false`. The TypeScript library option `AgentViewOptions.includeHuman` remains available for human-facing renderers such as static site search indices. *Migration:* remove `--include-human` from CLI scripts and `includeHuman` from MCP `agent` tool calls.
+- **`V1_DIRECTIVES` export removed from `semantic-markdown`.** Spec v1 (`smd: 1`) support was removed in 7.0.0; `V1_DIRECTIVES` and dead Spec v1 branches are now removed. *Migration:* replace `V1_DIRECTIVES` with `Object.keys(INLINE_DIRECTIVES)`.
+- **Empty inline directive brackets and 4.1+ enumerated attribute values now report errors.** Directives requiring `[content]` (`:file[]`, `:kbd[]`, `:http[]`, `:sparkline[]`, `:badge[]`, `:due[]`, `:priority[]`, `:depends[]`, `:ref[]`, `:mention[]`, `:since[]`, `:metric[]`, and `:status[]` without `color=`) now report `directive/content` (`error`) when empty or whitespace-only (color-only `:status[]{color=…}` and `:status{color=…}` dots remain valid). Enumerated attributes introduced in 4.1+ (`status`/`priority` on `:::requirement`, `basis` on `:progress`, and `status`/`effort`/`mode`/`format`/`kind`/`severity`/`state` on the new domain blocks) now report `attrs/value` (`error`) on invalid values, matching all earlier enumerated attributes. *Migration:* fill in empty directive brackets or remove unused directives, and fix misspelled enumerated attribute values (or downgrade `attrs/value` / `directive/content` in `smd.config.json`).
 
 ## Upgrading to 7.0
 
@@ -92,6 +101,6 @@ Styled Markdown became Semantic Markdown in 3.0. The format is the same: `.smd` 
   - front matter values keep their YAML spelling (`version: 2.10` shows `2.10`).
 
   The rules, side by side with v1: [reference/spec.md §10](../reference/spec.md#10-versioning).
-- **Moving a document to spec v2:** `smd migrate docs --to 2 --dry-run` shows the plan, then `smd migrate docs --to 2` writes it (only `.smd` files, each checked after writing); in VS Code, **Migrate to Spec v2** (or **Preview Migration to Spec v2**). `--keep-typography` keeps curly quotes and dashes, and `--link-domains` keeps bare domains linked. In CI, `smd migrate docs --to 2 --check` fails while a document still needs migrating. The steps: [reference/spec.md §10.1](../reference/spec.md#101-migrating-to-spec-v2).
+- **Moving a document to spec v2:** `smd migrate docs --to 2 --dry-run` shows the plan, then `smd migrate docs --to 2` writes it (only `.smd` files, each checked after writing); in VS Code, **Migrate to Spec v2** (or **Preview Migration to Spec v2**). `--keep-typography` keeps curly quotes and dashes, and `--link-domains` keeps bare domains linked. In CI, `smd migrate docs --to 2 --check` fails while a document still needs migrating. The rules: [reference/spec.md §10](../reference/spec.md#10-versioning).
 - **Command names:** `smd export <file> --to html|md|pdf|docx|confluence|notion` replaces `smd render`, `smd to-md`, `smd pdf` and `smd docx`, which still work with the same options and output.
 - **npm package:** `inlineText(line, options)` takes its options as one object; the vocabulary tables (`CONTAINERS`, `NAMED_COLORS`, …) are read-only, so copy one to extend it; and the markdown-it plugin's `preset: 'smd'` renders as `renderSmd` does. See [npm/README.md](../../npm/README.md).
