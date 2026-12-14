@@ -30,6 +30,7 @@ import {
   type WeightUpdateParams,
   type WriteCoordinator,
 } from '../core/adaptiveGraphModel';
+import { agentView } from '../core/agentView';
 import { normalizePath } from '../core/paths';
 
 /**
@@ -1000,7 +1001,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   /**
    * Resolve seed `node_id`s from either explicit node IDs (`docs/spec.smd#overview`) or a free-text search query.
    */
-  resolveSeedNodes(queryOrSeedNodes: string | readonly string[], maxSeeds = 4): Array<{ nodeId: string; seedScore: number }> {
+  resolveSeedNodes(
+    queryOrSeedNodes: string | readonly string[],
+    maxSeeds = 4,
+  ): Array<{ nodeId: string; seedScore: number; isExplicitSeed?: boolean }> {
     const conn = this.open();
     const inputs = (typeof queryOrSeedNodes === 'string' ? [queryOrSeedNodes] : [...queryOrSeedNodes])
       .map((s) => s.trim())
@@ -1008,7 +1012,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     if (!inputs.length) return [];
 
     // 1. Check direct node_id or file_path exact matches
-    const direct: Array<{ nodeId: string; seedScore: number }> = [];
+    const direct: Array<{ nodeId: string; seedScore: number; isExplicitSeed: boolean }> = [];
     const seen = new Set<string>();
     const byIdStmt = conn.prepare('SELECT node_id FROM nodes WHERE node_id = ?');
     const byFileStmt = conn.prepare('SELECT node_id FROM nodes WHERE file_path = ? ORDER BY heading_level ASC LIMIT 1');
@@ -1020,7 +1024,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const id = String(exact.node_id);
         if (!seen.has(id)) {
           seen.add(id);
-          direct.push({ nodeId: id, seedScore: 1.0 });
+          direct.push({ nodeId: id, seedScore: 1.0, isExplicitSeed: true });
         }
         continue;
       }
@@ -1029,7 +1033,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const id = String(fileHit.node_id);
         if (!seen.has(id)) {
           seen.add(id);
-          direct.push({ nodeId: id, seedScore: 1.0 });
+          direct.push({ nodeId: id, seedScore: 1.0, isExplicitSeed: true });
         }
       }
     }
@@ -1041,7 +1045,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const queryTerms = tokenizeForEmbedding(queryText);
     const rows = conn.prepare('SELECT node_id, heading_title, content_preview, embedding_blob FROM nodes').all();
 
-    const scored: Array<{ nodeId: string; seedScore: number }> = [];
+    const scored: Array<{ nodeId: string; seedScore: number; isExplicitSeed: boolean }> = [];
     for (const r of rows) {
       const nodeId = String(r.node_id);
       const title = String(r.heading_title || '');
@@ -1055,7 +1059,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       }
       const lex = queryTerms.length ? termHits / queryTerms.length : 0;
       const combined = roundWeight(0.6 * cos + 0.4 * lex);
-      if (combined >= 0.18) scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)) });
+      if (combined >= 0.18) scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)), isExplicitSeed: false });
     }
 
     scored.sort((a, b) => b.seedScore - a.seedScore || a.nodeId.localeCompare(b.nodeId));
@@ -1087,15 +1091,14 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const seeds = this.resolveSeedNodes(queryOrSeedNodes);
     if (!seeds.length) return [];
 
+    // Free-text queries include direct `depth = 0` seed matches by default; explicit node/file seeds expand neighbors (`depth >= 1`)
+    const allExplicit = seeds.every((s) => s.isExplicitSeed);
+    const includeSeeds = options.includeSeeds ?? !allExplicit;
+    const minDepth = includeSeeds ? 0 : 1;
+
     const seedPlaceholders = seeds.map(() => '(?, ?)').join(', ');
     const seedParams: SqlValue[] = [];
     for (const s of seeds) seedParams.push(s.nodeId, s.seedScore);
-
-    const edgeStepSql = bidirectional
-      ? `SELECT e.target_id AS next_id, e.edge_id AS eid, e.current_weight AS w FROM edges e WHERE e.source_id = t.node_id AND e.current_weight >= ?
-         UNION ALL
-         SELECT e.source_id AS next_id, e.edge_id AS eid, e.current_weight AS w FROM edges e WHERE e.target_id = t.node_id AND e.current_weight >= ?`
-      : '';
 
     const sql = bidirectional
       ? `
@@ -1109,15 +1112,16 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           UNION ALL
 
           SELECT
-              step.next_id,
-              t.path_score * step.w * ? AS path_score,
+              CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END,
+              t.path_score * e.current_weight * ? AS path_score,
               t.depth + 1,
-              t.visited_path || step.next_id || '|',
-              CASE WHEN t.edge_path = '' THEN step.eid ELSE t.edge_path || ',' || step.eid END
+              t.visited_path || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|',
+              CASE WHEN t.edge_path = '' THEN e.edge_id ELSE t.edge_path || ',' || e.edge_id END
           FROM traversal t
-          JOIN (${edgeStepSql}) step
+          JOIN edges e ON (e.source_id = t.node_id OR e.target_id = t.node_id)
           WHERE t.depth < ?
-            AND instr(t.visited_path, '|' || step.next_id || '|') = 0
+            AND e.current_weight >= ?
+            AND instr(t.visited_path, '|' || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|') = 0
       ),
       ranked AS (
           SELECT
@@ -1127,7 +1131,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
               edge_path,
               ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
           FROM traversal
-          WHERE depth > 0
+          WHERE depth >= ?
       )
       SELECT
           n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
@@ -1168,7 +1172,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
               edge_path,
               ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
           FROM traversal
-          WHERE depth > 0
+          WHERE depth >= ?
       )
       SELECT
           n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
@@ -1180,9 +1184,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
       LIMIT ?;`;
 
-    const queryParams: SqlValue[] = bidirectional
-      ? [...seedParams, gamma, minEdgeWeight, minEdgeWeight, maxHops, topK]
-      : [...seedParams, gamma, maxHops, minEdgeWeight, topK];
+    const queryParams: SqlValue[] = [...seedParams, gamma, maxHops, minEdgeWeight, minDepth, topK];
 
     const rows = conn.prepare(sql).all(...queryParams);
     const now = Date.now();
@@ -1346,6 +1348,121 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       ...this.recordFeedbackSync(sessionId, positiveSignals, now),
       ...this.recordFeedbackSync(sessionId, implicitDecaySignals, now),
     ];
+  }
+
+  /**
+   * Retrieve top-K ranked sections via Recursive CTE traversal AND project them through `agentView` so every
+   * retrieved document carries its mandatory `:::agent`, `:::non-goals`, `:::danger`, and `:::constraint` safeguards
+   * within an optional cross-file `maxTokens` budget.
+   */
+  retrieveContextViewSync(
+    queryOrSeedNodes: string | readonly string[],
+    options: TraversalOptions & { maxTokens?: number; brief?: boolean; lineRefs?: boolean } = {},
+  ): { sections: RankedSection[]; text: string; tokens: number; candidateEdgeIds: string[] } {
+    const sections = this.retrieveContextSync(queryOrSeedNodes, options);
+    const candidateEdgeIds = [...new Set(sections.flatMap((s) => s.traversedEdgeIds))];
+    if (!sections.length) return { sections, text: '', tokens: 0, candidateEdgeIds };
+
+    // Group sections by file in order of highest relevance score
+    const fileOrder: string[] = [];
+    const byFile = new Map<string, RankedSection[]>();
+    for (const s of sections) {
+      let arr = byFile.get(s.filePath);
+      if (!arr) {
+        arr = [];
+        byFile.set(s.filePath, arr);
+        fileOrder.push(s.filePath);
+      }
+      arr.push(s);
+    }
+
+    const rootReal = (() => {
+      try { return fs.realpathSync(this.workspaceRoot); } catch { return this.workspaceRoot; }
+    })();
+
+    const blocks: string[] = [];
+    let usedTokens = 0;
+    const totalBudget = options.maxTokens;
+
+    for (const relFile of fileOrder) {
+      const fullPath = path.resolve(this.workspaceRoot, relFile);
+      if (!fs.existsSync(fullPath)) continue;
+      try {
+        const real = fs.realpathSync(fullPath);
+        const relCheck = path.relative(rootReal, real);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+      } catch {
+        continue;
+      }
+
+      const rawText = fs.readFileSync(fullPath, 'utf8');
+      const hits = byFile.get(relFile)!;
+      const wantsWhole = hits.some((h) => h.headingLevel === 0 || !h.sectionSlug);
+      const sectionQueries = wantsWhole
+        ? undefined
+        : [...new Set(hits.map((h) => h.sectionSlug || h.headingTitle).filter(Boolean))];
+
+      const remaining = totalBudget !== undefined ? Math.max(120, totalBudget - usedTokens) : undefined;
+      if (totalBudget !== undefined && blocks.length > 0 && usedTokens >= totalBudget) {
+        for (const h of hits) {
+          blocks.push(`[graph section omitted (budget): ${h.nodeId} L${h.startLine}-L${h.endLine} (score ${h.relevanceScore.toFixed(4)})]`);
+        }
+        continue;
+      }
+
+      const view = agentView(rawText, {
+        ...(sectionQueries ? { sections: sectionQueries, exactSections: true } : {}),
+        brief: options.brief,
+        lineRefs: options.lineRefs ?? true,
+        file: relFile,
+        ...(remaining !== undefined ? { maxTokens: remaining } : {}),
+      });
+
+      const topScore = hits[0]!.relevanceScore.toFixed(4);
+      const edgeMeta = [...new Set(hits.flatMap((h) => h.traversedEdgeIds))];
+      const edgeSuffix = edgeMeta.length ? ` · edges=${edgeMeta.join(',')}` : '';
+      blocks.push(`=== ${relFile} (score ${topScore}, min-hop ${Math.min(...hits.map((h) => h.depth))}${edgeSuffix}) ===\n${view.text.trimEnd()}`);
+      usedTokens += view.tokens;
+    }
+
+    const text = blocks.length ? `${blocks.join('\n\n')}\n` : '';
+    return { sections, text, tokens: usedTokens, candidateEdgeIds };
+  }
+
+  /**
+   * Record explicit feedback signals AND reconcile against any `retrieval_evaluations` candidate edges logged for
+   * `sessionId`: candidate edges retrieved in `sessionId` that were not explicitly scored increment `ignore_streak`
+   * (triggering implicit `-0.05` decay once `ignore_streak >= ignoreDecayStreakThreshold`).
+   */
+  recordSessionFeedbackSync(
+    sessionId: string,
+    edgeFeedbackList: readonly EdgeSignal[],
+    now = Date.now(),
+  ): { explicit: FeedbackEventRecord[]; implicitDecay: FeedbackEventRecord[] } {
+    const explicit = this.recordFeedbackSync(sessionId, edgeFeedbackList, now);
+    const conn = this.open();
+    const evalRows = conn
+      .prepare('SELECT results_json FROM retrieval_evaluations WHERE session_id = ?')
+      .all(sessionId);
+    if (!evalRows.length) return { explicit, implicitDecay: [] };
+
+    const explicitIds = new Set(edgeFeedbackList.map((e) => e.edgeId));
+    const candidateSet = new Set<string>();
+    for (const r of evalRows) {
+      try {
+        const parsed = JSON.parse(String(r.results_json || '[]')) as Array<{ edges?: string[] }>;
+        for (const item of parsed) {
+          for (const eid of item.edges ?? []) {
+            if (eid && !explicitIds.has(eid)) candidateSet.add(eid);
+          }
+        }
+      } catch { /* ignore malformed historical telemetry */ }
+    }
+    if (!candidateSet.size) return { explicit, implicitDecay: [] };
+
+    // Pass empty `citedEdgeIds` for the untouched candidate subset so each untouched edge increments `ignore_streak`
+    const implicitDecay = this.recordCandidateOutcomeSync(sessionId, [...candidateSet], [], now);
+    return { explicit, implicitDecay };
   }
 
   /**

@@ -11,7 +11,9 @@ import {
   WEIGHT_MIN,
 } from '../src/core/adaptiveGraphModel';
 import { parseArgs } from '../src/cliOptions';
-import { runGraphSubcommand } from '../src/cli/graphCommand';
+import { adaptiveFollowAppendix, runGraphSubcommand } from '../src/cli/graphCommand';
+import { Sandbox, serverInstructions, smdTools } from '../src/mcp';
+import { McpServer, type JsonRpcResponse } from '../src/mcpProtocol';
 import {
   AdaptiveGraphEngine,
   discoverGraphWorkspaceRoot,
@@ -348,4 +350,158 @@ test('parseAdaptiveDocument isolates parent section content_hash from child subs
   const sub2 = v2.nodes.find((n) => n.sectionSlug === 'sub')!;
   assert.equal(main1.contentHash, main2.contentHash, 'parent H1 hash stays unchanged when H2 child changes');
   assert.notEqual(sub1.contentHash, sub2.contentHash, 'edited H2 child hash updates');
+});
+
+test('Retrieval integration: audience isolation ({agent=skip} & :::human), free-text depth=0 seeds, --context agentView, session decay, and MCP read/graph', async () => {
+  await withTempWorkspace(async (root) => {
+    fs.writeFileSync(
+      path.join(root, 'arch.smd'),
+      [
+        '---',
+        'smd: 2',
+        'title: Storage Architecture',
+        'tags: [sqlite, wal]',
+        '---',
+        '',
+        ':::agent',
+        'Always enable foreign_keys = ON before mutating edges.',
+        ':::',
+        '',
+        '## WAL Concurrency {#wal-concurrency}',
+        'SQLite WAL mode allows concurrent multi-session readers with busy_timeout 5000.',
+        'See [Query Planner](planner.smd#cte-traversal) and [Fallback Notes](fallback.smd#legacy-notes).',
+        '',
+        ':::human',
+        'CONFIDENTIAL_HUMAN_ONLY_NOTE_DO_NOT_LEAK',
+        ':::',
+        '',
+        '## Private Brainstorming {agent=skip}',
+        'TOP_SECRET_SKIPPED_SECTION_TOKEN',
+        '',
+        '### Nested Private Subheading',
+        'NESTED_SKIPPED_SUBSECTION_TOKEN',
+      ].join('\n'),
+    );
+
+    fs.writeFileSync(
+      path.join(root, 'planner.smd'),
+      [
+        '---',
+        'smd: 2',
+        'title: Query Planner',
+        'tags: [sqlite, cte]',
+        '---',
+        '',
+        ':::danger Cycle Guard Required',
+        'Every Recursive CTE must track visited_path to prevent infinite loops.',
+        ':::',
+        '',
+        '## CTE Traversal {#cte-traversal}',
+        'Weighted multi-hop Recursive CTE ranking over SQLite WAL edges.',
+      ].join('\n'),
+    );
+
+    fs.writeFileSync(
+      path.join(root, 'fallback.smd'),
+      [
+        '---',
+        'smd: 2',
+        'title: Fallback Notes',
+        '---',
+        '',
+        '## Legacy Notes {#legacy-notes}',
+        'Unrelated historical fallback notes.',
+      ].join('\n'),
+    );
+
+    const engine = new AdaptiveGraphEngine(root, { ignoreDecayStreakThreshold: 2 });
+    try {
+      engine.reindexWorkspace({ force: true });
+
+      // 1. Audience isolation: {agent=skip} subtrees and :::human blocks never enter nodes or previews
+      const allHits = engine.retrieveContextSync('TOP_SECRET_SKIPPED_SECTION_TOKEN CONFIDENTIAL_HUMAN_ONLY_NOTE_DO_NOT_LEAK', { hops: 2, topK: 10 });
+      assert.equal(allHits.length, 0, 'people-only tokens must never match or be indexed');
+      const archInspect = engine.inspectFile(path.join(root, 'arch.smd'));
+      assert.ok(!archInspect.sections.some((s) => s.sectionSlug.includes('private')), '{agent=skip} sections and subsections are excluded');
+
+      // 2. Free-text query retains direct depth=0 seed matches alongside depth>=1 multi-hop neighbors
+      const freeTextHits = engine.retrieveContextSync('SQLite WAL mode concurrent readers', { hops: 2, topK: 10 });
+      assert.ok(freeTextHits.some((h) => h.nodeId === 'arch.smd#wal-concurrency' && h.depth === 0), 'free-text search keeps direct depth=0 seed match');
+      assert.ok(freeTextHits.some((h) => h.nodeId === 'planner.smd#cte-traversal' && h.depth >= 1), 'free-text search also expands multi-hop neighbors');
+
+      // Explicit node_id seed still expands neighbors only (depth >= 1)
+      const explicitHits = engine.retrieveContextSync('arch.smd#wal-concurrency', { hops: 1, topK: 10 });
+      assert.ok(!explicitHits.some((h) => h.nodeId === 'arch.smd#wal-concurrency'), 'explicit node_id seed excludes depth=0 self');
+
+      // 3. Budgeted rule-carrying agentView projection (`--context`) carries :::agent and :::danger safeguards
+      const viewRes = engine.retrieveContextViewSync('SQLite WAL mode concurrent readers', { hops: 1, topK: 4, maxTokens: 1500 });
+      assert.match(viewRes.text, /foreign_keys = ON/, 'carries :::agent instruction from arch.smd');
+      assert.match(viewRes.text, /Cycle Guard Required/, 'carries :::danger constraint from planner.smd');
+      assert.doesNotMatch(viewRes.text, /CONFIDENTIAL_HUMAN_ONLY_NOTE_DO_NOT_LEAK/);
+      assert.doesNotMatch(viewRes.text, /TOP_SECRET_SKIPPED_SECTION_TOKEN/);
+
+      // 4. Session candidate ignore-streak decay via `smd graph feedback --session <id> --signal accepted`
+      const runCli = (argv: string[]) => {
+        let stdout = '';
+        let stderr = '';
+        const code = runGraphSubcommand(parseArgs(['graph', ...argv]), {
+          out: (t) => { stdout += t; },
+          err: (t) => { stderr += t; },
+        });
+        return { code, stdout, stderr };
+      };
+
+      const weightOf = (eid: string) =>
+        Number(engine.open().prepare('SELECT current_weight FROM edges WHERE edge_id = ?').get(eid)?.current_weight);
+      const chosenEdge = computeEdgeId('arch.smd#wal-concurrency', 'planner.smd#cte-traversal', 'REFERENCES');
+      const unchosenEdge = computeEdgeId('arch.smd#wal-concurrency', 'fallback.smd#legacy-notes', 'REFERENCES');
+      const wBefore = weightOf(unchosenEdge);
+
+      // Run 2 sessions retrieving both edges, accepting only `chosenEdge` in each session (threshold = 2)
+      engine.retrieveContextSync('arch.smd#wal-concurrency', { hops: 1, topK: 10, sessionId: 'sess-1' });
+      engine.recordSessionFeedbackSync('sess-1', [{ edgeId: chosenEdge, signal: 1.0 }]);
+      engine.retrieveContextSync('arch.smd#wal-concurrency', { hops: 1, topK: 10, sessionId: 'sess-2' });
+      const s2 = engine.recordSessionFeedbackSync('sess-2', [{ edgeId: chosenEdge, signal: 1.0 }]);
+
+      assert.ok(s2.implicitDecay.some((ev) => ev.edgeId === unchosenEdge), 'untouched candidate edge decays automatically after ignore_streak threshold');
+      assert.ok(weightOf(unchosenEdge) < wBefore, 'unchosen edge weight decreased');
+      assert.ok(weightOf(chosenEdge) > 0.85, 'accepted edge weight increased');
+
+      // Named `--signal accepted` and `--context` work through CLI subcommand
+      const cliCtx = runCli(['query', 'SQLite WAL mode', '--dir', root, '--context']);
+      assert.equal(cliCtx.code, 0, cliCtx.stderr);
+      assert.match(cliCtx.stdout, /foreign_keys = ON/);
+      const cliFb = runCli(['feedback', '--dir', root, '--edge', chosenEdge, '--signal', 'accepted', '--json']);
+      assert.equal(cliFb.code, 0, cliFb.stderr);
+
+      // 5. `adaptiveFollowAppendix` and MCP `read` + callable `graph` tool work while keeping tools/list < 500 tokens
+      const appendix = adaptiveFollowAppendix(path.join(root, 'arch.smd'), ['wal-concurrency']);
+      assert.match(appendix, /planner\.smd#cte-traversal/);
+
+      const box = new Sandbox(root);
+      const server = new McpServer({ name: 'smd', version: '8.0.0', tools: smdTools(box), instructions: serverInstructions() });
+      const listed = ((await server.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as JsonRpcResponse).result as { tools: Array<{ name: string }> };
+      const listTokens = Math.ceil((JSON.stringify(listed) + serverInstructions()).length / 4);
+      assert.ok(listTokens < 500, `MCP tools/list + instructions stays < 500 tokens (got ${listTokens})`);
+
+      const mcpRead = ((await server.handle({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'read', arguments: { file: 'arch.smd', sections: ['WAL Concurrency'] } },
+      })) as JsonRpcResponse).result as { content: Array<{ text: string }> };
+      assert.match(mcpRead.content[0]!.text, /Adaptive semantic graph neighbors/);
+      assert.match(mcpRead.content[0]!.text, /planner\.smd#cte-traversal/);
+
+      const mcpGraph = ((await server.handle({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'graph', arguments: { action: 'query', query: 'SQLite WAL mode', hops: 1 } },
+      })) as JsonRpcResponse).result as { content: Array<{ text: string }> };
+      assert.match(mcpGraph.content[0]!.text, /Cycle Guard Required/);
+    } finally {
+      engine.close();
+    }
+  });
 });

@@ -25,7 +25,7 @@ import { EXPORT_HELP, runExport } from './exportCommand';
 import { type Args, parseArgs, reads } from './cliOptions';
 import { parseIncludedInstructions, parseLang, parseMaxTokens, parseProvenanceTarget, parseStaleAfter } from './cli/options';
 import {
-  GRAPH_HELP, runGraphFeedback, runGraphIndex, runGraphInit, runGraphInspect, runGraphQuery, runGraphSubcommand,
+  adaptiveFollowAppendix, GRAPH_HELP, runGraphFeedback, runGraphIndex, runGraphInit, runGraphInspect, runGraphQuery, runGraphSubcommand,
 } from './cli/graphCommand';
 import { CommandRegistry, type CliContext } from './cli/registry';
 import { fail, reportCrash, requireFile, write } from './cliIo';
@@ -348,7 +348,7 @@ const COMMAND_REGISTRY = new CommandRegistry([
   {
     name: 'query',
     run: ({ positional, flags, value, args, today }) => {
-      if (flags.has('--graph') || args.values.has('--hops') || args.values.has('--top-k') || args.values.has('--min-weight')) {
+      if (flags.has('--graph') || flags.has('--context') || args.values.has('--hops') || args.values.has('--top-k') || args.values.has('--min-weight')) {
         return runGraphQuery(positional[0], args);
       }
       const included = parseIncludedInstructions(args);
@@ -424,7 +424,8 @@ const COMMAND_REGISTRY = new CommandRegistry([
       const included = parseIncludedInstructions(args);
       if (included.kind === 'invalid') return fail(included.message);
       return mcp(value('--root'), {
-        allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'), legacyTools: flags.has('--legacy-tools'),
+        allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'),
+        allowGraph: flags.has('--allow-graph'), legacyTools: flags.has('--legacy-tools'),
         ...(included.kind === 'ok' ? { includedInstructions: included.value } : {}),
       });
     },
@@ -708,7 +709,7 @@ function query(selector: string | undefined, targets: string[], flags: QueryFlag
   return code;
 }
 
-async function mcp(root = '.', options: { allowWrite: boolean; allowSuggest: boolean; legacyTools: boolean; includedInstructions?: 'carry' | 'off' }): Promise<number> {
+async function mcp(root = '.', options: { allowWrite: boolean; allowSuggest: boolean; allowGraph: boolean; legacyTools: boolean; includedInstructions?: 'carry' | 'off' }): Promise<number> {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) return fail(`--root must be a folder: ${root}`);
   await runMcpServer({ root, version: pkg.version, ...options });
   return 0;
@@ -801,6 +802,13 @@ function readCommand(file: string, args: Args, today?: string): number {
     }
     if (manifest && result.provenance) writeProvenance(manifest, result.provenance);
     process.stdout.write(result.text);
+    if (follow !== undefined && result.shown !== 'outline') {
+      const adaptive = adaptiveFollowAppendix(file, sections, {
+        hops: graph.depth,
+        bidirectional: graph.direction !== 'out',
+      });
+      if (adaptive) process.stdout.write(adaptive);
+    }
     const exact = result.counted ? ` (${result.counted.tokens} ${result.counted.tokenizer})` : '';
     console.error(`[smd] ${result.shown} · agent view ≈${result.fullTokens} tokens${exact} · file ≈${result.fileTokens} tokens`);
     if (result.shown !== 'outline') warnIncomplete(result.mandatory);

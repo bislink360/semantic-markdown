@@ -1,3 +1,4 @@
+import { agentText } from './audience';
 import { documentBlocks } from './documentBlocks';
 import { parseFrontMatter } from './frontmatter';
 import { DocumentGraph } from './graph';
@@ -104,6 +105,8 @@ export interface TraversalOptions {
   gamma?: number;
   bidirectional?: boolean;
   sessionId?: string;
+  /** Include `depth = 0` seed nodes in results (defaults to `true` for free-text queries, `false` for explicit node/file seeds). */
+  includeSeeds?: boolean;
 }
 
 export interface RankedSection {
@@ -353,8 +356,11 @@ export function parseAdaptiveDocument(
   updatedAt = Date.now(),
 ): ParsedAdaptiveDocument {
   const filePath = normalizePath(rawFilePath);
-  const lfContent = content.replace(/\r\n/g, '\n');
-  const fileHash = sha256Hex(lfContent);
+  const rawLf = content.replace(/\r\n/g, '\n');
+  const fileHash = sha256Hex(rawLf);
+  // Enforce Semantic Markdown's audience-isolation law: blank out `{agent=skip}` subtrees and `:::human` blocks
+  // line-for-line so people-only content never enters the agent retrieval graph while preserving exact 1-based line numbers.
+  const lfContent = agentText(rawLf);
   const lines = lfContent.split('\n');
   const totalLines = Math.max(1, lines.length);
 
@@ -651,4 +657,26 @@ export function computeUpdatedEdgeWeight(
     return roundWeight(Math.max(wMin, wt * (1.0 + beta * r)));
   }
   return roundWeight(wt);
+}
+
+const NAMED_FEEDBACK_SIGNALS: Readonly<Record<string, number>> = {
+  accepted: 1.0,
+  accept: 1.0,
+  positive: 1.0,
+  edited: 0.4,
+  partial: 0.4,
+  ignored: IMPLICIT_IGNORE_SIGNAL,
+  rejected: -1.0,
+  reject: -1.0,
+  negative: -1.0,
+};
+
+/** Parse a named outcome (`accepted`, `edited`, `rejected`, `ignored`) or a non-zero number in `[-1.0, +1.0]`. */
+export function parseFeedbackSignal(raw: string): number | undefined {
+  const key = raw.trim().toLowerCase();
+  if (!key) return undefined;
+  if (Object.hasOwn(NAMED_FEEDBACK_SIGNALS, key)) return NAMED_FEEDBACK_SIGNALS[key];
+  const n = Number(key);
+  if (Number.isNaN(n) || n < -1 || n > 1 || n === 0) return undefined;
+  return n;
 }

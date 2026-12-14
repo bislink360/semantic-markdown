@@ -1,9 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Args } from '../cliOptions';
+import { parseFeedbackSignal } from '../core/adaptiveGraphModel';
+import { normalizePath } from '../core/paths';
 import {
   AdaptiveGraphEngine,
   discoverGraphWorkspaceRoot,
+  isSqliteAvailable,
   resolveGraphDbPath,
 } from '../services/adaptiveGraphStore';
 
@@ -12,10 +15,10 @@ export const GRAPH_HELP = `Adaptive Semantic Graph (SQLite WAL knowledge graph i
       Initialize .semantic-md/graph.db in the project root and run initial bootstrap crawl.
   smd graph index [--force] [--reset-weights] [--dir <root>] [--json]
       Incremental hash-based sync, or zero-downtime shadow-table atomic rebuild (--force).
-  smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--bidirectional] [--session <id>] [--json]
-      Retrieve top-K ranked related sections across the repository via Recursive CTE weighted traversal.
-  smd graph feedback --edge <edge_id> --signal <+1|-1> [--session <id>] [--json]
-      Record explicit reinforcement (+1) or decay (-1) feedback on an edge.
+  smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--bidirectional] [--context] [--max-tokens 2000] [--brief] [--session <id>] [--json]
+      Retrieve top-K ranked sections via Recursive CTE weighted traversal (--context projects rule-carrying agent views).
+  smd graph feedback --edge <id[,id...]> --signal <accepted|edited|rejected|+1|-1> [--session <id>] [--json]
+      Record bounded reinforcement/decay feedback (and increment ignore_streak on untouched session candidates).
   smd graph inspect <file_path> [--top-k 15] [--json]
       Output intra-document heading hierarchy and top cross-document weighted links.
 `;
@@ -114,7 +117,7 @@ export function runGraphIndex(args: Args, io: GraphCommandIo = defaultIo): numbe
 
 export function runGraphQuery(queryText: string | undefined, args: Args, io: GraphCommandIo = defaultIo): number {
   if (!queryText || !queryText.trim()) {
-    io.err('Usage: smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--json]');
+    io.err('Usage: smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--context] [--max-tokens 2000] [--json]');
     return 1;
   }
   const hops = parsePositiveInt(args.values.get('--hops')?.[0], '--hops', 2, 6);
@@ -123,13 +126,41 @@ export function runGraphQuery(queryText: string | undefined, args: Args, io: Gra
   if (typeof topK === 'string') { io.err(topK); return 1; }
   const minWeight = parseFloatInRange(args.values.get('--min-weight')?.[0], '--min-weight', 0.25, 0, 1);
   if (typeof minWeight === 'string') { io.err(minWeight); return 1; }
+  const rawMaxTokens = args.values.get('--max-tokens')?.[0];
+  const maxTokens = rawMaxTokens !== undefined ? parsePositiveInt(rawMaxTokens, '--max-tokens', 2000, 200_000) : undefined;
+  if (typeof maxTokens === 'string') { io.err(maxTokens); return 1; }
 
   const startDir = args.values.get('--dir')?.[0] ?? process.cwd();
   const resolved = resolveWorkspaceOrFail(startDir, false);
   if (typeof resolved === 'string') { io.err(resolved); return 1; }
 
+  const wantContext = args.flags.has('--context') || rawMaxTokens !== undefined;
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
+    if (wantContext) {
+      const projected = engine.retrieveContextViewSync(queryText, {
+        hops,
+        topK,
+        minWeight,
+        bidirectional: args.flags.has('--bidirectional'),
+        sessionId: args.values.get('--session')?.[0],
+        maxTokens,
+        brief: args.flags.has('--brief'),
+        lineRefs: !args.flags.has('--no-lines'),
+      });
+      if (args.flags.has('--json')) {
+        io.out(JSON.stringify(projected, null, 2) + '\n');
+        return 0;
+      }
+      if (!projected.sections.length) {
+        io.err(`[smd] No related sections matched "${queryText}" (min-weight ${minWeight}, hops ${hops}).`);
+        return 1;
+      }
+      io.out(projected.text);
+      io.err(`[smd] adaptive graph context: ${projected.sections.length} section(s) · ≈${projected.tokens} tokens`);
+      return 0;
+    }
+
     const results = engine.retrieveContextSync(queryText, {
       hops,
       topK,
@@ -159,33 +190,53 @@ export function runGraphQuery(queryText: string | undefined, args: Args, io: Gra
 }
 
 export function runGraphFeedback(args: Args, io: GraphCommandIo = defaultIo): number {
-  const edgeId = args.values.get('--edge')?.[0]?.trim();
+  const rawEdges = (args.values.get('--edge') ?? [])
+    .flatMap((e) => e.split(','))
+    .map((e) => e.trim())
+    .filter(Boolean);
   const rawSignal = args.values.get('--signal')?.[0]?.trim();
-  if (!edgeId || !rawSignal) {
-    io.err('Usage: smd feedback --edge <edge_id> --signal <+1|-1> [--session <id>] [--json]');
+  if (!rawEdges.length || !rawSignal) {
+    io.err('Usage: smd feedback --edge <edge_id[,edge_id...]> --signal <accepted|edited|rejected|+1|-1> [--session <id>] [--json]');
     return 1;
   }
-  const signal = parseFloatInRange(rawSignal, '--signal', 0, -1, 1);
-  if (typeof signal === 'string') { io.err(signal); return 1; }
-  if (signal === 0) { io.err('--signal must be non-zero in [-1.0, +1.0].'); return 1; }
+  const signal = parseFeedbackSignal(rawSignal);
+  if (signal === undefined) {
+    io.err(`--signal expects accepted, edited, rejected, ignored, or a non-zero number in [-1.0, +1.0] (got "${rawSignal}").`);
+    return 1;
+  }
 
   const startDir = args.values.get('--dir')?.[0] ?? process.cwd();
   const resolved = resolveWorkspaceOrFail(startDir, false);
   if (typeof resolved === 'string') { io.err(resolved); return 1; }
 
-  const sessionId = args.values.get('--session')?.[0] || `cli-${Date.now()}`;
+  const explicitSession = args.values.get('--session')?.[0]?.trim();
+  const sessionId = explicitSession || `cli-${Date.now()}`;
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
-    const events = engine.recordFeedbackSync(sessionId, [{ edgeId, signal }]);
-    if (!events.length) {
-      io.err(`Edge "${edgeId}" not found in ${resolved.dbPath}.`);
+    const signals = rawEdges.map((edgeId) => ({ edgeId, signal }));
+    const outcome = explicitSession
+      ? engine.recordSessionFeedbackSync(sessionId, signals)
+      : { explicit: engine.recordFeedbackSync(sessionId, signals), implicitDecay: [] };
+
+    if (!outcome.explicit.length) {
+      io.err(`Edge "${rawEdges.join(',')}" not found in ${resolved.dbPath}.`);
       return 1;
     }
-    const ev = events[0]!;
     if (args.flags.has('--json')) {
-      io.out(JSON.stringify(ev, null, 2) + '\n');
+      io.out(
+        JSON.stringify(
+          rawEdges.length === 1 && !outcome.implicitDecay.length ? outcome.explicit[0] : outcome,
+          null,
+          2,
+        ) + '\n',
+      );
     } else {
-      io.out(`Updated edge ${ev.edgeId} (${ev.sourceId} -> ${ev.targetId}): ${ev.previousWeight.toFixed(4)} -> ${ev.newWeight.toFixed(4)} (signal ${ev.signal >= 0 ? '+' : ''}${ev.signal}).\n`);
+      for (const ev of outcome.explicit) {
+        io.out(`Updated edge ${ev.edgeId} (${ev.sourceId} -> ${ev.targetId}): ${ev.previousWeight.toFixed(4)} -> ${ev.newWeight.toFixed(4)} (signal ${ev.signal >= 0 ? '+' : ''}${ev.signal}).\n`);
+      }
+      if (outcome.implicitDecay.length) {
+        io.out(`Implicit ignore-streak decay applied to ${outcome.implicitDecay.length} untouched session candidate edge(s).\n`);
+      }
     }
     return 0;
   } catch (e) {
@@ -238,6 +289,71 @@ export function runGraphInspect(targetFile: string | undefined, args: Args, io: 
   } catch (e) {
     io.err((e as Error).message);
     return 1;
+  } finally {
+    engine.close();
+  }
+}
+
+/**
+ * When `.semantic-md/graph.db` exists for `filePath`, returns a compact ranked cross-document neighbor block
+ * (`SEMANTIC`, `SHARES_CONCEPT`, and learned `REFERENCES` links) to enrich `smd read --follow` and MCP `read`.
+ * Returns `''` whenever `.semantic-md/graph.db` is absent or holds no cross-file neighbors.
+ */
+export function adaptiveFollowAppendix(
+  filePath: string,
+  selectedSections?: readonly string[],
+  options: {
+    hops?: number;
+    topK?: number;
+    bidirectional?: boolean;
+    rootLimit?: string;
+    allowFile?: (absPath: string) => boolean;
+  } = {},
+): string {
+  if (!isSqliteAvailable()) return '';
+  const absFile = path.resolve(filePath);
+  const root = options.rootLimit
+    ? (fs.existsSync(resolveGraphDbPath(options.rootLimit)) ? path.resolve(options.rootLimit) : null)
+    : discoverGraphWorkspaceRoot(absFile, { initIfMissing: false });
+  if (!root || !fs.existsSync(resolveGraphDbPath(root))) return '';
+
+  const relDoc = normalizePath(path.relative(root, absFile));
+  if (!relDoc || relDoc.startsWith('..')) return '';
+
+  const engine = new AdaptiveGraphEngine(root);
+  try {
+    const seeds: string[] = [];
+    if (selectedSections?.length) {
+      for (const sec of selectedSections) {
+        const slug = sec.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+        if (slug) seeds.push(`${relDoc}#${slug}`);
+      }
+    }
+    seeds.push(relDoc);
+
+    const neighbors = engine
+      .retrieveContextSync(seeds, {
+        hops: options.hops ?? 2,
+        topK: options.topK ?? 6,
+        minWeight: 0.30,
+        bidirectional: options.bidirectional ?? true,
+        includeSeeds: false,
+      })
+      .filter((n) => {
+        if (n.filePath === relDoc) return false;
+        if (!options.allowFile) return true;
+        return options.allowFile(path.resolve(root, n.filePath));
+      });
+
+    if (!neighbors.length) return '';
+    const lines = neighbors.slice(0, 5).map((n) => {
+      const edges = n.traversedEdgeIds.length ? ` [edges: ${n.traversedEdgeIds.join(',')}]` : '';
+      const readHint = n.sectionSlug ? ` — smd agent ${n.filePath} --section "${n.headingTitle}"` : ` — smd read ${n.filePath}`;
+      return `- ${n.nodeId} (L${n.startLine}-L${n.endLine}, score ${n.relevanceScore.toFixed(3)}, hop ${n.depth})${edges}${readHint}`;
+    });
+    return `\nAdaptive semantic graph neighbors (.semantic-md/graph.db):\n${lines.join('\n')}\n`;
+  } catch {
+    return '';
   } finally {
     engine.close();
   }

@@ -21,7 +21,7 @@ export { JSONRPC_ERRORS };
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 export interface JsonSchemaProperty {
-  type: 'string' | 'boolean' | 'array' | 'integer';
+  type: 'string' | 'boolean' | 'array' | 'integer' | 'number';
   description?: string;
   /** Allowed values of a string. */
   enum?: readonly string[];
@@ -193,6 +193,11 @@ export function checkArguments(schema: ToolInputSchema, args: Record<string, unk
 
 function checkValue(property: JsonSchemaProperty, value: unknown): string | undefined {
   if (property.type === 'integer') return checkInteger(property, value);
+  if (property.type === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 'must be a number.';
+    if (property.minimum !== undefined && value < property.minimum) return `must be at least ${property.minimum}.`;
+    return undefined;
+  }
   if (property.type !== 'array') {
     if (typeof value !== property.type) return `must be a ${property.type}.`;
     if (property.enum && !property.enum.includes(value as string)) return `must be one of: ${property.enum.join(', ')}.`;
