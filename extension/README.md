@@ -1,52 +1,52 @@
 # Semantic Markdown (.smd) for VS Code
 
-> **Formerly Styled Markdown** (`bislink360.styled-markdown`). Same format, settings and commands under a new name. If the old extension is still installed, uninstall it: the two can't run side by side. [What changed](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#moving-from-styled-markdown)
+> **Formerly Styled Markdown** (`bislink360.styled-markdown`). Same format, settings and commands under a new name. [Moving from Styled Markdown](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#moving-from-styled-markdown)
 
-**One document format for developers, product managers and AI agents.** Semantic Markdown is Markdown plus callouts, colors, diagrams, decisions, risks, API blocks, KPIs and audience-aware content, with a live preview, validation, and token-efficient views for AI agents.
+**One document format for developers, product managers and AI agents.** Semantic Markdown is Markdown plus callouts, requirements, constraints, acceptance criteria, evidence, decisions, alternatives, risks, schemas, milestones, release gates, incidents, API blocks, KPI sparklines, and audience-aware content — with a live **`Preview | Graph`** explorer, real-time validation, and token-efficient views for AI agents.
 
-Every `.md` file is already valid `.smd`, so you can rename a file and start adding structure.
+Every `.md` file is already valid `.smd`, so you can rename a file and start adding structure. All documents are read under **Spec v2** (`smd: 2`). Needs VS Code 1.97 or newer.
 
 ![Semantic Markdown preview](https://raw.githubusercontent.com/bislink360/semantic-markdown/main/docs/images/01-overview.png)
 
-**New in 2.0:** spec v2 (`smd: 2`, which new documents get) shows text as written and reads a few things more strictly; existing documents keep the v1 rules until you run **Migrate to Spec v2** (or **Preview Migration to Spec v2** first). VS Code's built-in `.md` preview applies `.smd` syntax only to `.md` files that opt in with an `smd:` front matter key (`smd.markdownPreview.enabled`). Needs VS Code 1.97 or newer. [What changed](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#upgrading-to-20).
-
 ## Highlights
 
-- **Live preview** (`Ctrl+K V`): themed to match VS Code, scroll sync, double-click to jump to source, clickable tasks, Mermaid diagrams, KaTeX math, tabs and columns. Edits keep your scroll position, diagrams, selected tabs and open collapsibles.
-- **Block Editor (Preview):** open a `.smd` file with **Open With… → Semantic Markdown Block Editor (Preview)** to see it as the preview renders it and edit one block's source at a time, in place: insert blocks from templates (`Ctrl+/`), move them (`Alt+↑` `Alt+↓`, or drag them), set a container's title and attributes or the front matter in a form, change a badge, status, due date or styled span in a small inline form, edit tables cell by cell in a grid, tick tasks, apply quick fixes from a block's problems (`Ctrl+.`) and paste or drop images. Only the lines of the block you edit change; save, undo (`Ctrl+Z` in a text box undoes your typing, elsewhere the document) and diffs work as in the text editor. Its UI may change in minor releases. [More](https://github.com/bislink360/semantic-markdown#block-editor-preview).
-- **Project blocks:** `:::decision`, `:::risk`, `:::timeline`, KPI tiles (`:metric`), priorities, and due dates that turn red when overdue. Tasks carry owners.
-- **SMD Tasks view** in the Explorer: open tasks from every `.smd` file in the workspace, grouped by owner, due date (Overdue, Today, This week, Later) or document, overdue first, then by priority. Tick a checkbox to check the task off in its file, click a task to open it, and see the overdue count as a badge.
-- **Document status workflow:** the status bar shows the front matter `status` of the active document (or **No status**, or a warning for an unknown value). Click it to pick the next step, `draft` → `review` → `approved`, or `deprecated` / `archived`: only the `status:` value changes (quotes and comments kept), `updated:` is set to today, and Undo takes it back.
-- **Developer blocks:** `:::api` endpoint cards, code line highlights `{2,5-7}`, and live source embeds `file="…" lines="…"` so docs never drift from code. `:::include{file="shared/terms.smd" section="Pricing"}` includes text shared by several documents.
-- **GitHub alerts** (`> [!NOTE]`, `> [!WARNING]`…) render as callouts, so README-style documents look the same in the preview and on GitHub.
-- **Refactorings** (`Ctrl+.`): wrap the selection in a callout, card, `:::details`, `:::agent` or `:::human` block; change a callout's type; turn a `> **Warning:**` or `> [!WARNING]` blockquote into a `:::warning` callout.
-- **Validation with quick fixes** as you type (`:::warnign` → `:::warning`, `flowchat` → `flowchart`, `blu` → `blue`), including Mermaid syntax errors on the exact line before the diagram renders. Turn rules off or change their severity in `smd.config.json` / `.smdrc`, which get completion from a schema, or silence one line with `<!-- smd-disable-next-line rule/code -->`.
-- **Formatter:** Format Document (`Shift+Alt+F`) and `"editor.formatOnSave"` tidy container fences, attribute lists, table columns and blank lines, with the same rules as `smd fmt` in CI.
-- **IntelliSense:** completion for blocks, directives, attributes and allowed values, and for paths and `#anchors` in links, `related:` entries, `file="…"` embeds and `:::include` files, and front matter names after `{{`; hover docs and `{{variable}}` values; color picker; go to definition for anchors, linked files and reference links; find references and rename for headings, which updates every link to them across the workspace; `Ctrl+T` search across every heading, decision, risk and API endpoint in the workspace; hover previews of linked sections, documents and embedded code, and definitions of glossary terms; outline; folding; 41 snippets.
-- **Agent view:** 🤖 shows exactly what an AI agent reads, with styling, layout and human-only sections stripped and meaning kept (5–37% fewer tokens for a whole example document, about 80% when an agent reads only the section it needs from a long one; see [token costs](https://github.com/bislink360/semantic-markdown/blob/main/docs/reports/tokens.md)). Copy the whole view or selected sections to any chat tool. A status-bar token counter shows the size.
-- **Export** to standalone HTML, PDF, GitHub Markdown, Confluence (storage format), Notion (JSON) or Word (.docx, for Word, LibreOffice or Google Docs), and convert `.md` → `.smd`.
-- **Spec v2 migration:** **Preview Migration to Spec v2** shows what moving a document to `smd: 2` changes so it keeps its meaning; **Migrate to Spec v2** applies it as one edit that Undo reverts.
+- **Live Preview & Interactive Semantic Graph (`Preview | Graph`):** press `Ctrl+K V` to open the live preview side-by-side — themed to match VS Code, with scroll sync, double-click to jump to source, clickable tasks, Mermaid diagrams, KaTeX math, tabs, columns, a collapsible **Preview Lens & Triage Filter** bar (`All`, `Open work`, `Risks & blockers`, `Decisions`, `Requirements`), hover/focus **`:ref[id]` preview cards**, and automatic **incoming backlinks footers**. Switch to the **`Graph`** tab at the top of the preview (or click the hierarchy icon in the editor title bar for **Open Semantic Graph to the Side**) to explore the interactive SVG semantic graph with edge-family toggles (`Hierarchy`, `Flow`, `Semantic & Deps`, `Refs & Files`), scope filters, node search, `50%`–`200%` zoom, a 1-hop neighbor inspector, and click-to-reveal editor line sync.
+- **Adaptive SQLite Knowledge Graph sync (`.semantic-md/graph.db`):** when a workspace has an initialized `.semantic-md/graph.db` (`smd graph index`), saving or deleting `.smd`/`.md` files in VS Code automatically updates mutated section subtrees via the single-transaction `WriteCoordinator` while preserving learned edge weights, and the Graph view hydrates live adaptive weights onto its edges.
+- **Computed governance & visual blocks:** `:::doc-health` (open tasks, questions, unvalidated assumptions, risks, and reviews), `:::trace-matrix` (requirement → acceptance → evidence coverage table), and `:::dependency-graph` (inline SVG DAG with cycle detection and zero external chart libraries).
+- **Requirements, decisions, architecture & operations blocks:** `:::requirement`, `:::constraint`, `:::acceptance` (with Given/When/Then step badges), `:::assumption`, `:::evidence` (with `rev=` revision hashes), `:::non-goals`, `:::example{kind=do|dont}` (paired side-by-side), `:::limitation`, `:::deprecated`, `:::decision` (`supersedes=`, `applies-to=`), `::::alternatives` / `:::option` (Cards/Table switcher), `::::compare` / `:::before` / `:::after` (Split/Toggle switcher), `:::metrics` KPI grids with `:metric{target=… series="…"}` sparklines, `:::schema` (with one-click **Copy JSON** skeleton), `:::milestone`, `:::gate` (live readiness counter), and `:::incident` (severity + timeline bar).
+- **Inline review lifecycle & Block Editor (`smd.blockEditor`):** `:::question` (`open` / `answered` / `incorporated` / `withdrawn`), `:::comment`, and `:::suggestion` blocks track their target block's content revision (`rev=`) and flag stale items automatically. Open a file with **Open With… → Semantic Markdown Block Editor (Preview)** to edit blocks in place (`Ctrl+/` templates, `Alt+↑`/`Alt+↓` or drag reorder, cell-by-cell table grid, image paste/drop) and apply one-click **Accept / Reject / Resolve / Rebase** actions on review blocks (recorded under `smd.review.author`).
+- **SMD Tasks view** in the Explorer: open tasks from every `.smd` file in the workspace (including `{#id}` and `:depends[…]` blockers), grouped by owner, due date (Overdue, Today, This week, Later) or document, overdue first, then by priority. Tick a checkbox to check the task off in its file, click a task to open it, and see the overdue count as a badge.
+- **Document status workflow:** the status bar shows the front-matter `status` of the active document. Click it to advance `draft` → `review` → `approved` (or `deprecated` / `archived`), optionally stamping `updated:` to today (`smd.status.updateDate`).
+- **Developer blocks & Spec v2 directives:** `:::api` endpoint cards, code line highlights `{2,5-7}`, live source embeds `file="…" lines="…"`, `:::include{file="…" section="…"}`, GitHub alerts (`> [!NOTE]`, `> [!CAUTION]` with quick fixes to `:::danger`/`:::warning`), and inline directives (`:badge`, `:status`, `:priority`, `:due`, `:depends`, `:progress{basis=…}`, `:metric`, `:sparkline`, `:file`, `:http`, `:flag`, `:role`, `:kbd`, `:since`, `:mention`, `:ref`).
+- **Validation, quick fixes & formatter:** real-time diagnostics with stable rule codes (`Ctrl+.` quick fixes for typos, missing IDs, and cautions), Mermaid syntax checking on the exact line before rendering, workspace-confined link checks, `smd.config.json` / `.smdrc` schema completion, `<!-- smd-disable-next-line … -->` suppressions, and `Shift+Alt+F` formatting identical to `smd fmt`.
+- **Workspace-wide IntelliSense & `#id` refactoring:** completion for all containers, directives, attributes, paths, `#anchors`, `views:`, and `{{variables}}`; hover previews for `:ref[id]`, glossary terms, linked sections, and embedded files; Go to Definition, Find References, and **Workspace Rename (`F2`)** for both headings and `{#id}` blocks (updating `verifies=`, `depends-on=`, `applies-to=`, `:ref[…]`, `:depends[…]`, `views:`, `rev=ID@…`, and cross-file `spec.smd#R1` links); and `Ctrl+T` workspace symbol search across headings, requirements, decisions, risks, APIs, alternatives, options, schemas, milestones, gates, and incidents.
+- **Agent view & omission inspector:** 🤖 shows the exact token-efficient projection an AI agent receives (`{agent=skip}` and `:::human` strictly excluded), a status-bar token counter, clipboard helpers, and **What the Agent View Leaves Out…** to inspect and jump to every omitted or condensed range.
+- **Safe, portable exports:** standalone HTML and PDF exports run under a strict Content Security Policy (`smd.export.contentPolicy`) with optional offline PDF isolation (`smd.export.pdfOffline`), alongside GitHub Markdown, Confluence (storage format), Notion (JSON), Word (`.docx`), and `.md` → `.smd` conversion.
 
-![Project management blocks](https://raw.githubusercontent.com/bislink360/semantic-markdown/main/docs/images/02-project-management.png)
+![Interactive Semantic Graph Explorer](https://raw.githubusercontent.com/bislink360/semantic-markdown/release/v8.0.0/docs/images/07-semantic-graph.png)
+
+![Computed governance, traceability, and inline dependency graph](https://raw.githubusercontent.com/bislink360/semantic-markdown/release/v8.0.0/docs/images/06-rich-preview.png)
 
 ## Commands
 
-| Command | Default key |
+| Command | Default key / UI |
 |---|---|
-| Semantic Markdown: Open Preview to the Side | `Ctrl+K V` |
+| Semantic Markdown: Open Preview to the Side (`Preview \| Graph`) | `Ctrl+K V` · preview icon in title bar |
 | Semantic Markdown: Open Preview | `Ctrl+Shift+V` |
+| Semantic Markdown: Open Semantic Graph to the Side | Hierarchy icon in title bar |
+| Semantic Markdown: Open Semantic Graph | Command Palette |
 | Semantic Markdown: Open Block Editor / Reopen in Text Editor | **Open With…** · ⋯ in the title bar |
 | Semantic Markdown: Show Agent View / Show Brief Agent View | 🤖 in the title bar |
-| Semantic Markdown: Copy Agent View / Copy Sections for an Agent… | — |
-| Semantic Markdown: Export to HTML / Export to Plain Markdown (.md) | — |
-| Semantic Markdown: Export to Confluence (Storage Format) / Export to Notion (JSON) | — |
-| Semantic Markdown: Export to Word (.docx) (built in; uses [Pandoc](https://pandoc.org/installing.html) when installed) | — |
-| Semantic Markdown: Export to PDF (prints with an installed Chrome, Edge, Chromium or Brave) | — |
-| Semantic Markdown: Convert Markdown File to .smd | Explorer context menu |
-| Semantic Markdown: Validate All .smd Files in Workspace | — |
-| Semantic Markdown: Preview Migration to Spec v2 / Migrate to Spec v2 | — |
-| Semantic Markdown: Set Up Spell Checking (cSpell) | — |
-| Semantic Markdown: Set Document Status… | Click the status in the status bar |
+| Semantic Markdown: What the Agent View Leaves Out… | Command Palette |
+| Semantic Markdown: Copy Agent View / Copy Sections for an Agent… | Editor context menu |
+| Semantic Markdown: Export to HTML / Export to Plain Markdown (.md) | Editor context menu |
+| Semantic Markdown: Export to Confluence (Storage Format) / Export to Notion (JSON) | Editor context menu |
+| Semantic Markdown: Export to Word (.docx) (built in; uses [Pandoc](https://pandoc.org/installing.html) when installed) | Editor context menu |
+| Semantic Markdown: Export to PDF (prints with Chrome, Edge, Chromium or Brave) | Editor context menu |
+| Semantic Markdown: Convert Markdown File to .smd | Explorer context menu on `.md` |
+| Semantic Markdown: Validate All .smd Files in Workspace | Command Palette |
+| Semantic Markdown: Set Up Spell Checking (cSpell) | Command Palette |
+| Semantic Markdown: Set Document Status… | Click document status in the status bar |
 | Semantic Markdown: Group Tasks By… / Show Completed Tasks / Hide Completed Tasks / Refresh Tasks | SMD Tasks view title bar |
 
 ## Settings
@@ -58,18 +58,20 @@ Every `.md` file is already valid `.smd`, so you can rename a file and start add
 | `smd.preview.allowHtml` | `true` | Render raw HTML (scripts never run) |
 | `smd.markdownPreview.enabled` | `opt-in` | Which `.md` files get `.smd` syntax in VS Code's built-in Markdown preview: `opt-in` (only those whose front matter has an `smd:` key), `always` or `never` |
 | `smd.validation.enabled` | `true` | Report problems |
-| `smd.validation.checkLinks` | `true` | Warn about relative links, images and `related:` entries that point to missing files or headings |
+| `smd.validation.checkLinks` | `true` | Warn about relative links, images, `:file[…]` and `related:` entries that point to missing files or headings |
 | `smd.validation.mermaid` | `true` | Parse Mermaid diagrams and report syntax errors before they render |
 | `smd.validation.staleAfterDays` | `180` | Flag a document as stale when `updated` is older than this and its status isn't archived or deprecated (`0`: off) |
 | `smd.editor.continueLists` | `true` | Enter continues task lists (unchecked, keeping `@owner`), bullets and numbered lists; Enter on an empty item ends the list |
+| `smd.review.author` | `""` | Your `@handle` for Block Editor review actions (**Accept**, **Reject**, **Resolve**, **Rebase**); prompted once when empty |
 | `smd.images.folder` | `docs/images` | Where pasted and dropped images are saved, relative to the workspace folder |
-| `smd.export.docxEngine` | `auto` | What writes Export to Word (.docx): `auto` (Pandoc when it is set or on the `PATH`, else the built-in writer), `builtin` or `pandoc` |
-| `smd.export.pandocPath` | `""` | Pandoc for Export to Word (.docx), when it isn't on the `PATH` (user setting; empty: `SMD_PANDOC`, then the `PATH`) |
-| `smd.export.browserPath` | `""` | The browser that prints Export to PDF (user setting; empty: `SMD_BROWSER`, then Playwright or Puppeteer in the workspace, then an installed Chrome, Edge, Chromium or Brave) |
+| `smd.export.docxEngine` | `auto` | What writes Export to Word (.docx): `auto` (Pandoc when set or on `PATH`, else built-in writer), `builtin` or `pandoc` |
+| `smd.export.pandocPath` | `""` | Pandoc path for Export to Word (.docx) when not on `PATH` (machine setting; empty checks `SMD_PANDOC`, then `PATH`) |
+| `smd.export.browserPath` | `""` | Browser executable for Export to PDF (machine setting; empty checks `SMD_BROWSER`, Playwright/Puppeteer, then Chrome/Edge/Chromium/Brave) |
 | `smd.export.pdfFormat` | `A4` | Paper size for Export to PDF: `A4` or `Letter` |
 | `smd.export.pdfLandscape` | `false` | Export to PDF in landscape |
-| `smd.export.contentPolicy` | `true` | Write Export to HTML pages under a content security policy, so the document's scripts, event attributes, frames and plug-ins do nothing. Turn it off only for documents whose embeds or scripts you trust |
-| `smd.status.updateDate` | `true` | Set Document Status also sets the front matter `updated` date to today, when the document has that key |
+| `smd.export.pdfOffline` | `false` | Block outbound `http`/`https` requests while printing Export to PDF (local `file:` loads are always confined to document/workspace folders) |
+| `smd.export.contentPolicy` | `true` | Write Export to HTML pages under a strict Content Security Policy so document scripts, event attributes, frames and plug-ins are inert (PDF export always enforces CSP) |
+| `smd.status.updateDate` | `true` | Set Document Status also updates the front-matter `updated` date to today when present |
 
 ## Syntax at a glance
 
@@ -81,18 +83,22 @@ summary: Let users save a search and get notified about new results.
 status: review
 ---
 
-:::warning Breaking change
-The `filters` parameter is now required.
+:::doc-health Document Health
 :::
 
-- [ ] Idempotent order creation :priority[P0] @api-team :due[2026-10-03]
+:::requirement{#R1 priority=P0 status=accepted owner=@api-team} Filter validation
+The `filters` parameter is required on `GET /v1/search`.
+:::
 
-:::decision{status=accepted date=2026-09-08 owner=@maya} Accordion layout on mobile
+- [ ] Idempotent subscription creation {#T1} :priority[P0] @api-team :due[2026-10-03] :depends[R1]
+
+:::decision{#D1 status=accepted date=2026-09-08 owner=@maya applies-to=R1} Accordion layout on mobile
 :::
 
 ```mermaid
 flowchart LR
-  A --> B
+  accTitle: Saved search flow
+  A[Search] --> B[Save] --> C[Notify]
 ```
 
 ## Background {agent=skip}
@@ -105,8 +111,9 @@ Constraints for AI agents working on this document.
 ## Learn more
 
 - [Feature guide](https://github.com/bislink360/semantic-markdown/blob/main/docs/reference/features.md)
+- [Adaptive Semantic Graph RFC](https://github.com/bislink360/semantic-markdown/blob/release/v8.0.0/docs/rfcs/adaptive-semantic-graph.smd)
 - [Installation guide](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/install.md)
 - [Agent skills for Claude and other agents](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/agent-setup.md)
 - [Specification](https://github.com/bislink360/semantic-markdown/blob/main/docs/reference/spec.md)
 
-Author: **Roshan Alwis** · License: Apache 2.0
+Author: **Roshan Alwis** · License: Apache-2.0
