@@ -9,6 +9,7 @@ import {
 } from '../../playground/src/codec';
 import { indent, lineNumbers, offsetOf, outdent } from '../../playground/src/editor';
 import { changedRange } from '../src/core/sourceEdit';
+import { renderSemanticGraphView } from '../src/core/graphVisualizer';
 import { CSP_PLACEHOLDER, appCsp } from '../../playground/src/csp.mjs';
 import {
   PREVIEW_SANDBOX, needsRebuild, previewDocument, previewTheme, updateMessage, type FrameAssets,
@@ -348,7 +349,7 @@ test('index.html gets the CSP and carries the preview sandbox, with no inline sc
   assert.equal(meta?.[1], (await assets()).csp);
   assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'), 'the policy comes before any script');
   const frames = html.match(/<iframe\b[^>]*>/g) ?? [];
-  assert.deepEqual(frames.map((f) => /id="([^"]+)"/.exec(f)?.[1]), ['preview', 'compare-smd', 'compare-md']);
+  assert.deepEqual(frames.map((f) => /id="([^"]+)"/.exec(f)?.[1]), ['preview', 'graph', 'compare-smd', 'compare-md']);
   for (const f of frames) assert.ok(f.includes(` sandbox="${PREVIEW_SANDBOX}"`), f);
   const scripts = html.match(/<script\b[^>]*>/g) ?? [];
   assert.ok(scripts.length > 0);
@@ -518,4 +519,54 @@ test('the whole core library bundles for the browser without Node built-ins', as
   });
   assert.doesNotMatch(code, NODE_ONLY);
   assert.doesNotMatch(code, /\bprocess\.(?:cwd|env|exit)\b/);
+});
+
+test('Graph tab: renders multi-scope SVG hierarchy, typed semantic edges, external files, weights, and escapes untrusted titles', () => {
+  const sample = [
+    '---',
+    'smd: 2',
+    'title: <script>alert(1)</script> Graph Spec',
+    'related: [other-spec.smd]',
+    '---',
+    '',
+    '## Architecture {#arch}',
+    '',
+    ':::requirement{#R1 priority=P0 status=accepted} Persist SQLite WAL',
+    ':::',
+    '',
+    ':::requirement{#R2 priority=P1 status=accepted depends-on=R1} Traverse weighted edges',
+    'See :ref[R1] and [other](design.smd#storage).',
+    ':::',
+    '',
+    ':::acceptance{#AC1 verifies=R1,R2}',
+    'Given WAL When queried Then < 25ms',
+    ':::',
+    '',
+    '## Roadmap {#roadmap}',
+    '',
+    ':::milestone{#M1 status=in-progress} Phase 1',
+    '- [ ] Ship graph :depends[R2] {#T1}',
+    ':::',
+  ].join('\n');
+
+  const panes = renderPanes(sample, { today: TODAY });
+  assert.ok(panes.graph.nodes >= 8, `expected >= 8 nodes, got ${panes.graph.nodes}`);
+  assert.ok(panes.graph.edges >= 8, `expected >= 8 edges, got ${panes.graph.edges}`);
+  assert.equal(panes.graph.mermaid, false, 'pure inline SVG requires no Mermaid bundle');
+  assert.match(panes.graph.html, /^<section class="smd-gview"/);
+  assert.match(panes.graph.html, /<svg class="smd-gview-svg"/);
+  assert.doesNotMatch(panes.graph.html, /<script>/, 'untrusted front matter title is escaped');
+  assert.match(panes.graph.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; Graph Spec/);
+  assert.match(panes.graph.html, /data-edge-type="PARENT_OF"/);
+  assert.match(panes.graph.html, /data-edge-type="NEXT_SECTION"/);
+  assert.match(panes.graph.html, /data-edge-type="depends-on"/);
+  assert.match(panes.graph.html, /data-edge-type="verifies"/);
+  assert.match(panes.graph.html, /data-node-category="external"/);
+
+  // Adaptive edge weight overrides clamp cleanly to [0.05, 1.00]
+  const r1Node = renderSemanticGraphView(sample, { today: TODAY }).model.nodes.find((n) => n.displayId === 'R1')!;
+  const r2Node = renderSemanticGraphView(sample, { today: TODAY }).model.nodes.find((n) => n.displayId === 'R2')!;
+  const weights = new Map<string, number>([[`${r2Node.key}\0${r1Node.key}\0depends-on`, 0.97]]);
+  const weighted = renderSemanticGraphView(sample, { today: TODAY, edgeWeights: weights });
+  assert.match(weighted.html, /depends-on \(0\.97\)/);
 });

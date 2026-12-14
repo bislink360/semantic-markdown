@@ -46,12 +46,16 @@ const EXPECTED_STABLE_EXPORTS = [
 ];
 
 const EXPECTED_EXPERIMENTAL_EXPORTS = [
-  'CLOSED_STATES', 'IMPORT_FORMATS', 'NOTION_LIMITS', 'acceptSuggestion', 'addComment', 'addIssueLink',
-  'addSuggestion', 'answerQuestion', 'buildSite', 'checkTaskLine', 'incorporateQuestion', 'issueDraft',
-  'issueKey', 'issueTasks', 'madrToSmd', 'notionRequests', 'parseIssueRefs', 'planIssueSync', 'rebaseItem',
-  'rejectSuggestion', 'reopenItem', 'resolveComment', 'reviewItems', 'smdToConfluence', 'smdToNotion',
-  'specKitTasksToSmd', 'statusChanges', 'statusReport', 'statusReportMarkdown', 'stripIssueRefs',
-  'taskIssueRef', 'withdrawItem', 'withoutReviewBlocks',
+  'CLOSED_STATES', 'DEFAULT_ALPHA', 'DEFAULT_BETA', 'DEFAULT_HOP_DECAY', 'DEFAULT_SEMANTIC_THRESHOLD', 'EMBEDDING_DIM',
+  'IMPLICIT_IGNORE_SIGNAL', 'IMPORT_FORMATS', 'NOTION_LIMITS', 'STRUCTURAL_BASE_WEIGHT', 'WEIGHT_MAX', 'WEIGHT_MIN',
+  'acceptSuggestion', 'addComment', 'addIssueLink', 'addSuggestion', 'answerQuestion', 'buildAllCrossDocumentEdges',
+  'buildSemanticGraphModel', 'buildSite', 'checkTaskLine', 'computeEdgeId', 'computeNodeId', 'computePairwiseCrossDocEdges',
+  'computeSectionEmbedding', 'computeUpdatedEdgeWeight', 'cosineSimilarity', 'deserializeEmbedding', 'incorporateQuestion',
+  'issueDraft', 'issueKey', 'issueTasks', 'madrToSmd', 'notionRequests', 'parseAdaptiveDocument', 'parseIssueRefs',
+  'planIssueSync', 'rebaseItem', 'rejectSuggestion', 'renderSemanticGraphView', 'reopenItem', 'resolveComment',
+  'resolveExplicitReferenceEdges', 'reviewItems', 'roundWeight', 'serializeEmbedding', 'smdToConfluence', 'smdToNotion',
+  'specKitTasksToSmd', 'statusChanges', 'statusReport', 'statusReportMarkdown', 'stripIssueRefs', 'taskIssueRef',
+  'tokenizeForEmbedding', 'withdrawItem', 'withoutReviewBlocks',
 ];
 
 test('r-09: stable (.) and ./experimental source entries match their API snapshots with zero overlap', () => {

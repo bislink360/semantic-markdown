@@ -17,7 +17,11 @@ export class PreviewFrame {
   private previewPort: MessagePort | undefined;
   private latest: { preview: PreviewPane; pref: ThemeSetting } | undefined;
 
-  constructor(private readonly frame: HTMLIFrameElement, private readonly assets: FrameAssets) {
+  constructor(
+    private readonly frame: HTMLIFrameElement,
+    private readonly assets: FrameAssets,
+    private readonly onRevealLine?: (line: number) => void,
+  ) {
     frame.addEventListener('load', () => this.onLoad());
   }
 
@@ -51,6 +55,12 @@ export class PreviewFrame {
   private openPreviewPort(): void {
     const channel = new MessageChannel();
     this.previewPort = channel.port1;
+    this.previewPort.onmessage = (event) => {
+      const data = event.data as { type?: unknown; line?: unknown } | null;
+      if (data?.type === 'revealLine' && typeof data.line === 'number' && Number.isFinite(data.line) && data.line >= 0) {
+        this.onRevealLine?.(Math.floor(data.line));
+      }
+    };
     // The frame has an opaque origin, so '*' is the only target origin that reaches it; the message holds no content.
     this.frame.contentWindow?.postMessage({ type: 'smd-port' }, '*', [channel.port2]); // NOSONAR(typescript:S2819): see above
   }

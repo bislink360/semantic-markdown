@@ -66,4 +66,12 @@ function onMessage(event: MessageEvent): void {
   };
 }
 
-if (typeof window !== 'undefined') window.addEventListener('message', onMessage);
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', onMessage);
+  window.addEventListener('smd-reveal-line', (event) => {
+    const line = (event as CustomEvent<{ line?: unknown }>).detail?.line;
+    if (port && typeof line === 'number' && Number.isFinite(line) && line >= 0) {
+      port.postMessage({ type: 'revealLine', line: Math.floor(line) });
+    }
+  });
+}

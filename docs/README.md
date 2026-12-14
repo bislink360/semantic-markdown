@@ -49,6 +49,7 @@ Design proposals and the decisions taken on them.
 | [rfcs/research-contract.smd](rfcs/research-contract.smd) | Accepted; research gate G0 |
 | [rfcs/semantic-tags.smd](rfcs/semantic-tags.smd) | In review; decisions D1–D6 accepted 2026-11-07, block id groundwork built |
 | [rfcs/preview-ux-tags.smd](rfcs/preview-ux-tags.smd) | Rich semantic tags and preview UX plan (Phases 0–6) |
+| [rfcs/adaptive-semantic-graph.smd](rfcs/adaptive-semantic-graph.smd) | Ready for implementation; PRD and architecture for the SQLite WAL adaptive semantic graph layer (Phases 1–4) |
 
 ## Requirements
 

@@ -40,6 +40,7 @@ const layout = byId<HTMLElement>('layout');
 const agentOut = byId<HTMLPreElement>('agent');
 const agentMeta = byId<HTMLParagraphElement>('agent-meta');
 const agentCount = byId<HTMLSpanElement>('agent-tokens');
+const graphCount = byId<HTMLSpanElement>('graph-count');
 const diagnosticsList = byId<HTMLUListElement>('diagnostics');
 const diagnosticsCount = byId<HTMLSpanElement>('diagnostics-count');
 const markdownOut = byId<HTMLPreElement>('markdown');
@@ -52,11 +53,20 @@ const compareNoteOut = byId<HTMLParagraphElement>('compare-note');
 let mode: CompareMode = compareMode(readStored(COMPARE_KEY));
 let renderer: MarkdownRenderer = markdownRenderer(readStored(RENDERER_KEY));
 
+function revealLine(line: number): void {
+  const text = source.value;
+  const start = offsetOf(text, line, 0);
+  source.focus({ preventScroll: true });
+  source.setSelectionRange(start, start);
+  scrollToLine(line);
+}
+
 /** Each sandboxed frame, the panel it sits in, and which pane it shows. */
 const frames = [
-  { frame: new PreviewFrame(byId<HTMLIFrameElement>('preview'), assets), panel: byId('panel-preview'), pane: (p: Panes) => p.preview },
-  { frame: new PreviewFrame(byId<HTMLIFrameElement>('compare-smd'), assets), panel: byId('panel-compare'), pane: (p: Panes) => p.preview },
-  { frame: new PreviewFrame(byId<HTMLIFrameElement>('compare-md'), assets), panel: byId('panel-compare'), pane: (p: Panes) => p.compare[renderer][mode] },
+  { frame: new PreviewFrame(byId<HTMLIFrameElement>('preview'), assets, revealLine), panel: byId('panel-preview'), pane: (p: Panes) => p.preview },
+  { frame: new PreviewFrame(byId<HTMLIFrameElement>('graph'), assets, revealLine), panel: byId('panel-graph'), pane: (p: Panes) => p.graph },
+  { frame: new PreviewFrame(byId<HTMLIFrameElement>('compare-smd'), assets, revealLine), panel: byId('panel-compare'), pane: (p: Panes) => p.preview },
+  { frame: new PreviewFrame(byId<HTMLIFrameElement>('compare-md'), assets, revealLine), panel: byId('panel-compare'), pane: (p: Panes) => p.compare[renderer][mode] },
 ];
 
 let theme: ThemeSetting = themeSetting(readStored(THEME_KEY));
@@ -150,6 +160,8 @@ function render(): void {
   const panes = renderPanes(text);
   latest = panes;
   showPreviews();
+  graphCount.textContent = `${panes.graph.nodes}·${panes.graph.edges}`;
+  graphCount.title = `${panes.graph.nodes} nodes, ${panes.graph.edges} edges`;
   agentOut.textContent = panes.agent.text;
   agentMeta.textContent = `≈ ${panes.agent.tokens.toLocaleString()} tokens for an agent, from ≈ ${panes.agent.originalTokens.toLocaleString()} in the source.`;
   agentCount.textContent = `≈${panes.agent.tokens.toLocaleString()}`;

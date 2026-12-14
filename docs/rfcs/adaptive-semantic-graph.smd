@@ -1,0 +1,814 @@
+---
+smd: 2
+title: "Adaptive Semantic Markdown Graph Layer"
+summary: "In-process, workspace-scoped adaptive knowledge graph backed by embedded SQLite WAL that preserves section-level and cross-document lineage across concurrent agent sessions and dynamically evolves edge weights from reader feedback."
+status: approved
+owners: ["@roshanmadhushanka"]
+audience: both
+tags: [prd, architecture, graph, sqlite, retrieval, feedback]
+version: "1.0"
+created: 2026-12-12
+updated: 2026-12-12
+theme: auto
+accent: indigo
+toc: true
+related:
+  - ../requirements/tree-and-graph-filtering.smd
+  - feedback-loop.smd
+  - research-contract.smd
+  - ../reference/spec.md
+views:
+  storage-foundation:
+    description: "Focus area (Phase 1): Workspace scoping, SQLite WAL storage schema, AST section parser, and intra-document lineage"
+    sections: [workspace-scoping, multi-scope-modeling, data-model]
+    query: "milestone[id=M1]"
+    mandatory: [D1]
+    optional: [FR-3.1, M2]
+    budget: 4500
+  write-sync-reindex:
+    description: "Focus area (Phase 2): Real-time Write Coordinator observer, incremental AST diffing, shadow crawler, and atomic swap"
+    sections: [write-synchronization, full-reindexing, atomic-reindex-workflow]
+    query: "milestone[id=M2]"
+    mandatory: [D2, RK1]
+    optional: [data-model, M1]
+    budget: 3800
+  traversal-ranking:
+    description: "Focus area (Phase 3): Cross-document semantic seeding, Recursive CTE multi-hop weighted traversal, and latency targets"
+    sections: [multi-scope-modeling, traversal-query]
+    query: "milestone[id=M3]"
+    mandatory: [D1]
+    optional: [edge-weighting-math, M4]
+    budget: 3800
+  feedback-cli-sdk:
+    description: "Focus area (Phase 4): Bounded reinforcement/decay math, feedback_events audit telemetry, CLI commands, and SDK hooks"
+    sections: [adaptive-feedback, edge-weighting-math, cli-and-sdk]
+    query: "milestone[id=M4]"
+    mandatory: [D3, RK2]
+    optional: [G1, RK3]
+    budget: 4800
+  graph-visualization:
+    description: "Focus area (Phase 5): Interactive Graph visualization tab next to SMD Preview in VS Code and Web Playground"
+    sections: [graph-visualization-ui, preview-graph-interface]
+    query: "milestone[id=M5]"
+    mandatory: [D1, D4]
+    optional: [multi-scope-modeling, G1]
+    budget: 3600
+---
+
+## Snapshot {#snapshot}
+
+**Role:** :role[Product Owner & System Architect]{color=indigo} · **Readiness:** :status[Ready for Implementation]{color=green} · **Version:** :badge[v{{version}}]{color=indigo} · **Storage:** :badge[SQLite WAL]{color=teal} · **Workspace DB:** `.semantic-md/graph.db`
+
+:::doc-health Document Health
+:::
+
+:::metrics{columns=4} Target System Benchmarks
+:metric[< 25 ms]{label="2-Hop Query Latency (p95)" trend=down good=down target="10,000 sections"} :metric[5,000 ms]{label="SQLite WAL Busy Timeout" delta="0 SQLITE_BUSY"} :metric[0]{label="External Runtime Daemons" delta="Embedded SQLite"} :metric[0.05–1.00]{label="Bounded Edge Weight Range" target="w0 = 0.85 structural"}
+:::
+
+:::info{collapsible=open} Focused Areas & Agent Task Views
+This specification is organized into five focused implementation areas. Human readers can jump directly by section, and coding agents can load a token-budgeted focus slice with `smd agent docs/rfcs/adaptive-semantic-graph.smd --view <view-name>`:
+
+| Focus Area                            | Human Sections                                                                                             | Agent Task View              | Primary Milestone |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------- |
+| **1. Storage & AST Foundation**       | [Workspace Scoping](#workspace-scoping), [Data Model](#data-model)                                         | `--view storage-foundation`  | :ref[M1]          |
+| **2. Write Sync & Atomic Reindex**    | [Write Synchronization](#write-synchronization), [Atomic Reindex](#atomic-reindex-workflow)                | `--view write-sync-reindex`  | :ref[M2]          |
+| **3. Semantic Seeding & Traversal**   | [Multi-Scope Modeling](#multi-scope-modeling), [Traversal Query](#traversal-query)                         | `--view traversal-ranking`   | :ref[M3]          |
+| **4. Feedback Loop, CLI & SDK**       | [Adaptive Feedback](#adaptive-feedback), [Weighting Math](#edge-weighting-math), [CLI & SDK](#cli-and-sdk) | `--view feedback-cli-sdk`    | :ref[M4]          |
+| **5. Preview & Playground Graph Tab** | [Graph Visualization UI](#graph-visualization-ui), [Graph Tab Interface](#preview-graph-interface)         | `--view graph-visualization` | :ref[M5]          |
+:::
+
+## Executive Summary & Vision {#vision agent=skip}
+
+Modern multi-agent software development and documentation workflows rely heavily on Markdown repositories (specifications, Architecture Decision Records, design docs, and system plans). Standard Retrieval-Augmented Generation (RAG) treats document chunks as isolated, static vectors, losing structural lineage and failing to learn from agent interactions over time.
+
+This project introduces an ==in-process, adaptive knowledge graph layer== backed by an embedded SQLite engine. Scoped per project workspace, this layer maintains structural and semantic relationships within and across Markdown documents, shares state seamlessly across concurrent CLI and IDE agent sessions, and dynamically evolves edge weights based on reader feedback—transforming passive retrieval into a stateful, self-optimizing memory and ranking engine.
+
+::::compare{mode=split} Retrieval Architecture Shift
+:::before{label="Standard Static Vector RAG"}
+- Flattens Markdown files into isolated fixed-window text chunks.
+- Discards `H1`–`H6` heading lineage and sequential document flow.
+- Recomputes context from scratch per session with zero memory of helpful vs. noisy retrievals.
+:::
+
+:::after{label="Adaptive Semantic Markdown Graph"}
+- Preserves addressable section nodes (`path/to/doc.md#section-slug`) with hierarchical and cross-document edges.
+- Shares live state across concurrent CLI/IDE sessions via embedded SQLite WAL (`.semantic-md/graph.db`).
+- Reinforces high-utility paths and decays noisy links from post-retrieval reader telemetry.
+:::
+::::
+
+## User Personas & Actors {#personas agent=skip}
+
+:::::columns
+::::column
+:::card{accent=indigo} 1. Writer Agents
+:role[Producer]{color=indigo}
+
+Autonomous or semi-autonomous agents (and human developers via CLI or IDE) that create, modify, or refactor Markdown files within a repository through write-through hooks.
+:::
+::::
+
+::::column
+:::card{accent=teal} 2. Reader / Retriever Agents
+:role[Consumer]{color=teal}
+
+Agents querying the repository for context, structural lineage, cross-document dependencies, and related specifications to execute downstream tasks and emit utility feedback.
+:::
+::::
+
+::::column
+:::card{accent=amber} 3. Human Developer / Operator
+:role[Operator]{color=amber}
+
+Initializes workspaces, runs CLI inspection commands, triggers forced reindexing when out-of-band Git or manual changes occur, and benefits from higher-precision retrieval across sessions.
+:::
+::::
+:::::
+
+## Functional Requirements {#functional-requirements}
+
+:::trace-matrix Functional Requirements Traceability
+:::
+
+:::dependency-graph Specification Dependency Graph
+:::
+
+### Workspace Scoping & Multi-Session Sharing {#workspace-scoping}
+
+:::requirement{#FR-1.1 priority=P0 status=accepted owner=@roshanmadhushanka} Persist project-level graph database in hidden workspace directory
+The system MUST persist the graph database inside a hidden workspace directory at the project root (`.semantic-md/graph.db`).
+:::
+
+:::requirement{#FR-1.2 priority=P0 status=accepted owner=@roshanmadhushanka depends-on=FR-1.1} Auto-discover and bootstrap workspace root from any subdirectory
+Invoking the CLI or library from any subdirectory within the project MUST traverse upward to locate the workspace root (or initialize one if requested).
+:::
+
+:::requirement{#FR-1.3 priority=P0 status=accepted owner=@roshanmadhushanka depends-on=FR-1.1} Share live graph state across concurrent agent sessions without a daemon
+Multiple concurrent agent sessions operating on the same project MUST read from and write to the shared project graph without requiring a dedicated background daemon or external database server.
+:::
+
+:::acceptance{#AC-1 verifies="FR-1.1,FR-1.2,FR-1.3"}
+Given an initialized project containing `.semantic-md/graph.db`
+When two concurrent CLI or SDK agent sessions run from nested subdirectories
+Then both sessions resolve the same root database and read/write committed graph state without spawning a background server.
+:::
+
+### Real-Time Write Synchronization {#write-synchronization}
+
+:::requirement{#FR-2.1 priority=P0 status=accepted owner=@roshanmadhushanka} Route writer file mutations through a Write Coordinator observer hook
+Writer agents MUST route file mutations through a Write Coordinator / Observer hook.
+:::
+
+:::requirement{#FR-2.2 priority=P0 status=accepted owner=@roshanmadhushanka depends-on="FR-2.1,FR-4.1"} Mutate affected section nodes and edges incrementally in one transaction
+Upon file save or diff application, the Coordinator MUST parse the modified Markdown AST (Abstract Syntax Tree), compute structural and semantic deltas for affected sections, and update corresponding nodes and edges in real time within a single database transaction.
+:::
+
+:::requirement{#FR-2.3 priority=P1 status=accepted owner=@roshanmadhushanka depends-on=FR-2.2} Prune invalidated references while preserving surviving feedback weights
+When a section is edited, unchanged structural links and accumulated feedback weights on surviving edges MUST be preserved, while invalidated references are pruned.
+:::
+
+:::acceptance{#AC-2 verifies="FR-2.1,FR-2.2,FR-2.3"}
+Given a tracked Markdown file with reinforced outgoing edges on section A and an outdated link in section B
+When a Writer Agent edits section B via `coordinator.onFileWrite`
+Then section B's nodes and edges update atomically in one transaction, invalidated edges are pruned, and section A's accumulated `current_weight` values remain intact.
+:::
+
+### Initial & Forced Full Reindexing {#full-reindexing}
+
+:::requirement{#FR-3.1 priority=P0 status=accepted owner=@roshanmadhushanka depends-on=FR-1.1} Bootstrap initial graph by crawling repository
+If no database exists, the system MUST support crawling the repository to build the initial semantic and structural graph.
+:::
+
+:::requirement{#FR-3.2 priority=P1 status=accepted owner=@roshanmadhushanka depends-on=FR-3.1} Support forced clean rebuild via CLI
+Users MUST be able to trigger a clean rebuild via CLI (`smd index --force`) to recover from external Git branch switches or manual edits made outside writer agents.
+:::
+
+:::requirement{#FR-3.3 priority=P0 status=accepted owner=@roshanmadhushanka depends-on=FR-3.2} Swap full-reindex staging tables atomically with zero reader downtime
+Full reindexing MUST populate shadow/staging tables and atomically swap them with live tables upon completion so concurrent reader agents never query an empty or partially indexed graph.
+:::
+
+:::acceptance{#AC-3 verifies="FR-3.1,FR-3.2,FR-3.3"}
+Given active Reader Agents executing traversal queries against `.semantic-md/graph.db`
+When an operator runs `smd index --force`
+Then staging tables populate outside locking read transactions and swap via `BEGIN IMMEDIATE` table renames without returning empty or partial results to concurrent readers.
+:::
+
+### Multi-Scope Graph Modeling {#multi-scope-modeling}
+
+:::requirement{#FR-4.1 priority=P0 status=accepted owner=@roshanmadhushanka} Model document root and H1–H6 headings as distinct addressable nodes
+Markdown documents MUST NOT be flattened. Each heading/section (`H1`–`H6`) and file root MUST be represented as a distinct addressable node scoped by relative file path and section anchor/slug.
+:::
+
+:::requirement{#FR-4.2 priority=P0 status=accepted owner=@roshanmadhushanka depends-on=FR-4.1} Model intra-document hierarchical and sequential lineage
+The graph MUST model hierarchical nesting (`PARENT_OF` / `CHILD_OF`) and sequential flow (`NEXT_SECTION`) within a single document.
+:::
+
+:::requirement{#FR-4.3 priority=P1 status=accepted owner=@roshanmadhushanka depends-on=FR-4.1} Model explicit, concept-sharing, and semantic cross-document edges
+The graph MUST model cross-document edges, including explicit Markdown links (`REFERENCES`), shared entities/tags (`SHARES_CONCEPT`), and high-similarity semantic connections (`SEMANTICALLY_RELATED` / `SEMANTIC`).
+:::
+
+:::acceptance{#AC-4 verifies="FR-4.1,FR-4.2,FR-4.3"}
+Given multi-heading Markdown documents containing internal sections, `[links](other.md#anchor)`, shared tags, and semantically similar sections
+When indexed into `nodes` and `edges`
+Then each file root (`heading_level = 0`) and `H1`–`H6` section exists as a distinct node connected by intra-document lineage and typed cross-document edges.
+:::
+
+### Adaptive Edge Weighting & Feedback Loop {#adaptive-feedback}
+
+:::requirement{#FR-5.1 priority=P1 status=accepted owner=@roshanmadhushanka} Maintain baseline confidence and bounded dynamic weight on every edge
+Every edge MUST carry a normalized, bounded dynamic weight $w \in [w_{\min}, w_{\max}]$ alongside an initial baseline confidence score $w_0$.
+:::
+
+:::requirement{#FR-5.2 priority=P1 status=accepted owner=@roshanmadhushanka depends-on=FR-5.1} Expose post-retrieval explicit and implicit feedback API
+Reader agents MUST be able to emit feedback signals after retrieval (e.g., `useful` / `cited_in_output` vs. `irrelevant` / `ignored`).
+:::
+
+:::requirement{#FR-5.3 priority=P1 status=accepted owner=@roshanmadhushanka depends-on="FR-5.1,FR-5.2"} Reinforce helpful edges and decay noisy or ignored links toward floor
+Positive feedback MUST increment traversed edge weights, while negative feedback or prolonged non-use over retrieval cycles MUST decay weights toward a floor threshold, effectively pruning noisy semantic links from top-K traversals.
+:::
+
+:::acceptance{#AC-5 verifies="FR-5.1,FR-5.2,FR-5.3"}
+Given a traversed semantic edge initialized at baseline weight $w_0$
+When Reader Agents submit positive (`+1.0`), negative (`-1.0`), or repeated ignored (`-0.05`) feedback signals
+Then `current_weight` updates monotonically within $[w_{\min}, w_{\max}]$, `base_weight` stays immutable, and an audit row is appended to `feedback_events`.
+:::
+
+### Interactive Graph Visualization Tab {#graph-visualization-ui}
+
+:::requirement{#FR-6.1 priority=P1 status=accepted owner=@roshanmadhushanka depends-on="FR-4.1,FR-4.2,FR-4.3"} Provide an interactive Graph visualization tab alongside the SMD Preview
+Both the VS Code Extension (`Preview | Graph` tab switcher inside the preview webview plus a dedicated `Open Semantic Graph to the Side` companion panel command) and the Web Playground (`Graph` tab next to `Preview`) MUST provide an interactive visual graph of section hierarchy, semantic blocks, and cross-document references.
+:::
+
+:::requirement{#FR-6.2 priority=P1 status=accepted owner=@roshanmadhushanka depends-on="FR-5.1,FR-6.1"} Render edge weights, scope/family filters, zoom controls, and click-to-navigate inspector
+The Graph tab MUST visually encode edge confidence weights ($w_t$ from `.semantic-md/graph.db` when present, falling back to baseline AST weights $w_0$), support live filtering by edge family (Hierarchy, Flow, Semantic/Dependencies, References/External) and node search, highlight 1-hop neighborhoods on selection, and navigate directly to the corresponding source line or Preview anchor.
+:::
+
+:::acceptance{#AC-6 verifies="FR-6.1,FR-6.2"}
+Given a `.smd` document opened in VS Code Preview or the Web Playground
+When the user switches to the `Graph` tab or invokes `Open Semantic Graph to the Side`
+Then an accessible, CSP-safe inline SVG graph renders document sections, semantic blocks, and weighted edges with interactive filter toggles, zoom controls, a 1-hop node inspector, and click-to-reveal source navigation.
+:::
+
+:::evidence{#E-1 supports="FR-6.1,FR-6.2" method=test result=pass source="../../extension/test/playground.test.ts" date=2026-12-13 by=@ci rev="FR-6.1@70e5e170cd61,FR-6.2@8d4c930032c3"} Core multi-scope SVG graph visualizer, Playground Graph tab, CSP/sandbox checks, WCAG AA theme contrast, and multi-target TypeScript builds passing
+:::
+
+:::evidence{#E-2 supports="FR-1.1,FR-1.2,FR-1.3,FR-2.1,FR-2.2,FR-2.3,FR-3.1,FR-3.2,FR-3.3,FR-4.1,FR-4.2,FR-4.3,FR-5.1,FR-5.2,FR-5.3" method=test result=pass source="../../extension/test/adaptiveSemanticGraph.test.ts" date=2026-12-13 by=@ci rev="FR-1.1@61b43fddcd4a,FR-1.2@d5f0f096b924,FR-1.3@4d5c8be4d177,FR-2.1@1ed11ffa09bf,FR-2.2@40940aefb3ad,FR-2.3@0481eab1d993,FR-3.1@94e83d7374b8,FR-3.2@f30becfa2a3e,FR-3.3@de8cdb468892,FR-4.1@ffbc0a215d33,FR-4.2@57dc3fa2fdd2,FR-4.3@d80a66f65b2a,FR-5.1@8bbad36001c3,FR-5.2@aaf8b30fd21c,FR-5.3@b71f9d14be2a"} SQLite WAL engine, multi-session concurrency, WriteCoordinator AST diffing, shadow-table atomic reindex, 10,000-section <25ms CTE benchmark, bounded reinforcement/decay, and CLI/SDK suite passing
+:::
+
+## Non-Functional Requirements & Scope Boundaries {#non-functional-requirements}
+
+:::constraint{#NFR-1 scope=document level=must} Serverless embedded footprint
+Zero external runtime dependencies (no Docker, Neo4j, or Redis). The graph layer MUST run strictly embedded via SQLite.
+:::
+
+:::constraint{#NFR-2 scope=document level=must} SQLite WAL concurrency safety
+SQLite MUST operate in Write-Ahead Logging (`PRAGMA journal_mode = WAL;`) mode with `PRAGMA busy_timeout = 5000;` (`5000ms`) so concurrent readers and single writers never block or throw `SQLITE_BUSY` errors under normal multi-session load.
+:::
+
+:::constraint{#NFR-3 scope=document level=must} Sub-25ms 2-hop traversal latency
+2-hop weighted neighborhood queries across repositories of up to $10,000$ Markdown sections MUST execute in $< 25\text{ ms}$ (p95).
+:::
+
+:::constraint{#NFR-4 scope=document level=must} Deterministic and idempotent topology
+Incremental updates on a file MUST yield the exact same structural node and edge topology as a fresh full index of that file (excluding historical feedback telemetry).
+:::
+
+:::non-goals
+- No external graph databases, vector servers, caches, or container runtimes (Docker, Neo4j, Redis).
+- No long-running background daemon required to coordinate concurrent CLI or IDE agent sessions.
+- No flat chunk-only indexing that discards `H1`–`H6` heading hierarchy and file-root lineage.
+:::
+
+## High-Level System Architecture {#architecture}
+
+### Component Diagram {#component-diagram}
+
+Multi-session clients interact in-process with the **Semantic Graph Core Library / SDK**, which coordinates AST diffing, recursive CTE traversal, shadow-table reindexing, and adaptive weight optimization over the shared `.semantic-md/graph.db` WAL file as shown in :ref[fig-architecture].
+
+:::figure{#fig-architecture} Multi-session Semantic Graph Core SDK and SQLite WAL storage architecture
+```mermaid
+flowchart TB
+    accTitle: Adaptive Semantic Markdown Graph Component Architecture
+    accDescr: Writer agents, reader agents, and CLI users invoke the in-process Semantic Graph Core SDK, which routes writes, traversals, reindexing, and feedback updates through an embedded SQLite WAL storage adapter to .semantic-md/graph.db.
+
+    subgraph Clients["Multi-Session Clients"]
+        WA["Writer Agent Session A"]
+        RA["Reader Agent Session B"]
+        CU["CLI User / Operator"]
+        GV["Preview | Graph Tab (VS Code & Playground)"]
+    end
+
+    subgraph SDK["Semantic Graph Core Library / SDK"]
+        WC["Write Coordinator (Observer / AST Diff)"]
+        QE["Query & Traversal Ranking Engine"]
+        RC["Reindex Crawler (Shadow Tables)"]
+        FO["Feedback & Weight Optimizer"]
+        SA["SQLite Storage Adapter (WAL Mode, Atomic DDL)"]
+    end
+
+    FS[("Project Workspace FS: .semantic-md/graph.db (-wal)")]
+
+    WA --> WC
+    RA --> QE
+    RA --> FO
+    CU --> RC
+    CU --> QE
+    GV --> QE
+
+    WC --> FO
+    RC --> FO
+    WC --> SA
+    QE --> SA
+    RC --> SA
+    FO --> SA
+    SA --> FS
+```
+:::
+
+### Core Subsystems {#core-subsystems}
+
+:::::columns
+::::column
+:::card{accent=indigo} 1. Markdown AST Parser & Chunker
+Parses Markdown files into hierarchical section trees, extracts frontmatter, explicit `[links](path#anchor)`, and code/entity tokens, and computes `SHA-256` content hashes per section to detect exact modifications.
+:::
+
+:::card{accent=blue} 2. Write Coordinator (Observer)
+Wraps file write operations, compares new section hashes against existing DB nodes for that `file_path`, upserts modified nodes, recalculates local and cross-document semantic/explicit edges, and commits atomically.
+:::
+
+:::card{accent=cyan} 3. Batch Crawler & Shadow Builder
+Executes bootstrap or `--force` rebuilds in staging tables (`files_new`, `nodes_new`, `edges_new`), optionally migrates historical feedback weights by `(source_id, target_id, edge_type)`, and performs an atomic table rename transaction.
+:::
+::::
+
+::::column
+:::card{accent=teal} 4. Weighted Traversal & Ranking Engine
+Executes Recursive Common Table Expressions (CTE) in SQLite to traverse multi-hop neighborhoods, ranking candidate sections using a composite score of node relevance and cumulative hop-decayed path edge weights.
+:::
+
+:::card{accent=green} 5. Feedback Optimizer
+Processes post-retrieval telemetry from Reader Agents, applying bounded asymptotic reinforcement and multiplicative decay updates to traversed edges while recording an immutable audit log.
+:::
+
+:::card{accent=purple} 6. Interactive Graph Visualizer (Preview Companion Tab)
+Renders a pure inline SVG multi-scope graph beside the `.smd` Preview in VS Code and the Web Playground, supporting edge-family filtering, node search, zoom, 1-hop neighborhood inspection, and click-to-source navigation with zero external charting dependencies.
+:::
+::::
+:::::
+
+### Architectural Decisions {#decisions}
+
+:::decision{#D1 status=accepted date=2026-12-12 owner=@roshanmadhushanka applies-to="FR-1.1,FR-1.3"} Use embedded SQLite WAL with Recursive CTEs as the shared graph engine
+All graph persistence and multi-hop traversal run in-process on SQLite (`journal_mode = WAL`, `busy_timeout = 5000`) inside `.semantic-md/graph.db`, eliminating daemon lifecycle management while supporting concurrent multi-agent reads and sub-25ms 2-hop CTE queries.
+:::
+
+::::alternatives{decides=D1} Graph Storage & Coordination Engine Options
+:::option{status=chosen effort=medium} Embedded SQLite (WAL + Recursive CTE)
+- + Zero external servers or daemon processes (`NFR-1`)
+- + Native ACID transactions, foreign keys, and multi-process WAL concurrency (`NFR-2`)
+- + Indexed recursive CTEs easily meet `< 25 ms` 2-hop latency at `10,000` sections (`NFR-3`)
+- - Single-writer serialization requires short write transactions and `busy_timeout`
+:::
+
+:::option{status=rejected effort=high} External Graph DB or Local Background Daemon
+- + High multi-writer throughput and built-in vector/graph query languages
+- - Violates serverless zero-dependency constraint (`NFR-1`) and complicates CLI/IDE bootstrapping
+:::
+::::
+
+:::decision{#D2 status=accepted date=2026-12-12 owner=@roshanmadhushanka applies-to=FR-3.3} Execute forced full rebuilds via shadow tables and IMMEDIATE rename swap
+`smd index --force` populates `files_new`, `nodes_new`, and `edges_new` outside locking read transactions, carries over `current_weight` for unchanged endpoint hashes unless `--reset-weights` is passed, and swaps tables inside `BEGIN IMMEDIATE TRANSACTION`.
+:::
+
+:::decision{#D3 status=accepted date=2026-12-12 owner=@roshanmadhushanka applies-to="FR-5.1,FR-5.3"} Separate immutable base_weight from bounded current_weight with append-only audit events
+Storing `base_weight` alongside `current_weight` and logging every signal in `feedback_events` enables deterministic weight replay across forced reindexes and reproducible retrieval evaluation (NDCG / Recall@K).
+:::
+
+:::decision{#D4 status=accepted date=2026-12-13 owner=@roshanmadhushanka applies-to="FR-6.1,FR-6.2"} Render the Preview companion Graph tab as pure inline SVG inside the sandboxed preview runtime
+Drawing the interactive graph with deterministic layered SVG in `core/` and hydrating filters, zoom, and 1-hop inspection in `runtime.js` honors `NFR-1` (zero external runtime dependencies), keeps untrusted document text inside the existing CSP/iframe sandbox in both VS Code and the Web Playground, and works seamlessly with in-memory `DocumentGraph` AST edges before `.semantic-md/graph.db` is initialized.
+:::
+
+## Physical Data Model {#data-model}
+
+### Database Pragma Initialization {#pragma-init}
+
+Every connection opened by the SQLite Storage Adapter MUST apply the following initialization pragmas before executing queries or mutations:
+
+```sql title="pragma.sql"
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+```
+
+### Core Tables & Schema Views {#core-tables}
+
+:::::tabs
+::::tab SQLite DDL
+```sql title="schema.sql"
+-- 1. Tracked Files Table (for fast change detection)
+CREATE TABLE IF NOT EXISTS files (
+    file_path       TEXT PRIMARY KEY, -- Relative to workspace root
+    file_hash       TEXT NOT NULL,
+    last_indexed_at INTEGER NOT NULL
+);
+
+-- 2. Section Nodes Table
+CREATE TABLE IF NOT EXISTS nodes (
+    node_id         TEXT PRIMARY KEY, -- Deterministic hash or 'path/to/doc.md#section-slug'
+    file_path       TEXT NOT NULL,
+    heading_level   INTEGER NOT NULL, -- 0 for document root, 1-6 for H1-H6
+    heading_title   TEXT NOT NULL,
+    section_slug    TEXT NOT NULL,
+    content_hash    TEXT NOT NULL,
+    content_preview TEXT,             -- Summary or raw text snippet
+    embedding_blob  BLOB,             -- Optional serialized float32 vector for semantic seeding
+    start_line      INTEGER NOT NULL,
+    end_line        INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    FOREIGN KEY (file_path) REFERENCES files(file_path) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON nodes(file_path);
+
+-- 3. Directed Weighted Edges Table
+CREATE TABLE IF NOT EXISTS edges (
+    edge_id             TEXT PRIMARY KEY, -- Deterministic: hash(source_id || target_id || edge_type)
+    source_id           TEXT NOT NULL,
+    target_id           TEXT NOT NULL,
+    edge_type           TEXT NOT NULL,    -- 'PARENT_OF', 'NEXT_SECTION', 'REFERENCES', 'SEMANTIC'
+    base_weight         REAL NOT NULL DEFAULT 0.5,
+    current_weight      REAL NOT NULL DEFAULT 0.5,
+    reinforcement_count INTEGER NOT NULL DEFAULT 0,
+    decay_count         INTEGER NOT NULL DEFAULT 0,
+    last_traversed_at   INTEGER,
+    updated_at          INTEGER NOT NULL,
+    FOREIGN KEY (source_id) REFERENCES nodes(node_id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES nodes(node_id) ON DELETE CASCADE,
+    UNIQUE(source_id, target_id, edge_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_edges_source_weight ON edges(source_id, current_weight DESC);
+CREATE INDEX IF NOT EXISTS idx_edges_target_weight ON edges(target_id, current_weight DESC);
+CREATE INDEX IF NOT EXISTS idx_edges_type ON edges(edge_type);
+
+-- 4. Feedback Audit Log (Supports research metrics & weight replay during force-reindex)
+CREATE TABLE IF NOT EXISTS feedback_events (
+    event_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id      TEXT NOT NULL,
+    edge_id         TEXT NOT NULL,
+    source_id       TEXT NOT NULL,
+    target_id       TEXT NOT NULL,
+    signal          REAL NOT NULL, -- e.g., +1.0 (helpful), -1.0 (noise), -0.1 (ignored)
+    previous_weight REAL NOT NULL,
+    new_weight      REAL NOT NULL,
+    created_at      INTEGER NOT NULL
+);
+```
+::::
+
+::::tab Structured Table Schemas
+:::schema{#SchemaFiles format=sql version=1} files — Tracked workspace Markdown files
+- `file_path` `TEXT` :badge[PK]{color=indigo} :badge[NOT NULL]{color=red} — Path relative to workspace root
+- `file_hash` `TEXT` :badge[NOT NULL]{color=red} — Full-file content digest for fast skip checks
+- `last_indexed_at` `INTEGER` :badge[NOT NULL]{color=red} — Unix epoch timestamp (ms)
+:::
+
+:::schema{#SchemaNodes format=sql version=1} nodes — Addressable document roots and H1–H6 sections
+- `node_id` `TEXT` :badge[PK]{color=indigo} :badge[NOT NULL]{color=red} — Deterministic hash or `path/to/doc.md#section-slug`
+- `file_path` `TEXT` :badge[FK -> files.file_path]{color=teal} :badge[NOT NULL]{color=red} — Cascades on file deletion
+- `heading_level` `INTEGER` :badge[NOT NULL]{color=red} — `0` for document root, `1`–`6` for `H1`–`H6`
+- `heading_title` `TEXT` :badge[NOT NULL]{color=red} — Section heading text
+- `section_slug` `TEXT` :badge[NOT NULL]{color=red} — Normalized anchor slug
+- `content_hash` `TEXT` :badge[NOT NULL]{color=red} — Section `SHA-256` digest for incremental AST diffing
+- `content_preview` `TEXT` — Optional summary or raw text snippet
+- `embedding_blob` `BLOB` — Optional serialized `float32` vector for semantic seeding
+- `start_line` `INTEGER` :badge[NOT NULL]{color=red} — 1-based start line
+- `end_line` `INTEGER` :badge[NOT NULL]{color=red} — 1-based end line
+- `updated_at` `INTEGER` :badge[NOT NULL]{color=red} — Unix epoch timestamp (ms)
+:::
+
+:::schema{#SchemaEdges format=sql version=1} edges — Directed weighted structural and semantic relationships
+- `edge_id` `TEXT` :badge[PK]{color=indigo} :badge[NOT NULL]{color=red} — Deterministic `hash(source_id || target_id || edge_type)`
+- `source_id` `TEXT` :badge[FK -> nodes.node_id]{color=teal} :badge[NOT NULL]{color=red} — Origin section node (`ON DELETE CASCADE`)
+- `target_id` `TEXT` :badge[FK -> nodes.node_id]{color=teal} :badge[NOT NULL]{color=red} — Destination section node (`ON DELETE CASCADE`)
+- `edge_type` `TEXT` :badge[NOT NULL]{color=red} — `PARENT_OF` (`CHILD_OF`), `NEXT_SECTION`, `REFERENCES`, `SHARES_CONCEPT`, `SEMANTIC`
+- `base_weight` `REAL` :badge[NOT NULL]{color=red} — Initial confidence $w_0$ (default `0.5`)
+- `current_weight` `REAL` :badge[NOT NULL]{color=red} — Adaptive bounded weight $w_t \in [0.05, 1.0]$ (default `0.5`)
+- `reinforcement_count` `INTEGER` :badge[NOT NULL]{color=red} — Cumulative positive updates (default `0`)
+- `decay_count` `INTEGER` :badge[NOT NULL]{color=red} — Cumulative negative/decay updates (default `0`)
+- `last_traversed_at` `INTEGER` — Last query traversal timestamp
+- `updated_at` `INTEGER` :badge[NOT NULL]{color=red} — Last weight mutation timestamp
+:::
+
+:::schema{#SchemaFeedback format=sql version=1} feedback_events — Append-only telemetry and weight replay log
+- `event_id` `INTEGER` :badge[PK AUTOINCREMENT]{color=indigo} — Monotonic audit event identifier
+- `session_id` `TEXT` :badge[NOT NULL]{color=red} — Originating Reader Agent or CLI session identifier
+- `edge_id` `TEXT` :badge[NOT NULL]{color=red} — Target edge hash (decoupled from FK cascade for replay across reindexes)
+- `source_id` `TEXT` :badge[NOT NULL]{color=red} — Snapshot of source node key
+- `target_id` `TEXT` :badge[NOT NULL]{color=red} — Snapshot of target node key
+- `signal` `REAL` :badge[NOT NULL]{color=red} — Utility signal $r \in [-1.0, +1.0]$ (e.g., `+1.0` helpful, `-1.0` noise, `-0.1` / `-0.05` ignored)
+- `previous_weight` `REAL` :badge[NOT NULL]{color=red} — Weight $w_t$ prior to update
+- `new_weight` `REAL` :badge[NOT NULL]{color=red} — Resulting weight $w_{t+1}$
+- `created_at` `INTEGER` :badge[NOT NULL]{color=red} — Event timestamp (ms)
+:::
+::::
+
+::::tab Entity-Relationship Diagram
+Look up table relationships and foreign-key cascades in :ref[fig-er-schema].
+
+:::figure{#fig-er-schema} Physical SQLite entity-relationship model for `.semantic-md/graph.db`
+```mermaid
+erDiagram
+    accTitle: SQLite Graph Schema Entity-Relationship Diagram
+    accDescr: files owns many section nodes; nodes connect via directed weighted edges; feedback_events records historical weight updates per edge.
+
+    files ||--o{ nodes : "ON DELETE CASCADE"
+    nodes ||--o{ edges : "source_id / target_id CASCADE"
+    edges ||..o{ feedback_events : "audited by edge_id"
+
+    files {
+        TEXT file_path PK
+        TEXT file_hash
+        INTEGER last_indexed_at
+    }
+    nodes {
+        TEXT node_id PK
+        TEXT file_path FK
+        INTEGER heading_level
+        TEXT section_slug
+        TEXT content_hash
+        BLOB embedding_blob
+    }
+    edges {
+        TEXT edge_id PK
+        TEXT source_id FK
+        TEXT target_id FK
+        TEXT edge_type
+        REAL base_weight
+        REAL current_weight
+    }
+    feedback_events {
+        INTEGER event_id PK
+        TEXT session_id
+        TEXT edge_id
+        REAL signal
+        REAL previous_weight
+        REAL new_weight
+    }
+```
+:::
+::::
+:::::
+
+## Key Operational Workflows & Algorithms {#workflows}
+
+### Mathematical Model for Adaptive Edge Weighting {#edge-weighting-math}
+
+Each edge starts with an initial `base_weight` $w_0 \in (0, 1]$:
+
+- **Structural hierarchy (`PARENT_OF`) and explicit links (`REFERENCES`):** $w_0 = 0.85$
+- **Inferred cross-document semantic similarity (`SEMANTIC`):** $w_0 = \text{cosine\_sim}(u, v) \in [\theta, 1.0]$, where $\theta$ is the minimum similarity threshold (e.g., $\theta = 0.65$).
+
+When a Reader Agent provides feedback signal $r \in [-1.0, +1.0]$ on a retrieved edge with current weight $w_t$:
+
+:::::columns
+::::column
+:::card{accent=green} 1. Positive Reinforcement ($r > 0$)
+Asymptotically approaches $w_{\max} = 1.0$ using learning rate $\alpha$ (default $\alpha = 0.15$):
+
+$$
+w_{t+1} = w_t + \alpha \cdot r \cdot (1.0 - w_t)
+$$
+:::
+::::
+
+::::column
+:::card{accent=amber} 2. Negative Feedback / Decay ($r < 0$)
+Scales weight downward toward floor $w_{\min} = 0.05$ using penalty rate $\beta$ (default $\beta = 0.20$):
+
+$$
+w_{t+1} = \max\left(w_{\min}, \; w_t \cdot (1.0 + \beta \cdot r)\right)
+$$
+:::
+::::
+
+::::column
+:::card{accent=gray} 3. Implicit Time / Usage Decay
+Edges retrieved in candidate pools but consistently ignored across $N$ sessions receive a soft implicit signal ($r = -0.05$), allowing loose or outdated relationships to naturally sink below retrieval cutoffs.
+:::
+::::
+:::::
+
+### Multi-Hop Weighted Traversal Query {#traversal-query}
+
+When a Reader Agent queries from seed node(s) $S$, the engine traverses up to $K$ hops using a Recursive CTE, multiplying path weights by hop-decay factor $\gamma = 0.85$ and preventing cycles via `visited_path`:
+
+```sql title="traversal.sql"
+WITH RECURSIVE traversal(node_id, path_score, depth, visited_path) AS (
+    -- Anchor: Seed section(s)
+    SELECT node_id, 1.0 AS path_score, 0 AS depth, node_id AS visited_path
+    FROM nodes
+    WHERE node_id IN (:seed_ids)
+
+    UNION ALL
+
+    -- Recursive step: Traverse outgoing (or bidirectional) weighted edges
+    SELECT
+        e.target_id,
+        t.path_score * e.current_weight * :gamma AS path_score,
+        t.depth + 1,
+        t.visited_path || '->' || e.target_id
+    FROM traversal t
+    JOIN edges e ON t.node_id = e.source_id
+    WHERE t.depth < :max_hops
+      AND e.current_weight >= :min_edge_threshold
+      AND instr(t.visited_path, e.target_id) = 0 -- Cycle prevention
+)
+SELECT n.node_id, n.file_path, n.heading_title, MAX(t.path_score) AS relevance_score
+FROM traversal t
+JOIN nodes n ON t.node_id = n.node_id
+WHERE t.depth > 0
+GROUP BY n.node_id
+ORDER BY relevance_score DESC
+LIMIT :top_k;
+```
+
+### Atomic Full Reindex Workflow {#atomic-reindex-workflow}
+
+:::danger Never truncate or drop live tables outside the atomic swap transaction
+Concurrent Reader Agents query `files`, `nodes`, and `edges` without out-of-band locks. Dropping or clearing live tables before staging completes violates :ref[FR-3.3] and exposes partial or empty graphs.
+:::
+
+To guarantee concurrent readers never observe partial graphs during `smd index --force`:
+
+:::steps
+1. **Build Shadow Staging Tables:** Crawler populates `files_new`, `nodes_new`, and `edges_new` outside any locking read transaction.
+2. **Preserve Learned Edge Weights (Optional):** Join `edges_new` against existing `edges` on `(source_id, target_id, edge_type)` where `content_hash` of both endpoints remained identical, carrying over `current_weight`, `reinforcement_count`, and `decay_count` unless `--reset-weights` is specified.
+3. **Execute Atomic Metadata Swap:** Acquire a write lock via `BEGIN IMMEDIATE TRANSACTION`, replace live tables, ensure indexes exist, and commit:
+
+   ```sql title="atomic_swap.sql"
+   BEGIN IMMEDIATE TRANSACTION;
+   DROP TABLE IF EXISTS edges;
+   DROP TABLE IF EXISTS nodes;
+   DROP TABLE IF EXISTS files;
+   ALTER TABLE files_new RENAME TO files;
+   ALTER TABLE nodes_new RENAME TO nodes;
+   ALTER TABLE edges_new RENAME TO edges;
+   -- Recreate indexes if not created on *_new
+   COMMIT;
+   ```
+:::
+
+## CLI & Agent SDK Interface Specification {#cli-and-sdk}
+
+### CLI Commands {#cli-commands}
+
+| Command | Arguments & Flags | Behavior |
+| --- | --- | --- |
+| `smd init` | *(none)* | Initializes `.semantic-md/graph.db` in the project root and runs the initial bootstrap crawl (:ref[FR-1.1], :ref[FR-3.1]). |
+| `smd index` | `[--force] [--reset-weights]` | Runs incremental hash-based sync, or executes the zero-downtime staging-table full rebuild (`--force`), optionally resetting learned weights to `base_weight` (`--reset-weights`). |
+| `smd query` | `"<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25]` | Retrieves top-K ranked related sections across the repository via weighted multi-hop traversal. |
+| `smd feedback` | `--edge <edge_id> --signal <+1\|-1>` | Records explicit reinforcement or decay feedback on an edge for testing or CLI agent tooling. |
+| `smd inspect` | `<file_path>` | Outputs intra-document heading hierarchy (`PARENT_OF`, `NEXT_SECTION`) and top cross-document weighted links for a file. |
+
+### Programmatic Agent Hooks (SDK) {#sdk-hooks}
+
+```ts title="sdk.ts"
+export interface DiffSummary {
+  filePath: string;
+  upsertedNodes: number;
+  deletedNodes: number;
+  upsertedEdges: number;
+  prunedEdges: number;
+  preservedWeightedEdges: number;
+}
+
+export interface TraversalOptions {
+  hops?: number;          // Default: 2
+  topK?: number;          // Default: 10
+  minWeight?: number;     // Default: 0.25
+  gamma?: number;         // Hop decay factor, default: 0.85
+  bidirectional?: boolean;
+}
+
+export interface RankedSection {
+  nodeId: string;
+  filePath: string;
+  headingLevel: number;
+  headingTitle: string;
+  startLine: number;
+  endLine: number;
+  relevanceScore: number;
+  traversedEdgeIds: string[];
+}
+
+export interface EdgeSignal {
+  edgeId: string;
+  signal: number;         // Bounded in [-1.0, +1.0]
+}
+
+export interface WriteCoordinator {
+  onFileWrite(filePath: string, newContent: string): Promise<DiffSummary>;
+  onFileDelete(filePath: string): Promise<void>;
+}
+
+export interface SemanticGraph {
+  retrieveContext(
+    queryOrSeedNodes: string | string[],
+    options?: TraversalOptions,
+  ): Promise<RankedSection[]>;
+  recordFeedback(
+    sessionId: string,
+    edgeFeedbackList: EdgeSignal[],
+  ): Promise<void>;
+}
+```
+
+### Preview & Playground Graph Tab Interface {#preview-graph-interface}
+
+| Surface / Control                 | Location                                                                                                                           | Behavior                                                                                                                                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **VS Code In-Preview Tabs**       | Top bar of `Preview <file.smd>` (`Preview` \| `Graph`)                                                                             | Switches instantaneously between the rendered `.smd` document and the interactive Semantic Graph without losing scroll anchor or filter state.                                           |
+| **VS Code Companion Side Tab**    | Editor title action & command `Semantic Markdown: Open Semantic Graph to the Side` (`smd.openGraphToSide`)                         | Opens a dedicated live-synced `Graph <file.smd>` webview beside the editor or `.smd` preview for simultaneous side-by-side inspection.                                                   |
+| **Web Playground Graph Tab**      | Output tab bar right next to `Preview` (`Preview` \| `Graph` \| `Compare with .md` \| `Agent view` \| `Diagnostics` \| `Markdown`) | Renders the document's interactive Semantic Graph inside a sandboxed `PreviewFrame` with a live node/edge count badge.                                                                   |
+| **Edge Family & Scope Filters**   | Graph toolbar (`Hierarchy`, `Flow`, `Semantic & Deps`, `Refs & External`, plus node scope & search input)                          | Toggles `PARENT_OF`/`CONTAINS`, `NEXT_SECTION`, typed dependency/verification edges, and `#anchor`/cross-file links in real time.                                                        |
+| **1-Hop Inspector & Source Jump** | Node selection card & double-click action                                                                                          | Highlights incoming/outgoing edges with weights ($w_t$ / $w_0$), lists connected neighbors, and jumps directly to the source line (`revealLine`) or switches back to the Preview anchor. |
+
+## Phased Implementation Roadmap {#roadmap}
+
+Progress: :progress{basis=tasks}
+
+:::milestone{#M1 status=completed owner=@roshanmadhushanka} Phase 1: Storage Foundation & AST Parser
+- [x] Set up upward workspace discovery (`.semantic-md/graph.db`) and SQLite WAL connection manager (`WAL`, `NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`) (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[FR-1.1,FR-1.2,FR-1.3] {#T1-1}
+- [x] Implement Markdown AST section parser (document root + `H1`–`H6` headings, line spans, deterministic `node_id` generation, `SHA-256` content hashing, and explicit link extraction) (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[FR-4.1] {#T1-2}
+- [x] Implement deterministic `PARENT_OF`, `NEXT_SECTION`, and `REFERENCES` edge builders with baseline weight $w_0 = 0.85$ (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[T1-1,T1-2,FR-4.2,FR-4.3] {#T1-3}
+:::
+
+:::milestone{#M2 status=completed owner=@roshanmadhushanka depends-on=M1} Phase 2: Atomic Crawler & Write-Through Observer
+- [x] Build full repository crawler populating `files_new`, `nodes_new`, and `edges_new` staging tables with optional weight carryover and `BEGIN IMMEDIATE` `ALTER TABLE` swap (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[T1-3,FR-3.1,FR-3.2,FR-3.3] {#T2-1}
+- [x] Implement `WriteCoordinator` observer hook (`onFileWrite`, `onFileDelete`) for single-transaction incremental AST diffing, stale edge pruning, and surviving weight preservation (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[T1-3,FR-2.1,FR-2.2,FR-2.3] {#T2-2}
+:::
+
+:::milestone{#M3 status=completed owner=@roshanmadhushanka depends-on=M2} Phase 3: Cross-Document Semantic Seeding & Weighted Traversal
+- [x] Add lightweight section embedding / keyword-entity extraction to seed `SHARES_CONCEPT` and `SEMANTIC` cross-document edges above similarity threshold $\theta = 0.65$ (done on `feat/adaptive-graph-layer`) :priority[P1] @roshanmadhushanka :depends[T2-1,FR-4.3] {#T3-1}
+- [x] Implement Recursive CTE multi-hop weighted traversal query (`idx_edges_source_weight`, hop decay $\gamma = 0.85$, cycle prevention) and composite ranking API (done on `feat/adaptive-graph-layer`) :priority[P0] @roshanmadhushanka :depends[T2-1,T3-1] {#T3-2}
+:::
+
+:::milestone{#M4 status=completed owner=@roshanmadhushanka depends-on=M3} Phase 4: Adaptive Feedback Engine & Telemetry
+- [x] Implement bounded reinforcement ($\alpha = 0.15$, $w_{\max} = 1.0$), multiplicative decay ($\beta = 0.20$, $w_{\min} = 0.05$), implicit ignore decay ($r = -0.05$), and `feedback_events` logging (done on `feat/adaptive-graph-layer`) :priority[P1] @roshanmadhushanka :depends[T3-2,FR-5.1,FR-5.3] {#T4-1}
+- [x] Expose `smd init|index|query|feedback|inspect` CLI commands and `SemanticGraph` SDK hooks for Reader Agents (done on `feat/adaptive-graph-layer`) :priority[P1] @roshanmadhushanka :depends[T4-1,FR-5.2] {#T4-2}
+- [x] Instrument retrieval evaluation hooks logging rankings over time to support NDCG and Recall@K benchmarking (done on `feat/adaptive-graph-layer`) :priority[P2] @roshanmadhushanka :depends[T4-2] {#T4-3}
+:::
+
+:::milestone{#M5 status=completed owner=@roshanmadhushanka} Phase 5: Interactive Preview & Playground Graph Tab
+- [x] Build pure `core` multi-scope SVG graph visualizer and client-side `runtime.js` filter, search, zoom, and 1-hop neighborhood inspector (done on `feat/adaptive-graph-layer`) :priority[P1] @roshanmadhushanka :depends[FR-6.1,FR-6.2] {#T5-1}
+- [x] Wire `Preview | Graph` tab switcher and `Open Semantic Graph to the Side` command in VS Code plus the `Graph` tab next to `Preview` in the Web Playground (done on `feat/adaptive-graph-layer`) :priority[P1] @roshanmadhushanka :depends[T5-1,FR-6.1,FR-6.2] {#T5-2}
+:::
+
+:::gate{#G1 kind=release status=ready owner=@roshanmadhushanka depends-on="M4,M5"} Production & Performance Readiness Gate
+- [x] Zero `SQLITE_BUSY` failures across concurrent multi-session reader/writer stress tests (:ref[NFR-2]) :priority[P0] @roshanmadhushanka :depends[T2-1,T2-2] {#TG-1}
+- [x] 2-hop traversal benchmark $< 25\text{ ms}$ p95 across a $10,000$-section Markdown corpus (:ref[NFR-3]) :priority[P0] @roshanmadhushanka :depends[T3-2] {#TG-2}
+- [x] Incremental mutation topology verified identical to fresh `smd index --force` crawl (:ref[NFR-4]) :priority[P0] @roshanmadhushanka :depends[T2-1,T2-2] {#TG-3}
+- [x] Interactive Graph tab passes CSP, sandbox, theme contrast, and unit test verification in both VS Code and Playground (:ref[AC-6]) :priority[P1] @roshanmadhushanka :depends[T5-1,T5-2] {#TG-4}
+:::
+
+## Operational Risks {#risks}
+
+:::risk-matrix Architectural Risk Matrix
+:::
+
+:::risk{#RK1 impact=high likelihood=medium owner=@roshanmadhushanka status=open} Long write transactions causing multi-session WAL lock contention
+Embedding computation or multi-file reindexing inside an active write lock could exceed `busy_timeout = 5000`. Mitigate by computing AST hashes and embeddings in memory before opening write transactions, and building full reindexes in unlocked `*_new` shadow tables before a sub-millisecond `BEGIN IMMEDIATE` rename swap.
+:::
+
+:::risk{#RK2 impact=medium likelihood=medium owner=@roshanmadhushanka status=open} Noisy or adversarial feedback skewing edge rankings
+Unbounded updates could saturate weights or erase valid structural hierarchy links. Mitigate by clamping weights strictly to $[0.05, 1.0]$, keeping `base_weight` immutable, logging every mutation in `feedback_events`, and supporting `smd index --force --reset-weights`.
+:::
+
+:::risk{#RK3 impact=medium likelihood=high owner=@roshanmadhushanka status=open} Heading renames changing section_slug and breaking learned edge continuity
+Renaming a Markdown heading alters `path/to/doc.md#section-slug` and drops historical edge IDs unless reconciled. Mitigate by matching unchanged `content_hash` sections within the same `file_path` during `WriteCoordinator` AST diffing before pruning old nodes.
+:::
+
+## Glossary {#glossary}
+
+:::glossary Domain Glossary
+- **AST**: Abstract Syntax Tree representation of a Markdown file used to extract `H1`–`H6` section boundaries, links, and `SHA-256` section digests.
+- **CTE**: Common Table Expression (`WITH RECURSIVE`) in SQLite used to execute bounded multi-hop weighted graph traversals in a single query.
+- **RAG**: Retrieval-Augmented Generation pipeline enriched here with structural lineage and feedback-driven edge weights.
+- **WAL**: Write-Ahead Logging mode in SQLite enabling concurrent non-blocking readers alongside serialized single-writer transactions.
+:::
+
+## Implementation Rules {#implementation-rules}
+
+:::agent{title="Binding constraints for implementing the Adaptive Semantic Graph"}
+- Keep the storage engine strictly embedded in SQLite at `.semantic-md/graph.db` with zero external runtime servers or background daemons (`NFR-1`, `D1`).
+- Initialize every SQLite connection with `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, `PRAGMA foreign_keys = ON;`, and `PRAGMA busy_timeout = 5000;` (`NFR-2`).
+- Never flatten Markdown files: represent each file root (`heading_level = 0`) and every `H1`–`H6` heading as a distinct node with deterministic `node_id` and `SHA-256` `content_hash` (`FR-4.1`).
+- Compute AST diffs and embeddings outside write locks; execute single-file `WriteCoordinator` mutations in one ACID transaction while preserving `current_weight` on surviving edges (`FR-2.2`, `FR-2.3`, `NFR-4`).
+- During `smd index --force`, build `files_new`, `nodes_new`, and `edges_new` first and swap them only inside `BEGIN IMMEDIATE TRANSACTION` (`FR-3.3`, `D2`).
+- Keep `base_weight` immutable, clamp `current_weight` strictly within $[0.05, 1.0]$, and append an audit row to `feedback_events` on every explicit or implicit weight update (`FR-5.1`, `FR-5.3`, `D3`).
+- Do not mark any `:::requirement` as `verified` automatically; record `:::evidence` blocks when benchmarks and test suites pass, leaving `status=verified` sign-off to a human maintainer.
+:::

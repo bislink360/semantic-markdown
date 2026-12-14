@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { markdownToSmd, renderStandaloneHtml } from './core';
 import { exportDocumentText } from './services/export';
+import {
+  AdaptiveGraphEngine, discoverGraphWorkspaceRoot, isSqliteAvailable, resolveGraphDbPath,
+} from './services/adaptiveGraphStore';
 import { registerLanguageFeatures } from './language';
 import { readerFor } from './files';
 import { registerAgentView } from './agentViewUi';
@@ -52,6 +55,16 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
     vscode.commands.registerCommand('smd.openPreviewToSide', () => {
       const doc = activeSmd();
       if (doc) previews.show(doc, true);
+    }),
+
+    vscode.commands.registerCommand('smd.openGraph', () => {
+      const doc = activeSmd();
+      if (doc) previews.showGraph(doc, false);
+    }),
+
+    vscode.commands.registerCommand('smd.openGraphToSide', () => {
+      const doc = activeSmd();
+      if (doc) previews.showGraph(doc, true);
     }),
 
     vscode.commands.registerCommand('smd.exportHtml', async () => {
@@ -127,6 +140,38 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
         vscode.window.showWarningMessage(msg, 'Show Problems').then((c) => c && vscode.commands.executeCommand('workbench.actions.view.problems'));
       } else {
         vscode.window.showInformationMessage(msg);
+      }
+    }),
+
+    // Real-time WriteCoordinator observer when `.semantic-md/graph.db` is active in the workspace (FR-2.1, FR-2.2).
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (doc.uri.scheme !== 'file' || !/\.(?:smd|md)$/i.test(doc.uri.fsPath) || !isSqliteAvailable()) return;
+      try {
+        const root = discoverGraphWorkspaceRoot(doc.uri.fsPath, { initIfMissing: false });
+        if (!root || !fs.existsSync(resolveGraphDbPath(root))) return;
+        const engine = new AdaptiveGraphEngine(root);
+        try {
+          engine.onFileWriteSync(doc.uri.fsPath, doc.getText());
+        } finally {
+          engine.close();
+        }
+      } catch { /* non-blocking background sync */ }
+    }),
+
+    vscode.workspace.onDidDeleteFiles((event) => {
+      if (!isSqliteAvailable()) return;
+      for (const uri of event.files) {
+        if (uri.scheme !== 'file' || !/\.(?:smd|md)$/i.test(uri.fsPath)) continue;
+        try {
+          const root = discoverGraphWorkspaceRoot(uri.fsPath, { initIfMissing: false });
+          if (!root || !fs.existsSync(resolveGraphDbPath(root))) continue;
+          const engine = new AdaptiveGraphEngine(root);
+          try {
+            engine.deleteTrackedFileSync(uri.fsPath);
+          } finally {
+            engine.close();
+          }
+        } catch { /* non-blocking background sync */ }
       }
     }),
   );
