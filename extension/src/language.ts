@@ -646,6 +646,12 @@ const SYMBOL_KINDS: Record<SmdSymbol['kind'], vscode.SymbolKind> = {
   'non-goals': vscode.SymbolKind.Null,
   limitation: vscode.SymbolKind.EnumMember,
   deprecated: vscode.SymbolKind.TypeParameter,
+  alternatives: vscode.SymbolKind.Enum,
+  option: vscode.SymbolKind.EnumMember,
+  schema: vscode.SymbolKind.Struct,
+  milestone: vscode.SymbolKind.Package,
+  gate: vscode.SymbolKind.Boolean,
+  incident: vscode.SymbolKind.Event,
 };
 
 class WorkspaceSymbolProvider implements vscode.WorkspaceSymbolProvider {

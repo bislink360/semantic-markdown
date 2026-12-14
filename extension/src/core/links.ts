@@ -1,8 +1,9 @@
-import { maskCodeSpans } from './codeSpans';
+import { codeSpans, maskCodeSpans } from './codeSpans';
 import { parseFrontMatter } from './frontmatter';
 import { specVersion, type SpecVersion } from './specVersion';
 import { findIncludes } from './include';
-import { parseSmd } from './parse';
+import { htmlCommentLines, idOwners, parseSmd } from './parse';
+import { closesFenceLine, codeFenceOpen } from './util';
 
 /**
  * A link target found in a document. Positions are zero-based; `column` is where `target` starts.
@@ -62,18 +63,21 @@ export function findLinks(text: string): DocumentLinks {
   if (fm.present && !fm.error) addRelated(fm.data.related, lines, fm.bodyStartLine, add);
   addIncludes(lines, fm.bodyStartLine, add, specVersion(fm.data));
 
+  const comments = htmlCommentLines(text);
+  const inComment = (line: number) => comments.some(([a, b]) => line >= a && line < b);
   let fence: { char: string; len: number } | null = null;
   for (let i = fm.bodyStartLine; i < lines.length; i++) {
     const raw = lines[i];
-    const fenceMark = /^\s{0,3}(`{3,}|~{3,})/.exec(raw);
     if (fence) {
-      if (fenceMark && fenceMark[1][0] === fence.char && fenceMark[1].length >= fence.len && !raw.slice(fenceMark[0].length).trim()) fence = null;
+      if (closesFenceLine(raw, fence.char, fence.len)) fence = null;
       continue;
     }
-    if (fenceMark) { fence = { char: fenceMark[1][0], len: fenceMark[1].length }; continue; }
+    const fenceMark = codeFenceOpen(raw);
+    if (fenceMark) { fence = { char: fenceMark.char, len: fenceMark.len }; continue; }
+    if (inComment(i)) continue;
 
-    // Blank out inline code so its contents are never treated as links.
-    const line = maskCodeSpans(raw);
+    // Blank out inline code and single-line HTML comments so their contents are never treated as links.
+    const line = maskCodeSpans(raw).replace(/<!--.*?-->/g, (m) => ' '.repeat(m.length));
 
     const def = DEFINITION.exec(line);
     if (def) {
@@ -208,6 +212,8 @@ export function linkAt(
  * element with `id`/`name`. Returns undefined when nothing in the document has that id.
  */
 export function anchorLine(text: string, id: string): number | undefined {
+  const owner = idOwners(text).get(id)?.[0];
+  if (owner) return owner.line;
   const heading = parseSmd(text).headings.find((h) => h.slug === id);
   if (heading) return heading.line;
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -256,8 +262,13 @@ export function linkCompletionContext(text: string, line: number, character: num
     return embed ? at('embed', embed[1]) : undefined;
   }
   if (fence === 'inside') return undefined;
-  // Inside inline code: an odd number of backtick runs before the cursor.
-  if ((prefix.match(/`+/g) ?? []).length % 2 === 1) return undefined;
+  // Inside a closed inline code span on the full line, or after an unclosed backtick run in `prefix`.
+  const fullLine = lines[line] ?? '';
+  if (codeSpans(fullLine).some(([s, e]) => character > s && character < e)) return undefined;
+  const unclosedPrefix = maskCodeSpans(prefix);
+  for (let idx = 0; idx < unclosedPrefix.length; idx++) {
+    if (unclosedPrefix[idx] === '`' && !isEscaped(unclosedPrefix, idx)) return undefined;
+  }
 
   const inlineLink = /\]\(\s*<?([^\s()<>]*)$/.exec(prefix);
   if (inlineLink) return at('link', inlineLink[1]);
@@ -292,15 +303,15 @@ function includeFileTyped(prefix: string): string | undefined {
 function codeFenceAt(lines: string[], line: number, start: number): 'open' | 'inside' | undefined {
   let fence: { char: string; len: number } | null = null;
   for (let i = start; i <= line && i < lines.length; i++) {
-    const mark = /^\s{0,3}(`{3,}|~{3,})/.exec(lines[i]);
     if (fence) {
       if (i === line) return 'inside';
-      if (mark && mark[1][0] === fence.char && mark[1].length >= fence.len && !lines[i].slice(mark[0].length).trim()) fence = null;
+      if (closesFenceLine(lines[i], fence.char, fence.len)) fence = null;
       continue;
     }
-    if (mark) {
+    const open = codeFenceOpen(lines[i]);
+    if (open) {
       if (i === line) return 'open';
-      fence = { char: mark[1][0], len: mark[1].length };
+      fence = { char: open.char, len: open.len };
     }
   }
   return undefined;

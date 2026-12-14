@@ -24,8 +24,8 @@ const EXPECTED_STABLE_EXPORTS = [
   'READ_BUDGET', 'READ_MODES', 'REQUIREMENT_STATUS', 'RISK_LEVELS', 'RISK_STATUS', 'RULE_CODES', 'SCHEMA_FORMATS',
   'SIZE_VALUES', 'SMD_CSS', 'SMD_RUNTIME_JS', 'SMD_SITE_CSS', 'SMD_SITE_JS', 'SMD_VERSION', 'STATUS_VALUES',
   'STYLE_KEYS', 'SUGGESTION_STATUS', 'SUPPORTED_LANGUAGES', 'SelectorError', 'TASK_CSV_COLUMNS',
-  'TEXT_STYLE_VALUES', 'TaskViewError', 'UPDATES_NOTE', 'V1_DIRECTIVES', 'VARIABLE_SYNTAX', 'VIEW_EVIDENCE',
-  'VIEW_KEYS', 'WEIGHT_VALUES', 'acyclicPrerequisites', 'agentView', 'applyFixes', 'applyRuleSettings',
+  'TEXT_STYLE_VALUES', 'TaskViewError', 'UPDATES_NOTE', 'VARIABLE_SYNTAX', 'VIEW_EVIDENCE',
+  'VIEW_KEYS', 'WEIGHT_VALUES', 'acyclicPrerequisites', 'agentText', 'agentView', 'applyFixes', 'applyRuleSettings',
   'blockRevision', 'checkMermaid', 'compareRisks', 'constraintNote', 'decisionLog', 'decisionLogMarkdown',
   'dependencyProblems', 'diffSmd', 'documentConstraints', 'documentRisks', 'dueState', 'duplicateIds',
   'edgeNeeds', 'edgeTypes', 'estimateTokens', 'evidenceRecords', 'extractTasks', 'feedbackUpdates',
@@ -34,7 +34,7 @@ const EXPECTED_STABLE_EXPORTS = [
   'frontMatterValues', 'ganttDate', 'ganttDocument', 'getDocumentInfo', 'hasMermaidFence', 'idList',
   'indexEntry', 'inlineText', 'isInactiveDecision', 'isKnownDirective', 'mandatoryClosure', 'markdownToSmd',
   'matchLanguage', 'mermaidBlocks', 'orderByPrerequisites', 'outline', 'outlineProvenance', 'parseFenceInfo',
-  'parseFrontMatter', 'parseSelector', 'parseSmd', 'pointerLine', 'queryDocuments', 'queryResultJson',
+  'parseFrontMatter', 'parseSelector', 'parseSmd', 'peopleOnly', 'pointerLine', 'queryDocuments', 'queryResultJson',
   'queryResultSummary', 'querySmd', 'queryView', 'readRuleConfig', 'readSmd', 'rehypeSmd', 'relatedDocs',
   'relatedEntries', 'remarkSmd', 'renderPage', 'renderRiskPage', 'renderSmd', 'renderSmdFile',
   'renderStandaloneHtml', 'resolveId', 'revisionOfText', 'riskBand', 'riskLine', 'riskMatrix',
@@ -46,12 +46,16 @@ const EXPECTED_STABLE_EXPORTS = [
 ];
 
 const EXPECTED_EXPERIMENTAL_EXPORTS = [
-  'CLOSED_STATES', 'IMPORT_FORMATS', 'NOTION_LIMITS', 'acceptSuggestion', 'addComment', 'addIssueLink',
-  'addSuggestion', 'answerQuestion', 'buildSite', 'checkTaskLine', 'incorporateQuestion', 'issueDraft',
-  'issueKey', 'issueTasks', 'madrToSmd', 'notionRequests', 'parseIssueRefs', 'planIssueSync', 'rebaseItem',
-  'rejectSuggestion', 'reopenItem', 'resolveComment', 'reviewItems', 'smdToConfluence', 'smdToNotion',
-  'specKitTasksToSmd', 'statusChanges', 'statusReport', 'statusReportMarkdown', 'stripIssueRefs',
-  'taskIssueRef', 'withdrawItem', 'withoutReviewBlocks',
+  'CLOSED_STATES', 'DEFAULT_ALPHA', 'DEFAULT_BETA', 'DEFAULT_HOP_DECAY', 'DEFAULT_SEMANTIC_THRESHOLD', 'EMBEDDING_DIM',
+  'IMPLICIT_IGNORE_SIGNAL', 'IMPORT_FORMATS', 'NOTION_LIMITS', 'STRUCTURAL_BASE_WEIGHT', 'WEIGHT_MAX', 'WEIGHT_MIN',
+  'acceptSuggestion', 'addComment', 'addIssueLink', 'addSuggestion', 'answerQuestion', 'buildAllCrossDocumentEdges',
+  'buildSemanticGraphModel', 'buildSite', 'checkTaskLine', 'computeEdgeId', 'computeNodeId', 'computePairwiseCrossDocEdges',
+  'computeSectionEmbedding', 'computeUpdatedEdgeWeight', 'cosineSimilarity', 'deserializeEmbedding', 'incorporateQuestion',
+  'issueDraft', 'issueKey', 'issueTasks', 'madrToSmd', 'notionRequests', 'parseAdaptiveDocument', 'parseIssueRefs',
+  'planIssueSync', 'rebaseItem', 'rejectSuggestion', 'renderSemanticGraphView', 'reopenItem', 'resolveComment',
+  'resolveExplicitReferenceEdges', 'reviewItems', 'roundWeight', 'serializeEmbedding', 'smdToConfluence', 'smdToNotion',
+  'specKitTasksToSmd', 'statusChanges', 'statusReport', 'statusReportMarkdown', 'stripIssueRefs', 'taskIssueRef',
+  'tokenizeForEmbedding', 'withdrawItem', 'withoutReviewBlocks',
 ];
 
 test('r-09: stable (.) and ./experimental source entries match their API snapshots with zero overlap', () => {

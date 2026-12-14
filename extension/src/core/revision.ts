@@ -2,7 +2,9 @@ import { CONTAINER_OPEN, parseContainerInfo } from './containers';
 import { idOwners, parseSmd } from './parse';
 import { documentBlocks } from './documentBlocks';
 import { REVIEW_CONTAINERS } from './reviewKinds';
+import { withoutHeadingAttrs } from './sections';
 import { sha256Hex } from './sha256';
+import { splitTaskId } from './taskId';
 import { stripTrailingHashes } from './util';
 
 /**
@@ -45,8 +47,7 @@ export { REVIEW_CONTAINERS } from './reviewKinds';
 const RESPONSE_CONTAINERS: readonly string[] = [...REVIEW_CONTAINERS, 'evidence'];
 
 const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+(.*)$/;
-const TRAILING_ID = /\s*\{#[^}\s]+\}\s*$/;
-const HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
+const HEADING = /^ {0,3}#{1,6}[ \t]+((?:[^\s\r\n][^\r\n]*)?)$/;
 
 /** The revision of a text: the first 12 hex digits of its SHA-256 (as `revisionOf` for documents). */
 export function revisionOfText(text: string): string {
@@ -85,7 +86,7 @@ export function blockRevision(text: string, id: string): BlockRevision {
     const next = at >= 0 ? headings[at + 1] : undefined;
     const end = (next?.line ?? lines.length) - 1;
     const matched = HEADING.exec(lines[owner.line]);
-    const title = (matched ? stripTrailingHashes(matched[1]) : lines[owner.line]).replace(TRAILING_ID, '');
+    const title = withoutHeadingAttrs(matched ? stripTrailingHashes(matched[1]) : lines[owner.line]);
     const body = normalized(own(owner.line + 1, end));
     return done(`${title}\n${body}`, owner.line, end, 'heading');
   }
@@ -101,7 +102,7 @@ export function blockRevision(text: string, id: string): BlockRevision {
   }
 
   const task = TASK.exec(lines[owner.line]);
-  if (task) return done(task[1].replace(TRAILING_ID, ''), owner.line, owner.line, 'task');
+  if (task) return done(splitTaskId(task[1]).text, owner.line, owner.line, 'task');
   return done(normalized([lines[owner.line]]), owner.line, owner.line, 'other');
 }
 

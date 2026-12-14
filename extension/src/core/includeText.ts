@@ -1,8 +1,8 @@
 import { FigureCounter, type Figure } from './figures';
 import { parseFrontMatter } from './frontmatter';
 import {
-  containerEnd, dirOf, findIncludes, includeRequest, innerScope, loadInclude, outsideCode, rebaseFenceFile, rebaseUrl, rootScope, shiftedLevel,
-  type IncludeBlock, type IncludeScope, type IncludeSource, type LoadedInclude,
+  containerEnd, dirOf, findIncludes, hasIncludes, includeRequest, innerScope, loadInclude, outsideCode, pairedClose, rebaseFenceFile, rebaseUrl, rootScope,
+  shiftedLevel, type IncludeBlock, type IncludeScope, type IncludeSource, type LoadedInclude,
 } from './include';
 import { findLinks } from './links';
 import {
@@ -25,10 +25,30 @@ export function includedLines(include: LoadedInclude): string[] {
   const lines = [...include.lines];
   const dir = dirOf(include.path);
   if (dir) rebaseLinks(lines, dir);
+  const setextLevels = include.shift ? setextHeadingsOf(include) : undefined;
   for (const [i, fence] of outsideCode(lines, include.start, include.end)) {
-    lines[i] = fence ? rebaseFenceFile(lines[i], dir) : shiftHeading(lines[i], include.shift);
+    if (fence) {
+      lines[i] = rebaseFenceFile(lines[i], dir);
+    } else if (setextLevels?.has(i)) {
+      const level = shiftedLevel(setextLevels.get(i)!, include.shift);
+      lines[i] = `${'#'.repeat(level)} ${lines[i].trim()}`;
+      if (i + 1 <= include.end) lines[i + 1] = '';
+    } else {
+      lines[i] = shiftHeading(lines[i], include.shift);
+    }
   }
   return lines;
+}
+
+function setextHeadingsOf(include: LoadedInclude): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const h of parseSmd(include.lines.join('\n')).headings) {
+    if (h.line < include.start || h.line >= include.end) continue;
+    if (!/^ {0,3}#/.test(include.lines[h.line] ?? '') && /^ {0,3}[=-]+\s*$/.test(include.lines[h.line + 1] ?? '')) {
+      map.set(h.line, h.level);
+    }
+  }
+  return map;
 }
 
 /**
@@ -88,7 +108,7 @@ function rebaseLinks(lines: string[], dir: string): void {
 
 function shiftHeading(line: string, shift: number): string {
   if (!shift) return line;
-  const m = /^(\s{0,3})(#{1,6})(?=\s|$)/.exec(line);
+  const m = /^( {0,3})(#{1,6})(?=\s|$)/.exec(line);
   return m ? m[1] + '#'.repeat(shiftedLevel(m[2].length, shift)) + line.slice(m[0].length) : line;
 }
 
@@ -189,4 +209,43 @@ function expandFigures(block: IncludeBlock, doc: FigureDocument, walk: FigureWal
   const figures = parseSmd(text).figures.map((f) => ({ ...f, line: f.line + offset }));
   numberDocument({ key: includeKey(doc.key, block.line), lines: inc.lines, figures, from: inc.start, to: inc.end, scope: innerScope(scope, inc) }, walk);
   return containerEnd(doc.lines, block.line, walk.spec, doc.from);
+}
+
+/**
+ * Expand resolved `:::include` blocks in `text` into a single flat source string (replacing fallback bodies when
+ * loaded, keeping fallback bodies when missing or unavailable). Used by computed summary blocks and site search.
+ */
+export function expandIncludedSource(
+  text: string,
+  readFile: ((relativePath: string) => string | undefined) | undefined,
+  scope?: IncludeScope,
+): string {
+  if (!readFile || !hasIncludes(text)) return text;
+  const fm = parseFrontMatter(text);
+  const lines = text.split(/\r?\n/);
+  const found = findIncludes(lines, fm.bodyStartLine);
+  if (!found.length) return text;
+  const activeScope = scope ?? rootScope(text);
+  const src = includeSource(readFile);
+  const out: string[] = lines.slice(0, fm.bodyStartLine);
+  let cursor = fm.bodyStartLine;
+  for (const incBlock of found) {
+    if (incBlock.line < cursor) continue;
+    out.push(...lines.slice(cursor, incBlock.line));
+    const close = pairedClose(lines, incBlock.line, fm.bodyStartLine);
+    const request = includeRequest(incBlock.info.attrs.values);
+    const loaded = request ? loadInclude(request, activeScope, src) : undefined;
+    if (loaded?.ok) {
+      const slice = includedLines(loaded.include).slice(loaded.include.start, loaded.include.end + 1);
+      const childText = ['', ...slice].join('\n');
+      const expandedChild = expandIncludedSource(childText, readFile, innerScope(activeScope, loaded.include));
+      out.push(...expandedChild.split('\n').slice(1));
+    } else {
+      const bodyEnd = close.own ? close.end - 1 : close.end;
+      out.push(...lines.slice(incBlock.line + 1, bodyEnd + 1));
+    }
+    cursor = close.end + 1;
+  }
+  out.push(...lines.slice(cursor));
+  return out.join('\n');
 }

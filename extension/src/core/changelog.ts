@@ -1,7 +1,7 @@
 import { closeContainers, closerColons, CONTAINER_CLOSE, CONTAINER_OPEN, displayMath, parseContainerInfo } from './containers';
-import { closesFence, CODE_FENCE_OPEN } from './scanBlocks';
+import { closesFence } from './scanBlocks';
 import { withoutHeadingAttrs } from './sections';
-import { stripTrailingHashes } from './util';
+import { codeFenceOpen, stripTrailingHashes } from './util';
 import type { SpecVersion } from './specVersion';
 
 /**
@@ -181,9 +181,9 @@ class ChangelogScanner {
       if (closesFence(line, this.fence)) this.fence = null;
       return true;
     }
-    const mark = CODE_FENCE_OPEN.exec(line);
-    if (mark) this.fence = mark[1];
-    return !!mark;
+    const open = codeFenceOpen(line);
+    if (open) this.fence = open.marker;
+    return Boolean(open);
   }
 
   /** Entries are the headings at the highest level used directly inside the block; deeper ones are their sections. */

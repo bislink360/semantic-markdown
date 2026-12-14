@@ -1,9 +1,10 @@
 // Enforces core/ browser-safety (#C1), host-layer isolation (editor/, services/, webview/),
-// core/ architectural layer DAG (L0 <- L1 <- ...), and 0 runtime import cycles (Tarjan SCC).
+// core/ architectural layer DAG (L0 <- L1 <- ..., both runtime and type-only), and 0 runtime import cycles (Tarjan SCC).
 // Run: node scripts/check-arch.mjs
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'src');
@@ -18,7 +19,7 @@ const NODE_BUILTINS = new Set([
   'stream', 'string_decoder', 'timers', 'tls', 'tty', 'url', 'util', 'v8', 'vm', 'worker_threads', 'zlib',
 ]);
 
-// Core architectural layers (D1): lower layers may never runtime-import higher layers.
+// Core architectural layers (D1): lower layers may never import (runtime or type-only) higher layers.
 // L0: pure vocabulary, grammar, utility and value-type leaves.
 const CORE_L0 = new Set([
   'core/cdnPins.ts',
@@ -29,13 +30,15 @@ const CORE_L0 = new Set([
   'core/locales.ts',
   'core/paths.ts',
   'core/result.ts',
+  'core/ruleCodes.ts',
   'core/spec.ts',
   'core/specVersion.ts',
   'core/typography.ts',
   'core/util.ts',
+  'core/xml.ts',
 ]);
 
-// L1: low-level lexical, frontmatter, fence, container, scanner, i18n, and schema modules.
+// L1: low-level lexical, frontmatter, fence, container, scanner, i18n, rules, and schema modules.
 const CORE_L1 = new Set([
   'core/attrs.ts',
   'core/cdnAssets.ts',
@@ -44,6 +47,7 @@ const CORE_L1 = new Set([
   'core/frontmatter.ts',
   'core/frontmatterSchema.ts',
   'core/i18n.ts',
+  'core/rules.ts',
   'core/scanBlocks.ts',
   'core/sections.ts',
   'core/taskId.ts',
@@ -66,6 +70,51 @@ function walkTs(dir) {
   return out;
 }
 
+function collectImports(filePath, text) {
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const found = [];
+
+  function visit(node) {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      let isTypeOnly = false;
+      if (clause) {
+        if (clause.isTypeOnly) {
+          isTypeOnly = true;
+        } else if (!clause.name && clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+          const els = clause.namedBindings.elements;
+          isTypeOnly = els.length > 0 && els.every((e) => e.isTypeOnly);
+        }
+      }
+      found.push({ spec: node.moduleSpecifier.text, isTypeOnly });
+      return;
+    }
+    if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      let isTypeOnly = Boolean(node.isTypeOnly);
+      if (!isTypeOnly && node.exportClause && ts.isNamedExports(node.exportClause)) {
+        const els = node.exportClause.elements;
+        isTypeOnly = els.length > 0 && els.every((e) => e.isTypeOnly);
+      }
+      found.push({ spec: node.moduleSpecifier.text, isTypeOnly });
+      return;
+    }
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+      found.push({ spec: node.argument.literal.text, isTypeOnly: true });
+    } else if (ts.isCallExpression(node) && node.arguments.length >= 1 && ts.isStringLiteral(node.arguments[0])) {
+      const callee = node.expression;
+      const isDynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire = ts.isIdentifier(callee) && callee.text === 'require';
+      if (isDynamicImport || isRequire) {
+        found.push({ spec: node.arguments[0].text, isTypeOnly: false });
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  ts.forEachChild(sf, visit);
+  return found;
+}
+
 const files = walkTs(srcDir);
 const rel = (p) => relative(srcDir, p).replace(/\\/g, '/');
 const fileSet = new Set(files.map(rel));
@@ -77,14 +126,7 @@ for (const f of files) {
   const r = rel(f);
   const text = readFileSync(f, 'utf8');
   const runtimeImports = [];
-  const re = /^(?:import|export)\s+(type\s+)?([\s\S]*?from\s+)?['"]([^'"]+)['"]/gm;
-  let m;
-  while ((m = re.exec(text))) {
-    const clause = (m[2] || '').trim();
-    const allInlineTypes = /^\{[^}]*\}\s*from$/.test(clause)
-      && clause.slice(1, clause.lastIndexOf('}')).split(',').map((s) => s.trim()).filter(Boolean).every((s) => s.startsWith('type '));
-    const isTypeOnly = Boolean(m[1]) || allInlineTypes;
-    const spec = m[3];
+  for (const { spec, isTypeOnly } of collectImports(f, text)) {
     if (spec.startsWith('.')) {
       const resolved = posix.normalize(posix.join(posix.dirname(r), spec));
       const target = fileSet.has(`${resolved}.ts`)
@@ -95,11 +137,11 @@ for (const f of files) {
       if (r.startsWith('core/') && !target.startsWith('core/')) {
         violations.push(`core/ purity violation: ${r} imports outside core (${target})`);
       }
-      if (!isTypeOnly && r.startsWith('core/') && target.startsWith('core/')) {
+      if (r.startsWith('core/') && target.startsWith('core/')) {
         const fromLayer = coreLayer(r);
         const toLayer = coreLayer(target);
         if (fromLayer < toLayer) {
-          violations.push(`core/ DAG layer violation: L${fromLayer} ${r} runtime-imports L${toLayer} ${target}`);
+          violations.push(`core/ DAG layer violation: L${fromLayer} ${r} ${isTypeOnly ? 'type-' : 'runtime-'}imports L${toLayer} ${target}`);
         }
       }
       if (!isTypeOnly && r.startsWith('webview/') && !target.startsWith('webview/')) {

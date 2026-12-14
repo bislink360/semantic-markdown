@@ -180,6 +180,26 @@
           ],
           "description": "Every decision/… rule. Exact codes win."
         },
+        "alternatives/*": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Every alternatives/… rule. Exact codes win."
+        },
+        "incident/*": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "Every incident/… rule. Exact codes win."
+        },
         "review/*": {
           "enum": [
             "off",
@@ -1439,6 +1459,46 @@
             "hint"
           ],
           "description": "A :progress{basis=tasks} also has a value, which is ignored"
+        },
+        "depends/outside-task": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": ":depends[…] used outside a task list item, where nothing tracks it as a dependency edge"
+        },
+        "alternatives/decides-type": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "decides on ::::alternatives names a block that isn't a :::decision"
+        },
+        "alternatives/multiple-chosen": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "More than one :::option inside the same ::::alternatives has status=chosen"
+        },
+        "incident/order": {
+          "enum": [
+            "off",
+            "error",
+            "warning",
+            "info",
+            "hint"
+          ],
+          "description": "A :::incident has timestamps out of chronological order (detected ≤ mitigated ≤ resolved)"
         }
       },
       "additionalProperties": false

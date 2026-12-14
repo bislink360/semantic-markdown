@@ -19,7 +19,7 @@ export interface CommandOptions {
   readonly checksOwn?: boolean;
 }
 
-const VIEW_FLAGS = ['--exact', '--brief', '--include-human', '--embed', '--no-includes', '--no-lines', '--constraints', '--views', '--inspect'];
+const VIEW_FLAGS = ['--exact', '--brief', '--embed', '--no-includes', '--no-lines', '--constraints', '--views', '--inspect'];
 const VIEW_VALUES = ['--max-tokens', '--tokenizer', '--section', '--provenance', '--view', '--today', '--included-instructions'];
 
 /** Every command and the options it reads. Aliases (render, to-md, pdf, docx) have their own entries. */
@@ -31,7 +31,7 @@ export const COMMAND_OPTIONS: Readonly<Record<string, CommandOptions>> = {
   tasks: { flags: ['--json', '--csv', '--gantt', '--smd', '--all'], values: ['--order', '--mine', '-o', '--title', '--today'] },
   risks: { flags: ['--all', '--html', '--json'], values: ['--status', '--owner', '-o'] },
   trace: { flags: ['--uncovered', '--json'], values: ['--today'] },
-  query: { flags: ['--json', '--titles', '--brief', '--no-lines', '--constraints', '--contract'], values: ['--follow', '--direction', '--depth', '--provenance', '--today', '--included-instructions'] },
+  query: { flags: ['--json', '--titles', '--brief', '--no-lines', '--constraints', '--contract', '--graph', '--bidirectional', '--context'], values: ['--follow', '--direction', '--depth', '--provenance', '--today', '--included-instructions', '--hops', '--top-k', '--min-weight', '--max-tokens', '--session', '--dir'] },
   rev: { flags: ['--json'] },
   updates: { flags: ['--json'], values: ['--since', '--today'] },
   diff: { flags: ['--json', '--brief', '--no-lines', '--exit-code'], values: ['--since', '--today'] },
@@ -39,7 +39,10 @@ export const COMMAND_OPTIONS: Readonly<Record<string, CommandOptions>> = {
   decisions: { flags: ['--json', '--md'], values: ['--status', '--owner', '-o', '--title'] },
   report: { values: ['--since', '-o', '--today', '--title'] },
   issues: { flags: ['--apply', '--create', '--close', '--json'], values: ['--label', '--repo', '--today'] },
-  index: { flags: ['--compact'], values: ['-o', '--today'] },
+  index: { flags: ['--compact', '--graph', '--force', '--reset-weights', '--json'], values: ['-o', '--today', '--dir'] },
+  graph: { flags: ['--force', '--reset-weights', '--json', '--bidirectional', '--context', '--brief', '--no-lines'], values: ['--dir', '--hops', '--top-k', '--min-weight', '--max-tokens', '--edge', '--signal', '--session'] },
+  feedback: { flags: ['--json'], values: ['--edge', '--signal', '--session', '--dir'] },
+  inspect: { flags: ['--json'], values: ['--top-k', '--dir'] },
   validate: { flags: ['--json', '--strict', '--no-mermaid', '--fix'], values: ['--format', '--summary', '--config', '--today', '--stale-after'] },
   fmt: { flags: ['--check', '--stdout'] },
   merge: { flags: ['--install', '--uninstall'], values: ['--dir', '--command'] },
@@ -55,9 +58,9 @@ export const COMMAND_OPTIONS: Readonly<Record<string, CommandOptions>> = {
   pdf: { flags: ['--comments', '--landscape', '--offline'], values: ['-o', '--lang', '--format', '--browser', '--today'] },
   docx: { flags: ['--comments', '--html-only'], values: ['-o', '--lang', '--reference-doc', '--pandoc', '--engine'] },
   'from-md': { values: ['--from', '-o', '--today'] },
-  init: { flags: ['--no-mcp'], values: ['--template', '--title', '--today', '--agent', '--dir'] },
+  init: { flags: ['--no-mcp', '--graph', '--json'], values: ['--template', '--title', '--today', '--agent', '--dir'] },
   templates: {},
-  mcp: { flags: ['--allow-write', '--allow-suggest', '--legacy-tools'], values: ['--root', '--included-instructions'] },
+  mcp: { flags: ['--allow-write', '--allow-suggest', '--allow-graph', '--legacy-tools'], values: ['--root', '--included-instructions'] },
   lsp: { flags: ['--stdio'], open: true },
   skills: { flags: ['--global'], values: ['--target', '--only', '--dir'] },
 };

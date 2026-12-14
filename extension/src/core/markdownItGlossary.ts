@@ -115,6 +115,7 @@ function entryTokens(state: StateCore, item: Token[], split: SplitEntry, entries
   const [, paragraphOpen, inline, paragraphClose] = item;
   const id = termId(split.term);
   const dt = block(state, 'smd_glossary_term_open', 'dt', 1, item[0]);
+  dt.meta = { glossaryTermId: id };
   if (!ids.has(id)) {
     ids.add(id);
     dt.attrSet('id', id);

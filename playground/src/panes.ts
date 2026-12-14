@@ -4,6 +4,7 @@
  * render their fallback notes instead of reading anything.
  */
 import { agentView } from '../../extension/src/core/agentView';
+import { renderSemanticGraphView } from '../../extension/src/core/graphVisualizer';
 import { mermaidBlocks } from '../../extension/src/core/mermaid';
 import { renderSmd } from '../../extension/src/core/render';
 import { smdToMarkdown } from '../../extension/src/core/toMarkdown';
@@ -34,8 +35,14 @@ export interface AgentPane {
   originalTokens: number;
 }
 
+export interface GraphPane extends PreviewPane {
+  nodes: number;
+  edges: number;
+}
+
 export interface Panes {
   preview: PreviewPane;
+  graph: GraphPane;
   /** The Compare tab's .md side, by renderer, then by mode (compareMarkdown.ts). */
   compare: Record<MarkdownRenderer, Record<CompareMode, PreviewPane>>;
   agent: AgentPane;
@@ -66,6 +73,23 @@ export function previewPane(text: string, options: PaneOptions = {}): PreviewPan
     // The message is text, not markup: escape it before it becomes part of the frame's HTML.
     const message = failure('preview', error).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     return { html: `<article class="smd-doc"><p class="smd-error">${message}</p></article>`, lang: 'en', mermaid: false };
+  }
+}
+
+export function graphPane(text: string, options: PaneOptions = {}): GraphPane {
+  try {
+    const result = renderSemanticGraphView(text, { today: options.today });
+    return {
+      html: result.html,
+      lang: result.lang,
+      theme: result.theme,
+      mermaid: false,
+      nodes: result.stats.nodes,
+      edges: result.stats.edges,
+    };
+  } catch (error) {
+    const message = failure('semantic graph', error).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    return { html: `<article class="smd-doc"><p class="smd-error">${message}</p></article>`, lang: 'en', mermaid: false, nodes: 0, edges: 0 };
   }
 }
 
@@ -145,6 +169,7 @@ export function renderPanes(text: string, options: PaneOptions = {}): Panes {
   };
   return {
     preview,
+    graph: graphPane(text, options),
     compare,
     agent: agentPane(text, options),
     diagnostics: diagnosticsPane(text, options),

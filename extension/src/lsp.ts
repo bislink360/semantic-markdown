@@ -49,6 +49,7 @@ export interface LanguageServerOptions {
 const SYMBOL_KIND: Record<SmdSymbol['kind'], number> = {
   heading: 15, decision: 24, risk: 14, api: 6, requirement: 11, constraint: 20, acceptance: 17, assumption: 13, evidence: 19,
   'non-goals': 21, limitation: 22, deprecated: 26,
+  alternatives: 10, option: 22, schema: 23, milestone: 4, gate: 17, incident: 24,
 };
 const SEVERITY: Record<Diagnostic['severity'], number> = { error: 1, warning: 2, info: 3, hint: 4 };
 const TEXT_DOCUMENT_SYNC_FULL = 1;
@@ -248,7 +249,8 @@ export class SmdLanguageServer {
     const to = params.range.end.line;
     return this.currentDiagnostics(document).filter((d) => d.fix && d.line >= from && d.line <= to).map((d) => {
       const fix = d.fix!;
-      const edit = { range: document.range(fix.line, fix.column, fix.endColumn), newText: fix.replacement };
+      const newText = document.text.includes('\r\n') ? fix.replacement.replace(/\r?\n/g, '\r\n') : fix.replacement;
+      const edit = { range: document.range(fix.line, fix.column, fix.endColumn), newText };
       return {
         title: fix.title, kind: 'quickfix', diagnostics: [toLspDiagnostic(document, d)], isPreferred: true,
         edit: { changes: { [document.uri]: [edit] } },

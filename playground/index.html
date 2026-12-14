@@ -38,6 +38,7 @@
   <section class="pane output-pane" aria-label="Output">
     <div class="tabs" role="tablist" aria-label="Views">
       <button type="button" role="tab" id="tab-preview" aria-controls="panel-preview" aria-selected="true">Preview</button>
+      <button type="button" role="tab" id="tab-graph" aria-controls="panel-graph" aria-selected="false" tabindex="-1">Graph <span id="graph-count" class="count"></span></button>
       <button type="button" role="tab" id="tab-compare" aria-controls="panel-compare" aria-selected="false" tabindex="-1">Compare with .md</button>
       <button type="button" role="tab" id="tab-agent" aria-controls="panel-agent" aria-selected="false" tabindex="-1">Agent view <span id="agent-tokens" class="count"></span></button>
       <button type="button" role="tab" id="tab-diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1">Diagnostics <span id="diagnostics-count" class="count"></span></button>
@@ -45,6 +46,9 @@
     </div>
     <div class="panel" role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
       <iframe id="preview" title="Preview" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>
+    </div>
+    <div class="panel" role="tabpanel" id="panel-graph" aria-labelledby="tab-graph" hidden>
+      <iframe id="graph" title="Semantic graph" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>
     </div>
     <div class="panel" role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" hidden>
       <div class="compare">

@@ -9,7 +9,7 @@ Run `node <this-skill-dir>/scripts/smd.cjs <command>` (or `smd` on PATH; Node 22
 
 1. **Small file (under ≈6 KB): read it directly**, leaving out `:::human` blocks and `{agent=skip}` sections with all their subsections, as the tool does.
 2. **`smd read FILE`**: the whole agent view up to 2,000 tokens, else an outline with line ranges and costs.
-3. **Read only what you need:** `smd agent FILE --section "Heading"` (repeatable; it carries the rules that apply). Before acting on a `smd query` match, add `--contract`.
+3. **Read only what you need:** `smd agent FILE --section "Heading"` (repeatable; it carries the rules that apply). Before acting on a `smd query` match, add `--contract`. When `.semantic-md/graph.db` exists, `smd graph query "<topic_or_node_id>" --context [--max-tokens 2000]` retrieves multi-hop weighted context across files (and `smd graph feedback --edge <id> --signal accepted|edited|rejected` updates weights).
 4. **Open raw lines only to edit** (headings carry `[L42]`), never to read what an agent view left out. To write, use `semantic-markdown-writer`.
 
 The MCP `read` tool does the same (`sections` for step 3).

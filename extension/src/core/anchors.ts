@@ -45,6 +45,7 @@ export interface AnchorLink {
  * (decoded, relative to `text`'s document; `''` for a same-document `#anchor`) is that document.
  */
 export function linksToAnchor(text: string, id: string, isTarget: (path: string) => boolean): AnchorLink[] {
+  if (!text.includes('#')) return [];
   const found: AnchorLink[] = [];
   for (const link of findLinks(text).links) {
     const hash = link.target.indexOf('#');

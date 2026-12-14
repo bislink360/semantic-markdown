@@ -69,7 +69,9 @@ export function langFromPath(path: string): string {
 
 /** Slice a file's text to an inclusive 1-based line range. */
 export function sliceLines(text: string, range?: [number, number]): { text: string; outOfRange: boolean } {
-  const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const normalized = text.replace(/\r\n?/g, '\n');
+  if (!normalized) return { text: '', outOfRange: Boolean(range) };
+  const lines = normalized.replace(/\n$/, '').split('\n');
   if (!range) return { text: lines.join('\n') + '\n', outOfRange: false };
   const [start, end] = range;
   return { text: lines.slice(start - 1, end).join('\n') + '\n', outOfRange: start > lines.length || end > lines.length };

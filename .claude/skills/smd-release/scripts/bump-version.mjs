@@ -6,10 +6,12 @@
 // Updates: extension/package.json, extension/package-lock.json, npm/package.json,
 // integrations/obsidian/manifest.json and versions.json, integrations/mkdocs/pyproject.toml,
 // .claude-plugin/plugin.json, server.json (the MCP registry entry),
-// extension/CHANGELOG.md (new "## X.Y.Z — YYYY-MM-DD" section with empty headings).
+// extension/CHANGELOG.md (new "## X.Y.Z — YYYY-MM-DD" section with empty headings),
+// and rebuilds committed bundles (skills/semantic-markdown-reader/scripts/smd.cjs and
+// integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs) when extension/node_modules is installed.
 // Does not commit, tag or publish.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -63,5 +65,11 @@ if (!changelog.includes(`## ${next} `)) {
   const entry = `## ${next} — ${today}\n\n### ⚠️ Breaking changes\n\n### Added\n\n### Changed\n\n### Deprecated\n\n### Fixed\n\n`;
   writeFileSync(changelogPath, changelog.replace(/^(# Changelog\s*\n\n)/, `$1${entry}`));
   console.log(`added "## ${next}" to extension/CHANGELOG.md (fill it in; delete empty headings)`);
+}
+const extDir = join(ROOT, 'extension');
+if (existsSync(join(extDir, 'node_modules')) && existsSync(join(extDir, 'scripts', 'build.mjs'))) {
+  const build = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: extDir, encoding: 'utf8' });
+  if (build.status !== 0) throw new Error(build.stderr || build.stdout);
+  console.log('rebuilt skills/semantic-markdown-reader/scripts/smd.cjs and integrations/mkdocs/mkdocs_semantic_markdown/bridge.cjs');
 }
 console.log(`\n${extPkg.version} → ${next}. Next: npm run build && npm run build:npm (in extension/), then run release-check.mjs.`);

@@ -311,6 +311,36 @@ const errorNote: Rule = (el, ctx) => {
   return el.tag === 'div' ? [element(PARAGRAPH, [note])] : [note];
 };
 
+function svgLabel(el: HtmlElement): string {
+  const aria = el.attrs.get('aria-label')?.trim();
+  if (aria) return aria;
+  const titleEl = childElement(el, isTag('title'));
+  return titleEl ? textContent(titleEl.children).trim() : '';
+}
+
+const sparklineSvg: Rule = (el) => {
+  const summary = svgLabel(el);
+  return summary ? [element(EMPHASIS, [text(`(${summary})`)])] : [];
+};
+
+const graphSvg: Rule = (el) => {
+  const summary = svgLabel(el);
+  const items = el.children
+    .filter((c): c is HtmlElement => c.kind === 'element' && c.tag === LINK)
+    .map((a) => {
+      const href = a.attrs.get(HREF) ?? '';
+      const labelText = childElement(a, isTag('title')) ? textContent(childElement(a, isTag('title'))!.children).trim() : textContent(a.children).trim();
+      return element('li', href ? [element(LINK, [text(labelText)], { href })] : [text(labelText)]);
+    });
+  const head = summary ? [element(PARAGRAPH, [element(EMPHASIS, [text(summary)])])] : [];
+  return [...head, ...(items.length ? [element('ul', items)] : [])];
+};
+
+const genericSvg: Rule = (el) => {
+  const summary = svgLabel(el);
+  return summary ? [element(EMPHASIS, [text(summary)])] : [];
+};
+
 /** Rules by class, for the renderer's own markup; the first class of an element with a rule wins. */
 const CLASS_RULES = new Map<string, Rule>([
   ['smd-doc-header', documentHeader],
@@ -333,10 +363,23 @@ const CLASS_RULES = new Map<string, Rule>([
   ['smd-decision-title', boldParagraph],
   ['smd-risk-head', boldParagraph],
   ['smd-risk-matrix-title', boldParagraph],
+  ['smd-computed-title', boldParagraph],
+  ['smd-compare-title', boldParagraph],
+  ['smd-metrics-title', boldParagraph],
   ['smd-glossary-title', boldParagraph],
   ['smd-changelog-title', boldParagraph],
   ['smd-code-title', boldParagraph],
   ['smd-decision-head', joinedParagraph(DOT)],
+  ['smd-alternatives-head', joinedParagraph(DOT)],
+  ['smd-compare-pane-head', joinedParagraph(': ')],
+  ['smd-block-backlinks', joinedParagraph(' ')],
+  ['smd-health-tile', (el, ctx) => [element(PARAGRAPH, joined(' ')(el, ctx))]],
+  ['smd-trace-meter', (el, ctx) => [element(PARAGRAPH, convert(el.children, ctx))]],
+  ['smd-trace-meter-head', joined(': ')],
+  ['smd-trace-meter-track', drop],
+  ['smd-metrics-grid', (el, ctx) => el.children.filter((c): c is HtmlElement => c.kind === 'element').map((c) => element(PARAGRAPH, convertElement(c, ctx)))],
+  ['smd-sparkline', sparklineSvg],
+  ['smd-graph-svg', graphSvg],
   ['smd-decision-status', capitalized],
   ['smd-risk-facts', wrapIn(PARAGRAPH)],
   ['smd-api-head', joinedParagraph(' ')],
@@ -383,5 +426,5 @@ const TAG_RULES = new Map<string, Rule>([
   ['pre', preformatted],
   ['input', input],
   ['math', verbatim],
-  ['svg', verbatim],
+  ['svg', genericSvg],
 ]);

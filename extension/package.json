@@ -2,7 +2,7 @@
   "name": "semantic-markdown",
   "displayName": "Semantic Markdown (.smd)",
   "description": "Semantic Markdown: Markdown for humans and AI agents. Callouts, colors, diagrams, math, decisions, risks, APIs, KPIs — with live preview, validation, and token-efficient agent views.",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "publisher": "bislink360",
   "author": {
     "name": "Roshan Alwis"
@@ -167,6 +167,18 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "smd.openGraph",
+        "title": "Open Semantic Graph",
+        "category": "Semantic Markdown",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "smd.openGraphToSide",
+        "title": "Open Semantic Graph to the Side",
+        "category": "Semantic Markdown",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
         "command": "smd.openBlockEditor",
         "title": "Open Block Editor",
         "category": "Semantic Markdown"
@@ -315,6 +327,11 @@
       "editor/title": [
         {
           "command": "smd.openPreviewToSide",
+          "when": "editorLangId == smd",
+          "group": "navigation"
+        },
+        {
+          "command": "smd.openGraphToSide",
           "when": "editorLangId == smd",
           "group": "navigation"
         },

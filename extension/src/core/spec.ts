@@ -559,13 +559,6 @@ export const INLINE_DIRECTIVES: Readonly<Record<string, InlineDirectiveSpec>> = 
 };
 
 /**
- * The inline directives spec v1 reads, frozen for good (semantic tags RFC, D5). New directives exist only in spec v2,
- * so adding one to INLINE_DIRECTIVES changes no `smd: 1` document, and `smd migrate --to 2` keeps escaping v1 text
- * such as `:since[1.6]`. Never add a name here.
- */
-export const V1_DIRECTIVES: readonly string[] = ['badge', 'kbd', 'progress', 'mention', 'status', 'priority', 'due', 'metric', 'ref'];
-
-/**
  * Attributes whose value names blocks by id, one id or a comma-separated list (`verifies=R1,R2`, semantic tags R15),
  * with the containers that take each. The validator checks every id they name (`ref/unknown`, `ref/ambiguous`).
  * Phase 2 added `depends-on`, `supports`, `contradicts`, `supersedes` and `between`, and the review blocks `for`. Phase 3
@@ -582,6 +575,7 @@ export const ID_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = {
   for: ['comment', 'suggestion'],
   affects: ['limitation'],
   decides: ['alternatives'],
+  root: ['dependency-graph'],
 };
 
 /**
@@ -604,32 +598,14 @@ export const EDGE_KINDS: Readonly<Record<string, 'navigation' | 'mandatory' | 'e
   for: 'review',
   affects: 'evidence',
   decides: 'navigation',
+  root: 'navigation',
 };
 
 /**
- * Enumerated attributes added in 4.1, by block (`:::question`) or directive (`:progress`). Before 4.1 a value written
- * there was only an unknown attribute, a warning, so an invalid value stays a warning until the next major release
- * instead of becoming an `attrs/value` error (a valid document must not become invalid in a minor release).
+ * Enumerated attributes deferred to warning severity before 8.0.0. Empty as of 8.0.0 so all invalid enumerated
+ * attribute values consistently report `'error'` severity.
  */
-export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {
-  ':::question': ['status'],
-  ':::requirement': ['priority', 'status'],
-  ':::constraint': ['scope', 'level'],
-  ':::assumption': ['status'],
-  ':::evidence': ['result'],
-  ':::comment': ['kind', 'status'],
-  ':::suggestion': ['status'],
-  ':::example': ['kind'],
-  ':::limitation': ['status'],
-  ':progress': ['basis'],
-  ':::option': ['status', 'effort'],
-  ':::compare': ['mode'],
-  ':::schema': ['format'],
-  ':::milestone': ['status'],
-  ':::gate': ['kind', 'status'],
-  ':::incident': ['severity', 'status'],
-  ':flag': ['state'],
-};
+export const NEW_VALUE_KEYS: Readonly<Record<string, readonly string[]>> = {};
 
 /** The severity of an invalid enumerated value: a warning on the attributes added in 4.1, an error elsewhere. */
 export function valueSeverity(block: string, key: string): 'error' | 'warning' {
@@ -641,9 +617,9 @@ export function idList(value: string): string[] {
   return value.split(',').map((id) => id.trim()).filter(Boolean);
 }
 
-/** Whether `name` (as written in spec v1, lower-cased in v2) is a directive of the vocabulary in spec version `spec`. */
-export function isKnownDirective(name: string, spec: number): boolean {
-  return spec >= 2 ? Object.hasOwn(INLINE_DIRECTIVES, name) : V1_DIRECTIVES.includes(name);
+/** Whether `name` (lower-cased) is a directive of the vocabulary. */
+export function isKnownDirective(name: string, _spec = 2): boolean {
+  return Object.hasOwn(INLINE_DIRECTIVES, name);
 }
 
 /**
@@ -701,6 +677,6 @@ deepFreeze([
   REQUIREMENT_STATUS, CONSTRAINT_SCOPES, CONSTRAINT_LEVELS, ASSUMPTION_STATUS, EVIDENCE_RESULTS, EVIDENCE_METHODS, QUESTION_STATUS,
   COMMENT_KINDS, COMMENT_STATUS, SUGGESTION_STATUS, PROGRESS_BASES, EDGE_KINDS, NEW_VALUE_KEYS,
   OPTION_STATUS, EFFORT_LEVELS, COMPARE_MODES, SCHEMA_FORMATS, MILESTONE_STATUS, GATE_KINDS, GATE_STATUS, INCIDENT_SEVERITIES, INCIDENT_STATUS, FLAG_STATES,
-  STYLE_KEYS, SIZE_VALUES, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, INLINE_DIRECTIVES, V1_DIRECTIVES, ID_ATTRIBUTES, VARIABLE_SYNTAX,
+  STYLE_KEYS, SIZE_VALUES, WEIGHT_VALUES, FONT_VALUES, ALIGN_VALUES, TEXT_STYLE_VALUES, INLINE_DIRECTIVES, ID_ATTRIBUTES, VARIABLE_SYNTAX,
   FRONTMATTER_KEYS, STATUS_VALUES, AUDIENCE_VALUES, MERMAID_TYPES,
 ]);

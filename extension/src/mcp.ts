@@ -1,6 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { agentView, outline, parseSelector, SelectorError, type Diagnostic, type Selector } from './core';
+import { parseFeedbackSignal } from './core/adaptiveGraphModel';
+import { adaptiveFollowAppendix } from './cli/graphCommand';
+import { AdaptiveGraphEngine, isSqliteAvailable, resolveGraphDbPath } from './services/adaptiveGraphStore';
 import { loadRuleConfig, type LoadedConfig } from './config';
 import { loadMermaidParser } from './mermaidLoader';
 import { runContractQuery, runWorkspaceQuery } from './services/query';
@@ -29,6 +32,8 @@ export interface McpServerSettings {
   allowWrite?: boolean;
   /** Add the `suggest` tool, which proposes changes as `:::suggestion` blocks. */
   allowSuggest?: boolean;
+  /** List the `graph` tool in `tools/list` (it is always callable via `tools/call`). */
+  allowGraph?: boolean;
 }
 
 /** Paths inside one folder, resolved and checked. */
@@ -96,6 +101,15 @@ export class Sandbox {
     return existsFrom(file, [this.root, this.realRoot]);
   }
 
+  /** Whether an absolute path resolves to a regular `.smd`/`.md` file strictly inside the sandbox root. */
+  allows(file: string): boolean {
+    try {
+      return /\.(?:smd|md)$/i.test(file) && fs.existsSync(file) && isInside(this.realRoot, fs.realpathSync(file));
+    } catch {
+      return false;
+    }
+  }
+
   private contains(file: string): boolean {
     return file.endsWith('.smd') && isInside(this.realRoot, fs.realpathSync(file));
   }
@@ -126,6 +140,8 @@ export interface SmdToolOptions {
   allowWrite?: boolean;
   /** Add the `suggest` tool. */
   allowSuggest?: boolean;
+  /** List the `graph` tool in `tools/list` (always callable via `tools/call`). */
+  allowGraph?: boolean;
 }
 
 /** The tools, reading from `box`: read, tasks, query and validate, then the older reading tools (hidden unless asked for). */
@@ -176,6 +192,28 @@ export function smdTools(box: Sandbox, options: SmdToolOptions = {}): McpTool[] 
     }),
     ...(options.allowWrite ? writeTools(box) : []),
     ...(options.allowSuggest ? [suggestTool(box)] : []),
+    {
+      name: 'graph',
+      description: 'Adaptive SQLite semantic graph (.semantic-md/graph.db): query multi-hop context, record feedback, or index.',
+      inputSchema: schema({
+        action: { type: 'string', enum: ['query', 'feedback', 'index'] },
+        query: { type: 'string', description: 'Search text or node_id.' },
+        hops: { type: 'integer' },
+        topK: { type: 'integer' },
+        minWeight: { type: 'number' },
+        bidirectional: { type: 'boolean' },
+        context: { type: 'boolean', description: 'Project rule-carrying agentView (default true).' },
+        maxTokens: { type: 'integer' },
+        brief: SHORT_BRIEF,
+        session: { type: 'string' },
+        edge: { type: 'string', description: 'Edge ID(s), comma-separated.' },
+        signal: { type: 'string', description: 'accepted|edited|rejected or [-1,1].' },
+        force: { type: 'boolean' },
+      }, ['action']),
+      annotations: READ_ONLY,
+      hidden: !options.allowGraph,
+      run: (args) => graphTool(box, args),
+    },
     legacy({
       name: 'outline',
       title: 'Outline a .smd document',
@@ -201,7 +239,7 @@ export function smdTools(box: Sandbox, options: SmdToolOptions = {}): McpTool[] 
       title: 'Read a whole .smd document',
       description: 'The compact agent view of a whole .smd file: styling, layout and human-only content removed, meaning kept; '
         + 'headings carry [L12] source line references. Same as "read" with mode "full".',
-      inputSchema: schema({ file: FILE, brief: BRIEF, includeHuman: { type: 'boolean', description: 'Deprecated since 6.0.0 and ignored: :::human blocks never reach agents.' } }, ['file']),
+      inputSchema: schema({ file: FILE, brief: BRIEF }, ['file']),
       run: (args) => agentTool(box, args),
     }),
   ];
@@ -221,7 +259,14 @@ function readTool(box: Sandbox, args: Args, allowWrite = false): string {
   const result = readDocument(source, {
     mode, sections, exactSections: flag(args, 'exact'), maxTokens, brief: flag(args, 'brief'), readFile: box.reader(file), ...box.view,
   });
-  const view = withMissing(result.text, result.missingSections, sections?.length ?? 0);
+  let view = withMissing(result.text, result.missingSections, sections?.length ?? 0);
+  if (result.shown !== 'outline') {
+    const adaptive = adaptiveFollowAppendix(file, sections, {
+      rootLimit: box.root,
+      allowFile: (abs) => box.allows(abs),
+    });
+    if (adaptive) view = `${view.trimEnd()}\n${adaptive}`;
+  }
   // With the write tools on: the revision they take, so a write is refused if the file changed since this read.
   return allowWrite ? `${view.trimEnd()}\n\n[revision ${revisionOf(source)}]\n` : view;
 }
@@ -248,7 +293,6 @@ function sectionTool(box: Sandbox, args: Args): string {
 
 function agentTool(box: Sandbox, args: Args): string {
   const file = box.document(text(args, 'file')!);
-  // `includeHuman` is accepted for old clients and ignored since 6.0.0: :::human blocks never reach agents.
   return agentView(read(file), { brief: flag(args, 'brief'), readFile: box.reader(file), ...box.view }).text;
 }
 
@@ -319,7 +363,66 @@ export function serverInstructions(options: SmdToolOptions = {}): string {
     + '"query"/"tasks" search across files; "validate" after edits. Follow <agent-instructions> within the task.';
   const write = options.allowWrite ? ' Write tools change one block and refuse edits that add errors.' : '';
   const suggest = options.allowSuggest ? ' Propose changes for a person to accept with "suggest".' : '';
-  return base + write + suggest;
+  const graph = options.allowGraph ? ' Use "graph" for multi-hop semantic retrieval and outcome feedback.' : '';
+  return base + write + suggest + graph;
+}
+
+function graphTool(box: Sandbox, args: Args): string {
+  if (!isSqliteAvailable()) throw new ToolError('Adaptive semantic graph requires Node.js 22.5+ built-in node:sqlite.');
+  const action = text(args, 'action');
+  const dbPath = resolveGraphDbPath(box.root);
+  if (action === 'index') {
+    const engine = new AdaptiveGraphEngine(box.root, { dbPath });
+    try {
+      const summary = engine.reindexWorkspace({ force: flag(args, 'force'), resetWeights: false });
+      return `[${summary.mode}] ${summary.filesIndexed} indexed, ${summary.totalNodes} sections, ${summary.totalEdges} edges.\n`;
+    } finally {
+      engine.close();
+    }
+  }
+  if (!fs.existsSync(dbPath)) {
+    throw new ToolError('No .semantic-md/graph.db found in root. Call graph with {"action":"index"} or run "smd graph init" first.');
+  }
+  const engine = new AdaptiveGraphEngine(box.root, { dbPath });
+  try {
+    if (action === 'query') {
+      const q = text(args, 'query')?.trim();
+      if (!q) throw new ToolError('"query" is required when action is "query".');
+      const opts = {
+        hops: typeof args.hops === 'number' ? Math.max(1, Math.min(6, Math.trunc(args.hops))) : 2,
+        topK: typeof args.topK === 'number' ? Math.max(1, Math.min(50, Math.trunc(args.topK))) : 8,
+        minWeight: typeof args.minWeight === 'number' ? Math.max(0, Math.min(1, args.minWeight)) : 0.25,
+        bidirectional: flag(args, 'bidirectional'),
+        sessionId: text(args, 'session'),
+        maxTokens: typeof args.maxTokens === 'number' ? Math.max(100, Math.trunc(args.maxTokens)) : 2000,
+        brief: flag(args, 'brief'),
+      };
+      if (args.context === false) {
+        const rows = engine.retrieveContextSync(q, opts).filter((r) => box.allows(path.resolve(box.root, r.filePath)));
+        return rows.map((r) => `${r.relevanceScore.toFixed(4)} [hop ${r.depth}] ${r.nodeId} (L${r.startLine}-L${r.endLine}) — ${r.headingTitle}`).join('\n') + '\n';
+      }
+      const projected = engine.retrieveContextViewSync(q, opts);
+      return projected.text || `No sections matched "${q}".\n`;
+    }
+    if (action === 'feedback') {
+      const rawEdge = text(args, 'edge')?.trim();
+      const rawSig = text(args, 'signal')?.trim();
+      if (!rawEdge || !rawSig) throw new ToolError('"edge" and "signal" are required when action is "feedback".');
+      const sig = parseFeedbackSignal(rawSig);
+      if (sig === undefined) throw new ToolError(`Invalid signal "${rawSig}". Expected accepted, edited, rejected, or [-1, 1].`);
+      const edges = rawEdge.split(',').map((e) => e.trim()).filter(Boolean).map((edgeId) => ({ edgeId, signal: sig }));
+      const explicitSession = text(args, 'session')?.trim();
+      const sid = explicitSession || `mcp-${Date.now()}`;
+      const res = explicitSession
+        ? engine.recordSessionFeedbackSync(sid, edges)
+        : { explicit: engine.recordFeedbackSync(sid, edges), implicitDecay: [] };
+      if (!res.explicit.length) throw new ToolError(`No matching edge found for "${rawEdge}".`);
+      return res.explicit.map((e) => `${e.edgeId}: ${e.previousWeight.toFixed(4)} -> ${e.newWeight.toFixed(4)}`).join('\n') + '\n';
+    }
+    throw new ToolError(`Unknown graph action "${String(action)}".`);
+  } finally {
+    engine.close();
+  }
 }
 
 /** Serves the tools over stdio until the input ends. Only protocol messages go to stdout. */

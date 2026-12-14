@@ -2,6 +2,9 @@ import {
   blockInlines, childBlocks, exportTree, visitBlock, type Block, type BlockVisitor, type ExportOptions, type Inline, type ListItem, type Marks,
 } from './exportTree';
 import { BACKGROUNDS, cssColour, TEXT_COLOURS } from './exportColors';
+import { cdata, xmlAttr, xmlText } from './xml';
+
+export { cdata, xmlAttr, xmlText };
 
 /**
  * Confluence storage format: the XHTML-based markup of Confluence's REST API (`body.storage`) and of
@@ -34,30 +37,6 @@ const CODE_LANGUAGES = new Map([
   ['yml', 'yaml'], ['rb', 'ruby'], ['kt', 'kotlin'], ['cs', 'csharp'], ['c#', 'csharp'], ['c++', 'cpp'], ['md', 'markdown'], ['html', 'xml'],
   ['ps1', 'powershell'], ['golang', 'go'], ['rs', 'rust'],
 ]);
-
-/** Text and attribute values in XML 1.0: characters it cannot hold are dropped, markup characters escaped. */
-export function xmlText(value: string): string {
-  return xmlChars(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-}
-
-export function xmlAttr(value: string): string {
-  return xmlText(value).replaceAll('"', '&quot;');
-}
-
-/** A CDATA section holding any text: `]]>` is split across two sections. */
-export function cdata(value: string): string {
-  return `<![CDATA[${xmlChars(value).replaceAll(']]>', ']]]]><![CDATA[>')}]]>`;
-}
-
-/** The characters XML 1.0 allows: tab, newlines, and the rest from U+0020 up, without lone surrogates, U+FFFE and U+FFFF. */
-function xmlChars(value: string): string {
-  let out = '';
-  for (const ch of value) if (isXmlChar(ch.codePointAt(0) ?? 0)) out += ch;
-  return out;
-}
-
-const isXmlChar = (code: number): boolean =>
-  code === 0x9 || code === 0xa || code === 0xd || (code >= 0x20 && code < 0xd800) || (code > 0xdfff && code < 0xfffe) || code > 0xffff;
 
 const param = (name: string, value: string | undefined) => (value ? `<ac:parameter ac:name="${name}">${xmlText(value)}</ac:parameter>` : '');
 const richBody = (inner: string) => `<ac:rich-text-body>${inner}</ac:rich-text-body>`;

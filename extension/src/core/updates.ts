@@ -16,7 +16,8 @@ import { blockRevision, revisionOfText } from './revision';
 
 export type FeedbackKind =
   | 'question' | 'suggestion' | 'comment' | 'task'
-  | 'requirement' | 'constraint' | 'acceptance' | 'decision' | 'assumption' | 'evidence';
+  | 'requirement' | 'constraint' | 'acceptance' | 'decision' | 'assumption' | 'evidence'
+  | 'limitation' | 'alternatives' | 'option' | 'schema' | 'milestone' | 'gate' | 'incident';
 
 export type ChangeType =
   | 'added' | 'removed' | 'answered' | 'incorporated' | 'withdrawn' | 'reopened' | 'accepted' | 'rejected' | 'resolved'
@@ -70,8 +71,11 @@ export interface UpdatesOptions {
   today?: string;
 }
 
-const CONTENT_KINDS: readonly FeedbackKind[] = ['requirement', 'constraint', 'acceptance', 'decision', 'assumption', 'evidence'];
-const AFFECTING: readonly string[] = ['verifies', 'depends-on', 'applies-to', 'supports', 'contradicts', 'for'];
+const CONTENT_KINDS: readonly FeedbackKind[] = [
+  'requirement', 'constraint', 'acceptance', 'decision', 'assumption', 'evidence',
+  'limitation', 'alternatives', 'option', 'schema', 'milestone', 'gate', 'incident',
+];
+const AFFECTING: readonly string[] = ['verifies', 'depends-on', 'applies-to', 'supports', 'contradicts', 'for', 'affects', 'decides'];
 
 interface Version {
   text: string;

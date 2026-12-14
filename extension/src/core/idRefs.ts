@@ -1,4 +1,4 @@
-import { findAttrsEnd, lexAttrItems } from './attrs';
+import { findAttrsEnd, findIdDefinitionColumn, lexAttrItems } from './attrs';
 import { CONTAINER_OPEN } from './containers';
 import { evidenceRecords } from './evidence';
 import { findRefs } from './figures';
@@ -63,7 +63,12 @@ function scan(text: string): IdUse[] {
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
   const lines = text.split(/\r?\n/);
-  const uses: IdUse[] = [...definitions(text, lines), ...attributes(text, lines, spec), ...refs(lines, fm.bodyStartLine, spec)];
+  const uses: IdUse[] = [
+    ...frontMatterViewUses(fm.data.views, lines, fm.present && !fm.error ? fm.bodyStartLine : 0),
+    ...definitions(text, lines),
+    ...attributes(text, lines, spec),
+    ...refs(lines, fm.bodyStartLine, spec),
+  ];
   if (spec >= 2) uses.push(...depends(text, lines, spec));
   uses.push(...links(text));
   return uses.sort((a, b) => a.line - b.line || a.start - b.start);
@@ -75,19 +80,82 @@ function definitions(text: string, lines: string[]): IdUse[] {
   for (const [id, owners] of idOwners(text)) {
     for (const owner of owners) {
       if (owner.heading && !owner.stable) continue;
-      const column = definitionColumn(lines[owner.line] ?? '', id);
+      const column = findIdDefinitionColumn(lines[owner.line] ?? '', id);
       if (column !== undefined) uses.push({ kind: 'definition', line: owner.line, column, endColumn: column + id.length, start: column, id, path: '' });
     }
   }
   return uses;
 }
 
-function definitionColumn(raw: string, id: string): number | undefined {
-  const e = escapeRegExp(id);
-  const attr = new RegExp(String.raw`(?:^|[{\s])#${e}(?=[\s}])`).exec(raw);
-  if (attr) return attr.index + attr[0].length - id.length;
-  const html = new RegExp(String.raw`\b(?:id|name)\s*=\s*["']?${e}(?=["'\s>/]|$)`, 'i').exec(raw);
-  return html ? html.index + html[0].length - id.length : undefined;
+/** IDs listed in front matter `views.<name>.mandatory` and `views.<name>.optional`. */
+function frontMatterViewUses(views: unknown, lines: readonly string[], bodyStart: number): IdUse[] {
+  if (!views || typeof views !== 'object' || Array.isArray(views) || bodyStart < 2) return [];
+  const top = lines.findIndex((l, i) => i > 0 && i < bodyStart && /^views\s*:/.test(l));
+  if (top < 1) return [];
+  const indent = (i: number) => (lines[i] ?? '').length - (lines[i] ?? '').trimStart().length;
+  let last = top;
+  while (last + 1 < bodyStart - 1 && (!(lines[last + 1] ?? '').trim() || /^\s/.test(lines[last + 1] ?? ''))) last++;
+  const keyLine = (from: number, to: number, key: string) => {
+    const re = new RegExp(`^\\s+["']?${escapeRegExp(key)}["']?\\s*:`);
+    for (let i = from; i <= to; i++) if (re.test(lines[i] ?? '')) return i;
+    return -1;
+  };
+  const blockEnd = (i: number) => {
+    let j = i;
+    while (j + 1 <= last && (!(lines[j + 1] ?? '').trim() || indent(j + 1) > indent(i))) j++;
+    return j;
+  };
+  const uses: IdUse[] = [];
+  for (const [viewName, viewVal] of Object.entries(views as Record<string, unknown>)) {
+    if (!viewVal || typeof viewVal !== 'object' || Array.isArray(viewVal)) continue;
+    const vLine = keyLine(top + 1, last, viewName);
+    if (vLine < 0) continue;
+    const vEnd = blockEnd(vLine);
+    for (const key of ['mandatory', 'optional'] as const) {
+      const rawVal = (viewVal as Record<string, unknown>)[key];
+      if (rawVal === undefined || rawVal === null) continue;
+      const kLine = keyLine(vLine + 1, vEnd, key);
+      if (kLine < 0) continue;
+      uses.push(...scanYamlIdEntries(lines, kLine, blockEnd(kLine), key));
+    }
+  }
+  return uses;
+}
+
+function scanYamlIdEntries(lines: readonly string[], kLine: number, kEnd: number, key: 'mandatory' | 'optional'): IdUse[] {
+  const uses: IdUse[] = [];
+  for (let i = kLine; i <= kEnd; i++) {
+    const raw = lines[i] ?? '';
+    const commentAt = raw.search(/(?:^|\s)#(?![A-Za-z0-9_])/);
+    const active = commentAt >= 0 ? raw.slice(0, commentAt) : raw;
+    let from = i === kLine ? active.indexOf(':') + 1 : 0;
+    if (from < 0) continue;
+    const dash = i > kLine ? /^\s*-\s*/.exec(active) : null;
+    if (dash) from = dash[0].length;
+    const slice = active.slice(from);
+    const openB = slice.indexOf('[');
+    const closeB = openB >= 0 ? slice.lastIndexOf(']') : -1;
+    const inner = openB >= 0 && closeB > openB ? slice.slice(openB + 1, closeB) : slice;
+    const base = from + (openB >= 0 && closeB > openB ? openB + 1 : 0);
+    let pos = 0;
+    for (const part of inner.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) {
+        const unquoted = (trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+          ? trimmed.slice(1, -1).trim()
+          : trimmed;
+        const quoteOffset = trimmed !== unquoted ? 1 + (trimmed.slice(1, -1).length - trimmed.slice(1, -1).trimStart().length) : 0;
+        const start = base + pos + (part.length - part.trimStart().length) + quoteOffset;
+        if (unquoted) {
+          const target = splitIdRef(unquoted);
+          const column = target.path ? start + target.path.length + 1 : start;
+          uses.push({ kind: 'attribute', line: i, column, endColumn: column + target.id.length, start, id: target.id, path: target.path, key });
+        }
+      }
+      pos += part.length + 1;
+    }
+  }
+  return uses;
 }
 
 /** The ids of a comma-separated list written from `offset`, each with its columns (and its path's, across documents). */

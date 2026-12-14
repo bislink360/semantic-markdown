@@ -1,10 +1,11 @@
 import { escapeQuoted, findAttrsEnd, itemValue, lexAttrItems, parseAttrs, type Attrs } from './attrs';
-import { closeContainers, closesDisplayMath, CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
+import { codeSpans, maskCodeSpans } from './codeSpans';
+import { closeContainers, closesDisplayMath, columnIndent, CONTAINER_CLOSE, CONTAINER_OPEN } from './containers';
 import { parseFrontMatter } from './frontmatter';
-import { HEADING_ATTRS, headingAttrList } from './sections';
+import { headingAttrList } from './sections';
 import { CONTAINERS, INLINE_DIRECTIVES, STYLE_KEYS } from './spec';
 import { specVersion, type SpecVersion } from './specVersion';
-import { own } from './util';
+import { closesFenceLine, codeFenceOpen, own } from './util';
 
 /**
  * Canonical formatting for .smd documents. It only changes layout, never meaning:
@@ -26,6 +27,7 @@ export function formatSmd(text: string): string {
   const lines = text.split(/\r?\n/);
   const fm = parseFrontMatter(text);
   const bodyStart = fm.present && !(fm.error && fm.bodyStartLine === 0) ? fm.bodyStartLine : 0;
+  if (/\r?\n$/.test(text) && lines.length > bodyStart && lines[lines.length - 1] === '') lines.pop();
 
   const out: Line[] = lines.slice(0, bodyStart).map((t, i) => ({ text: t, kind: i === bodyStart - 1 ? 'fmEnd' : 'raw', indent: 0 }));
   // Values are written with the escapes of the document's spec version, and a spec v2 heading's `{word}` is its text.
@@ -83,48 +85,73 @@ function formatBody(lines: string[], spec: SpecVersion): Line[] {
 
 /** Fenced code (the same rules as the validator): contents are never touched. */
 const readCode: BlockReader = (b, i) => {
-  const fenceOpen = /^(\s{0,3})(`{3,}|~{3,})(.*)$/.exec(b.lines[i]);
-  if (!fenceOpen || (fenceOpen[2][0] === '`' && fenceOpen[3].includes('`'))) return null;
-  const close = new RegExp(`^\\s{0,3}${fenceOpen[2][0] === '`' ? '`' : '~'}{${fenceOpen[2].length},}\\s*$`);
+  const fenceOpen = codeFenceOpen(b.lines[i]);
+  if (!fenceOpen) return null;
   push(b, b.lines[i].trimEnd(), 'codeOpen');
   let j = i + 1;
-  for (; j < b.lines.length && !close.test(b.lines[j]); j++) push(b, b.lines[j], 'code');
+  for (; j < b.lines.length && !closesFenceLine(b.lines[j], fenceOpen.char, fenceOpen.len); j++) push(b, b.lines[j], 'code');
   if (j < b.lines.length) push(b, b.lines[j].trimEnd(), 'codeClose');
   return j;
 };
 
 /**
  * Display math `$$ … $$`, on one line or several. In spec v2 a line that starts with `$$` and has more text on it (not
- * `$$…$$`) is text, and only a line that is just `$$` closes the math.
+ * `$$…$$`) is text, only a line that is just `$$` closes the math, and unclosed `$$` stays text as rendering reads it.
  */
 const readMath: BlockReader = (b, i) => {
   const raw = b.lines[i];
+  const openIndent = columnIndent(raw);
+  if (openIndent >= 4) return null;
   const trimmed = raw.trim();
   if (!trimmed.startsWith('$$')) return null;
   const rest = trimmed.slice(2);
-  if (rest.endsWith('$$') && rest.length > 2) { push(b, raw, 'text'); return i; }
+  if (rest.endsWith('$$') && rest.trim().length > 2) { push(b, raw, 'text'); return i; }
   if (b.spec === 2 && rest) return null;
+  const maxCloseIndent = openIndent + 3;
+  let closeAt = -1;
+  for (let k = i + 1; k < b.lines.length; k++) {
+    if (closesDisplayMath(b.lines[k], maxCloseIndent)) { closeAt = k; break; }
+  }
+  if (closeAt < 0) return null;
   push(b, raw, 'mathOpen');
-  let j = i + 1;
-  for (; j < b.lines.length && !closesDisplayMath(b.lines[j]); j++) push(b, b.lines[j], 'math');
-  if (j < b.lines.length) push(b, b.lines[j], 'mathClose');
-  return j;
+  for (let j = i + 1; j < closeAt; j++) push(b, b.lines[j], 'math');
+  push(b, b.lines[closeAt], 'mathClose');
+  return closeAt;
 };
 
-/** Raw HTML blocks that start a block: kept verbatim until they end. */
+const HTML_BLOCK_TAGS = /^(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)$/i;
+const HTML_TYPE7_TAG = /^ {0,3}(?:<([A-Za-z][A-Za-z0-9-]*)(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>|<\/([A-Za-z][A-Za-z0-9-]*)\s*>)[ \t]*$/;
+
+/** Raw HTML blocks (CommonMark §4.6 Types 1–7): kept verbatim until they end. Autolinks and inline HTML stay text. */
 const readHtml: BlockReader = (b, i) => {
-  const html = /^\s{0,3}<(?:(pre|script|style|textarea)\b|(!--)|[A-Za-z/?!])/i.exec(b.lines[i]);
-  if (!html || prevKind(b) === 'text') return null;
-  const [, tag, comment] = html;
-  let ends = (s: string) => s.trim() === '';
-  if (tag) {
-    const closeTag = new RegExp(`</${tag}>`, 'i');
+  const line = b.lines[i];
+  if (!/^ {0,3}</.test(line)) return null;
+  const type1 = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i.exec(line);
+  const type2 = !type1 && /^ {0,3}<!--/.test(line);
+  const type3 = !type1 && !type2 && /^ {0,3}<\?/.test(line);
+  const type4 = !type1 && !type2 && !type3 && /^ {0,3}<![A-Z]/.test(line);
+  const type5 = !type1 && !type2 && !type3 && !type4 && /^ {0,3}<!\[CDATA\[/.test(line);
+  const type6Match = !type1 && !type2 && !type3 && !type4 && !type5 ? /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/.exec(line) : null;
+  const type6 = Boolean(type6Match && HTML_BLOCK_TAGS.test(type6Match[1]));
+  const type7Match = !type1 && !type2 && !type3 && !type4 && !type5 && !type6 && prevKind(b) !== 'text' ? HTML_TYPE7_TAG.exec(line) : null;
+  const type7Tag = (type7Match?.[1] ?? type7Match?.[2])?.toLowerCase();
+  const type7 = Boolean(type7Tag && !['pre', 'script', 'style', 'textarea'].includes(type7Tag));
+  if (!type1 && !type2 && !type3 && !type4 && !type5 && !type6 && !type7) return null;
+
+  let ends: (s: string) => boolean;
+  const inclusiveClose = Boolean(type1 || type2 || type3 || type4 || type5);
+  if (type1) {
+    const closeTag = new RegExp(`</${type1[1]}>`, 'i');
     ends = (s) => closeTag.test(s);
-  } else if (comment) ends = (s) => s.includes('-->');
+  } else if (type2) ends = (s) => s.includes('-->');
+  else if (type3) ends = (s) => s.includes('?>');
+  else if (type4) ends = (s) => s.includes('>');
+  else if (type5) ends = (s) => s.includes(']]>');
+  else ends = (s) => s.trim() === '';
+
   let j = i;
   for (; j < b.lines.length && !ends(b.lines[j]); j++) push(b, b.lines[j], 'raw');
-  // `<pre>` and comments include their closing line; other blocks end before the blank line.
-  if (!tag && !comment) return j - 1;
+  if (!inclusiveClose) return j - 1;
   if (j < b.lines.length) push(b, b.lines[j], 'raw');
   return j;
 };
@@ -220,7 +247,7 @@ function formatContainerRest(name: string, rest: string, spec: SpecVersion): str
 
 /** A heading with its inline attribute lists and its own trailing list formatted (in spec v2 only one that is a list). */
 function formatHeading(raw: string, spec: SpecVersion): string {
-  const m = spec >= 2 ? headingAttrList(raw)?.match : HEADING_ATTRS.exec(raw);
+  const m = headingAttrList(raw)?.match;
   const head = formatInline(m ? raw.slice(0, m.index) : raw, spec);
   if (!m) return head;
   const attrs = formatAttrs(m[1], [], spec);
@@ -291,32 +318,73 @@ const QUOTE_ORDER = CONTAINERS.quote.attrs ?? [];
  * where `\\` is an escape, a backslash that would go with the character after it is written `\\` (escapeQuoted): one
  * before the closing quote or at the end (`"C:\docs\\"`), or one of several in a row.
  */
-export function quote(key: string, value: string, order: readonly string[], spec: SpecVersion = 2): string {
+export function quote(key: string, value: string, order: readonly string[], _spec: SpecVersion = 2): string {
   const text = TEXT_KEYS.includes(key) || (OWN_TEXT_KEYS.includes(key) && order === QUOTE_ORDER);
   if (!text && /^[\w@][\w.%@-]*$/.test(value)) return value;
-  if (spec >= 2) {
-    const q = value.includes('"') && !value.includes("'") ? "'" : '"';
-    return `${q}${escapeQuoted(value, q)}${q}`;
-  }
-  if (!value.includes('"')) return `"${value}"`;
-  return value.includes("'") ? `"${value.replaceAll('"', String.raw`\"`)}"` : `'${value}'`;
+  const q = value.includes('"') && !value.includes("'") ? "'" : '"';
+  return `${q}${escapeQuoted(value, q)}${q}`;
 }
 
-/** A directive's name before an attribute list: lower case in spec v1, any case in spec v2 (RFC proposal 11). */
-const DIRECTIVE_BEFORE_V1 = /(?:^|[\s([{>*_~"'-]):([a-z][a-z0-9-]*)(?:\[[^\]\n]*\])?$/;
-const DIRECTIVE_BEFORE_V2 = /(?:^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(?:\[[^\]\n]*\])?$/;
+/** A directive's name before an attribute list (case-insensitive). */
+const DIRECTIVE_BEFORE = /(?:^|[\s([{>*_~"'-]):([A-Za-z][A-Za-z0-9-]*)(?:\[(?:[^\]\\\n]|\\.)*\])?$/;
+
+function isOddEscaped(text: string, index: number): boolean {
+  let n = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) n++;
+  return n % 2 === 1;
+}
+
+/** Mask Pandoc `$inline math$` spans (non-space inside, non-digit after closer) so `$5 … $10` currency is not masked. */
+function maskInlineMath(text: string): string {
+  if (!text.includes('$')) return text;
+  let out = text;
+  let i = 0;
+  while (i < out.length) {
+    const open = out.indexOf('$', i);
+    if (open === -1) break;
+    if (out[open + 1] === '$' || isOddEscaped(out, open)) {
+      i = open + (out[open + 1] === '$' ? 2 : 1);
+      continue;
+    }
+    if (/\s/.test(out[open + 1] ?? ' ')) {
+      i = open + 1;
+      continue;
+    }
+    let close = open + 1;
+    let found = -1;
+    while ((close = out.indexOf('$', close)) !== -1) {
+      if (!isOddEscaped(out, close) && !/\s/.test(out[close - 1] ?? ' ') && !/\d/.test(out[close + 1] ?? '')) {
+        found = close;
+        break;
+      }
+      close++;
+    }
+    // No valid closer exists anywhere after `open` on this line, so no later `$` can close either.
+    if (found === -1) break;
+    out = out.slice(0, open) + '\0'.repeat(found + 1 - open) + out.slice(found + 1);
+    i = found + 1;
+  }
+  return out;
+}
+
+function maskCodeToNul(line: string): string {
+  const spaces = maskCodeSpans(line);
+  if (spaces === line) return line;
+  let out = '';
+  for (let i = 0; i < line.length; i++) out += spaces[i] === line[i] ? line[i] : '\0';
+  return out;
+}
 
 /** Normalize `[text]{…}` and `:name[…]{…}` attribute lists on one line, outside code and math. */
 function formatInline(line: string, spec: SpecVersion = 2): string {
   if (!line.includes('{')) return line;
-  const masked = line
-    .replace(/(`+)[\s\S]*?\1/g, (m) => '\0'.repeat(m.length))
-    .replace(/\$[^$\s][^$]*\$/g, (m) => '\0'.repeat(m.length));
+  const masked = maskInlineMath(maskCodeToNul(line));
   const edits: Array<[number, number, string]> = [];
   for (let p = masked.indexOf('{'); p !== -1; p = masked.indexOf('{', p + 1)) {
+    if (isOddEscaped(line, p)) continue;
     const before = masked.slice(0, p);
-    const directive = (spec >= 2 ? DIRECTIVE_BEFORE_V2 : DIRECTIVE_BEFORE_V1).exec(before);
-    if (!directive && !before.endsWith(']')) continue;
+    const directive = DIRECTIVE_BEFORE.exec(before);
+    if (!directive && (!before.endsWith(']') || isOddEscaped(line, p - 1))) continue;
     const end = findAttrsEnd(masked, p);
     if (end === -1) continue;
     const order = directive ? own(INLINE_DIRECTIVES, directive[1].toLowerCase())?.attrs ?? [] : [];
@@ -351,12 +419,11 @@ function readTable(lines: string[], start: number): { rows: string[] } | null {
 function splitRow(row: string): string[] {
   let s = row.trim();
   if (s.startsWith('|')) s = s.slice(1);
-  if (s.endsWith('|') && !/(^|[^\\])(\\\\)*\\\|$/.test(s)) s = s.slice(0, -1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
   const cells: string[] = [];
   let cell = '';
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === '\\' && i + 1 < s.length) { cell += s[i] + s[++i]; continue; }
-    if (s[i] === '|') { cells.push(cell.trim()); cell = ''; continue; }
+    if (s[i] === '|' && (i === 0 || s[i - 1] !== '\\')) { cells.push(cell.trim()); cell = ''; continue; }
     cell += s[i];
   }
   cells.push(cell.trim());
@@ -369,9 +436,9 @@ function splitRow(row: string): string[] {
  */
 export function formatTable(rows: string[], spec: SpecVersion = 2): string[] {
   // Pipes inside inline code are ambiguous between renderers: leave such tables alone.
-  if (rows.some((r) => [...r.matchAll(/(`+)([\s\S]*?)\1/g)].some((m) => m[2].includes('|')))) return rows.map((r) => r.trimEnd());
+  if (rows.some((r) => codeSpans(r).some(([a, b]) => r.slice(a, b).includes('|')))) return rows.map((r) => r.trimEnd());
   const indent = /^\s*/.exec(rows[0])![0];
-  const cells = rows.map((r, i) => splitRow(i === 1 ? r : formatInline(r, spec)));
+  const cells = rows.map((r, i) => (i === 1 ? splitRow(r) : splitRow(r).map((c) => formatInline(c, spec))));
   const aligns = cells[1].map((c) => (c.startsWith(':') ? (c.endsWith(':') ? 'center' : 'left') : c.endsWith(':') ? 'right' : 'none'));
   const columns = aligns.length;
   const widths = aligns.map((_, c) => Math.max(3, ...cells.filter((_, i) => i !== 1).map((r) => textWidth(r[c] ?? ''))));
@@ -400,11 +467,14 @@ export function formatTable(rows: string[], spec: SpecVersion = 2): string[] {
 function textWidth(s: string): number {
   let w = 0;
   let prev = '';
+  let afterZwj = false;
   for (const ch of s) {
+    if (ch === '\u200d') { afterZwj = true; prev = ch; continue; }
+    if (afterZwj) { afterZwj = false; prev = ch; continue; }
     // U+FE0F turns a text-style pictograph such as ⚠ into a two-column emoji.
-    if (ch === '️' && /\p{Extended_Pictographic}/u.test(prev) && !/\p{Emoji_Presentation}/u.test(prev)) w += 1;
-    else if (/[̀-ͯ​-‍︀-️]/.test(ch)) { /* zero width */ }
-    else w += /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|\p{Emoji_Presentation}/u.test(ch) ? 2 : 1;
+    if (ch === '\ufe0f' && /\p{Extended_Pictographic}/u.test(prev) && !/\p{Emoji_Presentation}/u.test(prev)) w += 1;
+    else if (/[\u0300-\u036f\u200b-\u200f\ufe00-\ufe0f]|\p{Emoji_Modifier}/u.test(ch)) { /* zero width */ }
+    else w += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3ffff}]|\p{Emoji_Presentation}/u.test(ch) ? 2 : 1;
     prev = ch;
   }
   return w;

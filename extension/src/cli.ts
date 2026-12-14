@@ -24,6 +24,9 @@ import { loadTokenizer, TokenizerError, TOKENIZERS } from './tokenizer';
 import { EXPORT_HELP, runExport } from './exportCommand';
 import { type Args, parseArgs, reads } from './cliOptions';
 import { parseIncludedInstructions, parseLang, parseMaxTokens, parseProvenanceTarget, parseStaleAfter } from './cli/options';
+import {
+  adaptiveFollowAppendix, GRAPH_HELP, runGraphFeedback, runGraphIndex, runGraphInit, runGraphInspect, runGraphQuery, runGraphSubcommand,
+} from './cli/graphCommand';
 import { CommandRegistry, type CliContext } from './cli/registry';
 import { fail, reportCrash, requireFile, write } from './cliIo';
 import { loadRuleConfig, readConfigFile, type LoadedConfig } from './config';
@@ -78,7 +81,6 @@ Reading (token-efficient, for agents):
       Compact agent view: styling, layout and human-only content removed; meaning kept.
       --section    only these sections (repeatable; agent instructions elsewhere are still included).
                    Naming a section never shows {agent=skip} sections or :::human blocks, and no option does
-                   (--include-human is deprecated since 6.0.0 and ignored)
       --exact      --section matches a heading's id or whole text only (by default a part of the text,
                    so "API" also selects "API details")
       --brief      also condense diagrams, long code, :::details and completed tasks
@@ -293,7 +295,8 @@ Agent skills:
         cursor    .cursor/rules/semantic-markdown.mdc (applies to **/*.smd)
         copilot   .github/instructions/semantic-markdown.instructions.md (applies to **/*.smd)
         agents    a semantic-markdown section in AGENTS.md (created, or replaced between its markers)
-`;
+
+${GRAPH_HELP}`;
 
 const SKILLS_USAGE = 'Usage: smd skills install [--dir <dir>] [--global] [--only reader|writer] [--target claude|cursor|copilot|agents]';
 
@@ -320,6 +323,7 @@ function metaCommand({ positional, flags, value, today, staleAfterDays }: CliCon
 }
 
 function initCommand({ positional, args, value, today }: CliContext): number {
+  if (args.flags.has('--graph')) return runGraphInit(args);
   if (args.values.has('--agent')) return initAgents(args);
   const file = positional[0];
   if (!file) return fail('init needs a file name, e.g. smd init docs/plan.smd');
@@ -344,6 +348,9 @@ const COMMAND_REGISTRY = new CommandRegistry([
   {
     name: 'query',
     run: ({ positional, flags, value, args, today }) => {
+      if (flags.has('--graph') || flags.has('--context') || args.values.has('--hops') || args.values.has('--top-k') || args.values.has('--min-weight')) {
+        return runGraphQuery(positional[0], args);
+      }
       const included = parseIncludedInstructions(args);
       if (included.kind === 'invalid') return fail(included.message);
       return query(positional[0], positional.slice(1), {
@@ -376,7 +383,18 @@ const COMMAND_REGISTRY = new CommandRegistry([
   { name: 'decisions', run: ({ positional, args }) => decisions(positional, args) },
   { name: 'report', run: ({ positional, args }) => report(positional, args) },
   { name: 'issues', run: ({ positional, args }) => issues(positional, args) },
-  { name: 'index', run: ({ positional, flags, value, today }) => index(positional, value('-o'), flags.has('--compact'), today) },
+  {
+    name: 'index',
+    run: ({ positional, flags, value, args, today }) => {
+      if (flags.has('--graph') || flags.has('--force') || flags.has('--reset-weights')) {
+        return runGraphIndex(args);
+      }
+      return index(positional, value('-o'), flags.has('--compact'), today);
+    },
+  },
+  { name: 'graph', run: ({ args }) => runGraphSubcommand(args) },
+  { name: 'feedback', run: ({ args }) => runGraphFeedback(args) },
+  { name: 'inspect', run: ({ positional, args }) => runGraphInspect(positional[0], args) },
   { name: 'validate', run: ({ positional, args, today, staleAfterDays }) => validate(positional.length ? positional : ['.'], args, today, staleAfterDays) },
   { name: 'fmt', run: ({ positional, flags }) => fmt(positional.length ? positional : ['.'], flags.has('--check'), flags.has('--stdout')) },
   { name: 'merge', run: ({ positional, args }) => runMerge(positional, args) },
@@ -406,7 +424,8 @@ const COMMAND_REGISTRY = new CommandRegistry([
       const included = parseIncludedInstructions(args);
       if (included.kind === 'invalid') return fail(included.message);
       return mcp(value('--root'), {
-        allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'), legacyTools: flags.has('--legacy-tools'),
+        allowWrite: flags.has('--allow-write'), allowSuggest: flags.has('--allow-suggest'),
+        allowGraph: flags.has('--allow-graph'), legacyTools: flags.has('--legacy-tools'),
         ...(included.kind === 'ok' ? { includedInstructions: included.value } : {}),
       });
     },
@@ -690,7 +709,7 @@ function query(selector: string | undefined, targets: string[], flags: QueryFlag
   return code;
 }
 
-async function mcp(root = '.', options: { allowWrite: boolean; allowSuggest: boolean; legacyTools: boolean; includedInstructions?: 'carry' | 'off' }): Promise<number> {
+async function mcp(root = '.', options: { allowWrite: boolean; allowSuggest: boolean; allowGraph: boolean; legacyTools: boolean; includedInstructions?: 'carry' | 'off' }): Promise<number> {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) return fail(`--root must be a folder: ${root}`);
   await runMcpServer({ root, version: pkg.version, ...options });
   return 0;
@@ -783,6 +802,13 @@ function readCommand(file: string, args: Args, today?: string): number {
     }
     if (manifest && result.provenance) writeProvenance(manifest, result.provenance);
     process.stdout.write(result.text);
+    if (follow !== undefined && result.shown !== 'outline') {
+      const adaptive = adaptiveFollowAppendix(file, sections, {
+        hops: graph.depth,
+        bidirectional: graph.direction !== 'out',
+      });
+      if (adaptive) process.stdout.write(adaptive);
+    }
     const exact = result.counted ? ` (${result.counted.tokens} ${result.counted.tokenizer})` : '';
     console.error(`[smd] ${result.shown} · agent view ≈${result.fullTokens} tokens${exact} · file ≈${result.fileTokens} tokens`);
     if (result.shown !== 'outline') warnIncomplete(result.mandatory);
@@ -817,17 +843,6 @@ function writeProvenance(target: string, manifest: Provenance): void {
   fs.writeFileSync(target, JSON.stringify({ ...manifest, settings: { tool: `smd ${pkg.version}`, ...manifest.settings } }, null, 2) + '\n');
 }
 
-/**
- * `--include-human` is deprecated since 6.0.0 and ignored: a :::human block never reaches an agent, whatever it asks
- * for. The option is still accepted, with a warning, and goes in the next major release. Always false.
- */
-function deprecatedIncludeHuman(args: Args): false {
-  if (args.flags.has('--include-human')) {
-    console.error('[smd] warning: --include-human is deprecated since 6.0.0 and does nothing: :::human blocks never reach agents.');
-  }
-  return false;
-}
-
 /** `smd query --contract --provenance <file>`: the manifests of the views, one per document with matches, as an array. */
 function writeProvenanceList(target: string, manifests: Provenance[]): void {
   const tool = `smd ${pkg.version}`;
@@ -844,7 +859,6 @@ function printAgentView(file: string, args: Args, extra: Pick<AgentViewOptions, 
     sections,
     exactSections: args.flags.has('--exact'),
     brief: args.flags.has('--brief'),
-    includeHuman: deprecatedIncludeHuman(args),
     embed: args.flags.has('--embed'),
     includes: !args.flags.has('--no-includes'),
     lineRefs: !args.flags.has('--no-lines'),
@@ -876,7 +890,6 @@ function printTaskView(file: string, args: Args, extra: Pick<AgentViewOptions, '
     sections: args.values.get('--section'),
     exactSections: args.flags.has('--exact'),
     brief: args.flags.has('--brief'),
-    includeHuman: deprecatedIncludeHuman(args),
     embed: args.flags.has('--embed'),
     includes: !args.flags.has('--no-includes'),
     lineRefs: !args.flags.has('--no-lines'),

@@ -111,7 +111,7 @@ test('a requirement that depends on a block inside :::human is hidden too, and n
   const view = agentView(DOC, { sections: ['Later'], readFile: asked([]) });
   assert.deepEqual(view.mandatory?.unsatisfied.map((u) => [u.kind, u.target]), [['hidden', 'RH']]);
   assert.doesNotMatch(view.text, /RH-BODY|HUMAN-TEXT/);
-  // The CLI ignores --include-human since 6.0.0 and says so on stderr.
+  // --include-human was removed in 8.0.0: the CLI warns as for any unknown option and ignores it.
   const cli = path.join(__dirname, '..', 'dist', 'cli.js');
   if (fs.existsSync(cli)) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smd-include-human-'));
@@ -120,7 +120,7 @@ test('a requirement that depends on a block inside :::human is hidden too, and n
       const run = spawnSync(process.execPath, [cli, 'agent', 'a.smd', '--section', 'Later', '--include-human'], { cwd: dir, encoding: 'utf8' });
       assert.equal(run.status, 0, run.stderr);
       assert.doesNotMatch(run.stdout, /RH-BODY|HUMAN-TEXT/);
-      assert.match(run.stderr, /--include-human is deprecated since 6\.0\.0 and does nothing/);
+      assert.match(run.stderr, /Unknown option --include-human for smd agent/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

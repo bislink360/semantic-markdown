@@ -33,6 +33,8 @@ export interface EvidenceRecord {
   by?: string;
   date?: string;
   commit?: string;
+  /** Whether a non-empty `rev=` attribute was written on this record. */
+  hasRev?: boolean;
   supports: EvidenceTarget[];
   contradicts: EvidenceTarget[];
 }
@@ -53,7 +55,8 @@ export function evidenceRecords(text: string, blocks: readonly DocumentBlock[] =
   return blocks.filter((b) => b.type === 'evidence').map((b) => {
     const supports = idList(written(b.attrs.supports) ?? '');
     const contradicts = idList(written(b.attrs.contradicts) ?? '');
-    const recorded = revisionList(written(b.attrs.rev), [...supports, ...contradicts]);
+    const revRaw = written(b.attrs.rev);
+    const recorded = revisionList(revRaw, [...supports, ...contradicts]);
     const target = (id: string): EvidenceTarget => {
       const was = recorded.get(id);
       const now = was === undefined ? undefined : revisionOf(id);
@@ -64,6 +67,7 @@ export function evidenceRecords(text: string, blocks: readonly DocumentBlock[] =
     const fields = { method: lower(b.attrs.method), result: lower(b.attrs.result), by: written(b.attrs.by), date: written(b.attrs.date), commit: written(b.attrs.commit) };
     return {
       line: b.line, endLine: b.endLine, ...(id ? { id } : {}), title: b.title,
+      ...(revRaw ? { hasRev: true } : {}),
       ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
       supports: supports.map(target), contradicts: contradicts.map(target),
     };
@@ -76,16 +80,16 @@ export const isAcceptance = (r: EvidenceRecord): boolean => r.method === 'accept
 /** The record's target `id` among what it supports, if it supports it. */
 export const supportFor = (r: EvidenceRecord, id: string): EvidenceTarget | undefined => r.supports.find((t) => t.id === id);
 
-/** Current passing verification of `id`: a non-acceptance record that supports it with result=pass and is not outdated. */
+/** Current passing verification of `id`: a non-acceptance record that supports it with result=pass and is not outdated (or omitted from an explicit `rev=` list). */
 export function verifies(r: EvidenceRecord, id: string): boolean {
   const t = supportFor(r, id);
-  return !!t && !isAcceptance(r) && r.result === 'pass' && t.freshness !== 'outdated';
+  return !!t && !isAcceptance(r) && r.result === 'pass' && t.freshness !== 'outdated' && (!r.hasRev || t.recorded !== undefined);
 }
 
-/** A person's current acceptance of `id`: method=acceptance, result=pass, supporting it and not outdated. */
+/** A person's current acceptance of `id`: method=acceptance, result=pass, supporting it and not outdated (or omitted from an explicit `rev=` list). */
 export function accepts(r: EvidenceRecord, id: string): boolean {
   const t = supportFor(r, id);
-  return !!t && isAcceptance(r) && r.result === 'pass' && t.freshness !== 'outdated';
+  return !!t && isAcceptance(r) && r.result === 'pass' && t.freshness !== 'outdated' && (!r.hasRev || t.recorded !== undefined);
 }
 
 /** How a record names itself in messages: its id, else its line. */

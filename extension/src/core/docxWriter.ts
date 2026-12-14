@@ -1,4 +1,4 @@
-import { xmlAttr, xmlText } from './confluence';
+import { xmlAttr, xmlText } from './xml';
 import { BACKGROUNDS, cssColour, TEXT_COLOURS } from './exportColors';
 import {
   blockInlines, childBlocks, exportTree, type Block, type ExportOptions, type Inline, type ListItem, type Marks, type PanelType,

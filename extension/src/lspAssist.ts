@@ -229,7 +229,7 @@ function attributeCompletion(cursor: Cursor): Completion | undefined {
 function directiveBefore(prefix: string, brace: number): string | undefined {
   const end = prefix[brace - 1] === ']' ? prefix.lastIndexOf('[', brace - 1) : brace;
   const name = end < 0 ? '' : trailing(prefix.slice(0, end), NAME_CHAR);
-  return /^[a-z]/.test(name) && prefix[end - name.length - 1] === ':' ? name : undefined;
+  return /^[A-Za-z]/.test(name) && prefix[end - name.length - 1] === ':' ? name.toLowerCase() : undefined;
 }
 
 /** The `key=value` being typed at the end of an attribute list (the value may be empty, or opened by a quote). */
@@ -256,7 +256,7 @@ function attributeKeyItems(container: string | undefined, directive: string | un
   const directiveSpec = directive ? own(INLINE_DIRECTIVES, directive) : undefined;
   if (containerSpec) keys = [...(containerSpec.attrs ?? []), ...keys];
   else if (directiveSpec) keys = directiveSpec.attrs;
-  return keys.map((key) => ({ label: key, kind: COMPLETION_KIND.property, insertText: `${key}=`, documentation: STYLE_KEYS[key] }));
+  return keys.map((key) => ({ label: key, kind: COMPLETION_KIND.property, insertText: `${key}=`, documentation: own(STYLE_KEYS, key) }));
 }
 
 /** Container names after `:::`. */
@@ -281,10 +281,11 @@ function fenceCompletion(cursor: Cursor): Completion | undefined {
 
 /** Inline directive names after `:`. */
 function directiveCompletion(cursor: Cursor): Completion | undefined {
-  const typed = trailing(cursor.prefix, /[a-z]/);
+  const typed = trailing(cursor.prefix, /[A-Za-z0-9-]/);
+  if (typed && !/^[A-Za-z]/.test(typed)) return undefined;
   const colon = cursor.prefix.length - typed.length - 1;
   // The colon starts the line or follows a space, bracket, quote mark or emphasis.
-  if (cursor.prefix[colon] !== ':' || (colon > 0 && !/[\s(>*_-]/.test(cursor.prefix[colon - 1]))) return undefined;
+  if (cursor.prefix[colon] !== ':' || (colon > 0 && !/[\s([{>*_~"'-]/.test(cursor.prefix[colon - 1]))) return undefined;
   const items = Object.entries(INLINE_DIRECTIVES).map(([name, spec]) => ({
     label: name, kind: COMPLETION_KIND.function, detail: spec.example, documentation: spec.description,
   }));

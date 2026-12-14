@@ -1,8 +1,9 @@
 import {
   ALIGN_VALUES, FONT_VALUES, NAMED_COLORS, SIZE_VALUES, STYLE_KEYS, TEXT_STYLE_VALUES, WEIGHT_VALUES,
 } from './spec';
+import { maskCodeSpans } from './codeSpans';
 import { ID_SOURCE } from './idGrammar';
-import { own, suggest } from './util';
+import { escapeRegExp, own, suggest } from './util';
 
 /**
  * Attribute lists look like Pandoc / remark-directive attributes:
@@ -233,4 +234,46 @@ export function htmlAttrs(attrs: Attrs, baseClasses: string[], style: string): s
   if (classes.length) out += ` class="${escapeHtml(classes.join(' '))}"`;
   if (style) out += ` style="${escapeHtml(style)}"`;
   return out;
+}
+
+/**
+ * Locate the zero-based column of `id` (after `#` or `id="`) inside an attribute list `{…}` or raw HTML `id=`/`name=`
+ * on `raw`, ignoring prose `#id` mentions, inline code spans, and quoted attribute values.
+ */
+export function findIdDefinitionColumn(raw: string, id: string): number | undefined {
+  const masked = maskCodeSpans(raw);
+  const spans: Array<[number, number]> = [];
+  let idx = 0;
+  while (idx < masked.length) {
+    if (masked[idx] !== '{') { idx++; continue; }
+    const close = findAttrsEnd(raw, idx);
+    if (close > idx) {
+      spans.push([idx, close]);
+      idx = close + 1;
+    } else {
+      idx++;
+    }
+  }
+  const opener = /^ {0,3}:{3,}\s*[A-Za-z][\w-]*\{/.exec(masked);
+  const ordered = opener ? spans : [...spans].reverse();
+  for (const [open, close] of ordered) {
+    const items = lexAttrItems(raw.slice(open + 1, close));
+    if (items) {
+      for (let k = items.length - 1; k >= 0; k--) {
+        const { match, pos } = items[k]!;
+        if (match[1] === '#' && match[2] === id) {
+          return open + 1 + pos + match[0].indexOf('#') + 1;
+        }
+      }
+    } else {
+      const inner = raw.slice(open + 1, close);
+      const m = new RegExp(String.raw`(?:^|\s)#(${escapeRegExp(id)})(?=\s|$)`).exec(inner);
+      if (m) return open + 1 + m.index + m[0].length - id.length;
+    }
+  }
+  const e = escapeRegExp(id);
+  const html = new RegExp(String.raw`\b(?:id|name)\s*=\s*(?:"(${e})"(?=\s|>|/|$)|'(${e})'(?=\s|>|/|$)|(${e})(?=[\s>/]|$))`, 'i').exec(masked);
+  if (!html) return undefined;
+  const valOffset = html[0].lastIndexOf(html[1] ?? html[2] ?? html[3] ?? id);
+  return html.index + valOffset;
 }

@@ -151,14 +151,17 @@ const normalized = (line: string) => line.replaceAll('\r', ' ').replaceAll('\0',
  * them this way. Not those in an `:::include` block (its body is the included text, or the fallback when that
  * fails) nor in footnote definitions (rendered with the footnotes, after every block).
  */
-export function numberedInlineTokens(tokens: readonly Token[]): Array<{ token: Token; line: number }> {
-  const out: Array<{ token: Token; line: number }> = [];
+export function numberedInlineTokens(tokens: readonly Token[]): Array<{ token: Token; line: number; inTable?: boolean }> {
+  const out: Array<{ token: Token; line: number; inTable?: boolean }> = [];
   let skipped = 0;
+  let tableDepth = 0;
   // A table cell's text has no lines of its own: it is on its row's line.
   let line = 0;
   const stack: boolean[] = [];
   for (const t of tokens) {
     if (t.map) line = t.map[0];
+    if (t.type === 'table_open') tableDepth++;
+    else if (t.type === 'table_close') tableDepth = Math.max(0, tableDepth - 1);
     if (t.type === 'container_smd_open' || t.type === 'smd_footnote_definition_open') {
       const skip = t.type === 'smd_footnote_definition_open' || parseContainerInfo(t.info)?.name === 'include';
       stack.push(skip);
@@ -166,51 +169,80 @@ export function numberedInlineTokens(tokens: readonly Token[]): Array<{ token: T
     } else if (t.type === 'container_smd_close' || t.type === 'smd_footnote_definition_close') {
       if (stack.pop()) skipped--;
     } else if (t.type === 'inline' && skipped === 0) {
-      out.push({ token: t, line });
+      out.push({ token: t, line, ...(tableDepth > 0 ? { inTable: true } : {}) });
     }
   }
   return out;
 }
 
 /**
- * The column where a line of inline text starts in its source line: the end of the line (a paragraph's lines lose
- * only their indentation, list marker or `>`), else its first place after `from` (a table cell, a heading with
- * closing `#`s). -1 when it is not there.
+ * The column where a line of inline text starts in its source line: the end of the line for single-token lines
+ * (paragraphs, list items or quotes), else its first place after `from` (a table cell or a heading with closing `#`s).
  */
-function columnOf(source: string, part: string, from: number): number {
-  if (source.endsWith(part) && source.length - part.length >= from) return source.length - part.length;
-  const trimmed = source.trimEnd();
-  if (trimmed.endsWith(part) && trimmed.length - part.length >= from) return trimmed.length - part.length;
-  return source.indexOf(part, from);
+function columnOf(source: string, part: string, from: number, inTable = false): { col: number; len: number } {
+  if (!inTable) {
+    if (source.endsWith(part) && source.length - part.length >= from) return { col: source.length - part.length, len: part.length };
+    const trimmed = source.trimEnd();
+    if (trimmed.endsWith(part) && trimmed.length - part.length >= from) return { col: trimmed.length - part.length, len: part.length };
+    return { col: source.indexOf(part, from), len: part.length };
+  }
+  const direct = source.indexOf(part, from);
+  if (part.includes('|')) {
+    const escapedPart = part.replaceAll('|', '\\|');
+    const escIdx = source.indexOf(escapedPart, from);
+    if (escIdx >= 0 && (direct < 0 || escIdx <= direct)) return { col: escIdx, len: escapedPart.length };
+  }
+  return { col: direct, len: part.length };
 }
 
 /** Place the items recorded in an inline token's text on the block's lines. */
-function place(text: string, first: number, recorded: readonly Recorded[], lines: readonly string[], cursors: Map<number, number>): InlineItem[] {
+function place(
+  text: string, first: number, recorded: readonly Recorded[], lines: readonly string[], cursors: Map<number, number>, inTable = false,
+): InlineItem[] {
   const parts = text.split('\n');
   const starts: number[] = [];
   const columns: number[] = [];
   let offset = 0;
   parts.forEach((part, k) => {
     const line = first + k;
-    const column = line < lines.length ? columnOf(lines[line], part, cursors.get(line) ?? 0) : -1;
-    if (column >= 0) cursors.set(line, column + part.length);
+    const found = line < lines.length ? columnOf(lines[line], part, cursors.get(line) ?? 0, inTable) : { col: -1, len: part.length };
+    if (found.col >= 0) {
+      // Advance past the cell's closing pipe on table rows so subsequent cells never match inside an earlier cell.
+      let nextCursor = found.col + found.len;
+      if (inTable && line < lines.length) {
+        const pipe = findUnescapedPipe(lines[line], nextCursor);
+        if (pipe >= 0) nextCursor = pipe + 1;
+      }
+      cursors.set(line, nextCursor);
+    }
     starts.push(offset);
-    columns.push(column);
+    columns.push(found.col);
     offset += part.length + 1;
   });
   return recorded.map((r) => {
     const item: InlineItem = { kind: r.kind, name: r.name, values: r.values };
     if (r.content) item.content = text.slice(r.content.start, r.content.end);
-    const at = placeOf(r, text, lines, { first, starts, columns });
+    const at = placeOf(r, text, lines, { first, starts, columns, inTable });
     if (at) item.at = at;
     return item;
   });
+}
+
+function findUnescapedPipe(line: string, from: number): number {
+  for (let i = from; i < line.length; i++) {
+    if (line[i] !== '|') continue;
+    let slashes = 0;
+    for (let k = i - 1; k >= 0 && line[k] === '\\'; k--) slashes++;
+    if (slashes % 2 === 0) return i;
+  }
+  return -1;
 }
 
 interface Layout {
   first: number;
   starts: readonly number[];
   columns: readonly number[];
+  inTable?: boolean;
 }
 
 /** An item's place on its line, when the item is on one line that was found and holds its text there. */
@@ -220,13 +252,26 @@ function placeOf(r: Recorded, text: string, lines: readonly string[], layout: La
   const column = layout.columns[k];
   const lineEnd = (layout.starts[k + 1] ?? text.length + 1) - 1;
   if (column < 0 || r.end > lineEnd) return undefined;
-  const shift = column - layout.starts[k];
   const line = layout.first + k;
-  const move = (span: Span | undefined) => span && { start: span.start + shift, end: span.end + shift };
-  const at: InlinePlace = { line, start: r.start + shift, end: r.end + shift };
-  if (lines[line].slice(at.start, at.end) !== text.slice(r.start, r.end)) return undefined;
-  const content = move(r.content);
-  const attrs = move(r.attrs);
+  let extraBefore = 0;
+  let extraInside = 0;
+  if (layout.inTable) {
+    // Account for `\|` in source that markdown-it unescaped to `|` in `text` inside table cells.
+    const prefix = text.slice(layout.starts[k], r.start);
+    if (prefix.includes('|') && lines[line].slice(column, column + prefix.replaceAll('|', '\\|').length) === prefix.replaceAll('|', '\\|')) {
+      extraBefore = (prefix.match(/\|/g) ?? []).length;
+    }
+    const ownText = text.slice(r.start, r.end);
+    if (ownText.includes('|') && lines[line].slice(column + (r.start - layout.starts[k]) + extraBefore, column + (r.end - layout.starts[k]) + extraBefore + (ownText.match(/\|/g) ?? []).length) === ownText.replaceAll('|', '\\|')) {
+      extraInside = (ownText.match(/\|/g) ?? []).length;
+    }
+  }
+  const shift = column - layout.starts[k] + extraBefore;
+  const at: InlinePlace = { line, start: r.start + shift, end: r.end + shift + extraInside };
+  const expectedSource = extraInside ? text.slice(r.start, r.end).replaceAll('|', '\\|') : text.slice(r.start, r.end);
+  if (lines[line].slice(at.start, at.end) !== expectedSource) return undefined;
+  const content = r.content && { start: r.content.start + shift, end: r.content.end + shift + extraInside };
+  const attrs = r.attrs && { start: r.attrs.start + shift + extraInside, end: r.attrs.end + shift + extraInside };
   if (content) at.content = content;
   if (attrs) at.attrs = attrs;
   return at;
@@ -245,12 +290,12 @@ export function scanInline(lines: readonly string[], options: { allowHtml?: bool
   md.block.parse(source.join('\n'), md, env, tokens);
   const items: InlineItem[] = [];
   const cursors = new Map<number, number>();
-  for (const { token, line } of numberedInlineTokens(tokens)) {
+  for (const { token, line, inTable } of numberedInlineTokens(tokens)) {
     const recorder: Recorder = { src: token.content, items: [] };
     env.smdInlineRecorder = recorder;
     md.inline.parse(token.content, md, env, []);
     env.smdInlineRecorder = undefined;
-    items.push(...place(token.content, line, recorder.items, source, cursors));
+    items.push(...place(token.content, line, recorder.items, source, cursors, inTable));
   }
   return items;
 }
@@ -297,8 +342,25 @@ export function editInline(line: string, item: InlineItem, change: InlineChange,
   // The attribute list first, so the content's span still holds.
   let out = at.attrs ? splice(line, at.attrs, braces) : splice(line, { start: at.end, end: at.end }, braces);
   if (change.content !== undefined) {
-    if (!at.content || /[\r\n]/.test(change.content)) return null;
+    if (!at.content || /[\r\n]/.test(change.content) || !validBracketContent(change.content)) return null;
     out = splice(out, at.content, change.content);
   }
   return out;
+}
+
+function validBracketContent(s: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\') {
+      if (i + 1 >= s.length) return false;
+      i++;
+      continue;
+    }
+    if (s[i] === '[') depth++;
+    else if (s[i] === ']') {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
 }

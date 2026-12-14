@@ -29,3 +29,24 @@ export {
   resolveComment, reopenItem, rebaseItem, CLOSED_STATES,
 } from './review';
 export type { ReviewItem, ReviewResult, ReviewActor, ReviewWrite, ReviewType } from './review';
+
+export { buildSemanticGraphModel, renderSemanticGraphView } from './graphVisualizer';
+export type {
+  VisualNodeCategory, VisualEdgeFamily, VisualGraphNode, VisualGraphEdge,
+  SemanticGraphStats, SemanticGraphModel, SemanticGraphViewOptions, SemanticGraphViewResult,
+} from './graphVisualizer';
+
+export {
+  STRUCTURAL_BASE_WEIGHT, DEFAULT_SEMANTIC_THRESHOLD, DEFAULT_HOP_DECAY,
+  WEIGHT_MIN, WEIGHT_MAX, DEFAULT_ALPHA, DEFAULT_BETA, IMPLICIT_IGNORE_SIGNAL, EMBEDDING_DIM,
+  roundWeight, computeEdgeId, computeNodeId, tokenizeForEmbedding, computeSectionEmbedding,
+  cosineSimilarity, serializeEmbedding, deserializeEmbedding, parseAdaptiveDocument,
+  resolveExplicitReferenceEdges, computePairwiseCrossDocEdges, buildAllCrossDocumentEdges,
+  computeUpdatedEdgeWeight,
+} from './adaptiveGraphModel';
+export type {
+  AdaptiveEdgeType, AdaptiveNodeRecord, AdaptiveEdgeRecord, FeedbackEventRecord,
+  ReferenceCandidate, ParsedAdaptiveDocument, DiffSummary, TraversalOptions,
+  RankedSection, EdgeSignal, WeightUpdateParams, WriteCoordinator, SemanticGraph,
+  CrossDocSemanticOptions,
+} from './adaptiveGraphModel';

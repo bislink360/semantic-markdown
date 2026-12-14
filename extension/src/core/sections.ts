@@ -1,10 +1,19 @@
-import { isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
-import type { Heading } from './render';
+import { findAttrsEnd, isFlagItem, lexAttrItems, parseAttrs, type Attrs } from './attrs';
+
+export interface Heading {
+  level: number;
+  text: string;
+  slug: string;
+  /** Zero-based line in the full .smd file. */
+  line: number;
+  /** `agent=skip` from a heading attribute list: the section is omitted from agent views. */
+  agent?: string;
+}
 
 /** Heading ids and sections: a heading up to the next heading of the same or a higher level. */
 
 /** `## Title {#custom-id .class agent=skip}` — trailing attribute list on a heading. */
-export const HEADING_ATTRS = /\s+\{([^{}]*)\}\s*$/; // NOSONAR(typescript:S5852): matched against one heading line
+export const HEADING_ATTRS = /(?<!\s)\s+\{([^{}]*)\}\s*$/; // NOSONAR(typescript:S5852): (?<!\s) anchors to one whitespace run per `{`
 
 /** A heading's trailing attribute list: the HEADING_ATTRS match (`index` is where its spaces start) and what it says. */
 export interface HeadingAttrList {
@@ -17,7 +26,23 @@ export interface HeadingAttrList {
  * `key=value` (an empty `{}` or bare word `{ok}` is heading text). Undefined when the heading has none.
  */
 export function headingAttrList(text: string): HeadingAttrList | undefined {
-  const match = HEADING_ATTRS.exec(text);
+  if (!/\}\s*$/.test(text)) return undefined;
+  let match = HEADING_ATTRS.exec(text);
+  if (!match) {
+    const trimmed = text.trimEnd();
+    for (let i = trimmed.lastIndexOf('{'); i > 0; i = trimmed.lastIndexOf('{', i - 1)) {
+      if (!/\s/.test(trimmed[i - 1] ?? '')) continue;
+      if (findAttrsEnd(trimmed, i) === trimmed.length - 1) {
+        let wsStart = i - 1;
+        while (wsStart > 0 && /\s/.test(trimmed[wsStart - 1]!)) wsStart--;
+        const inner = trimmed.slice(i + 1, -1);
+        const full = text.slice(wsStart);
+        const fake = Object.assign([full, inner], { index: wsStart, input: text, groups: undefined }) as RegExpExecArray;
+        match = fake;
+        break;
+      }
+    }
+  }
   const attrs = match ? parseAttrs(match[1]) : null;
   if (!match || !attrs || !recognisableItems(match[1])) return undefined;
   return { match, attrs };
