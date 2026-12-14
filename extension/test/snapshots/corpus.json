@@ -2,7 +2,7 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "8fa0a2b3b68bccb6943a5140362ca2bf9d6ec600",
+  "commit": "092267620a3d06b3db727b47073f38dee6703511",
   "dirty": true,
   "cli": "smd 8.0.0 (Semantic Markdown spec v2)"
  },
@@ -105,7 +105,7 @@
   },
   "extension/test/compat/corpus/figures.smd · html": {
    "status": 0,
-   "stdout": "b1a0a4ba2fd098e53271a619:143926",
+   "stdout": "97c075548776b9f8d39c1281:143925",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/figures.smd · md": {
@@ -265,7 +265,7 @@
   },
   "extension/test/compat/corpus/inline-line-breaks.smd · html": {
    "status": 0,
-   "stdout": "f38c1df163126abaa9f2ad88:143869",
+   "stdout": "1430295849d2d821c660b10d:143898",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/inline-line-breaks.smd · md": {
@@ -285,7 +285,7 @@
   },
   "extension/test/compat/corpus/localized.smd · html": {
    "status": 0,
-   "stdout": "b46274732b0e72613961bcb6:151613",
+   "stdout": "3f07823f876005198d05616a:151612",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/localized.smd · md": {
@@ -305,7 +305,7 @@
   },
   "extension/test/compat/corpus/math-in-containers.smd · html": {
    "status": 0,
-   "stdout": "5e2b0ad5eea1c17910663a13:147187",
+   "stdout": "35a44b562b28064cd0c5af9f:147276",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/math-in-containers.smd · md": {
@@ -325,7 +325,7 @@
   },
   "extension/test/compat/corpus/migrate.smd · html": {
    "status": 0,
-   "stdout": "b85e4eeea47cbfa6e1e5228a:146019",
+   "stdout": "e7708a55279f5e2271eaa47d:146042",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/migrate.smd · md": {
@@ -405,7 +405,7 @@
   },
   "extension/test/compat/corpus/rules-and-suppression.smd · html": {
    "status": 0,
-   "stdout": "5966d70ee7941aba5b68cbb1:142123",
+   "stdout": "197d27c81d93926d585ff6ee:142122",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/rules-and-suppression.smd · md": {
@@ -485,7 +485,7 @@
   },
   "extension/test/compat/corpus/spec-v2.smd · html": {
    "status": 0,
-   "stdout": "da2c978055c9eddb727c48a3:149982",
+   "stdout": "336cf62ae3eda54764a77da8:150034",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/spec-v2.smd · md": {
@@ -745,7 +745,7 @@
   },
   "extension/test/compat/corpus/v2-math.smd · html": {
    "status": 0,
-   "stdout": "643f3c4332971fd2bf273019:146874",
+   "stdout": "d48de1a647ee8cf08ac08355:146957",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-math.smd · md": {
@@ -805,7 +805,7 @@
   },
   "extension/test/compat/corpus/v2-validation.smd · html": {
    "status": 0,
-   "stdout": "669ba00deb4f65a48f03454e:143287",
+   "stdout": "689020705a033b35e350b617:143286",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/compat/corpus/v2-validation.smd · md": {
@@ -1315,7 +1315,7 @@
   },
   "extension/test/snapshots/fixtures/included-figures.smd · html": {
    "status": 0,
-   "stdout": "2cf0bac1106bfa86a06c6b79:144372",
+   "stdout": "f883a9a765272edc54595752:144371",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/included-figures.smd · md": {
@@ -1400,7 +1400,7 @@
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · html": {
    "status": 0,
-   "stdout": "8745af6e8707f05ac97270f4:142738",
+   "stdout": "c6702db408e21d3e11ba1e8e:142737",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v1-includes.smd · md": {
@@ -1420,7 +1420,7 @@
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · html": {
    "status": 0,
-   "stdout": "1cf09c84af3e8207f242042d:142734",
+   "stdout": "15395bf871da4230150d4c84:142733",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/snapshots/fixtures/spec-v2-includes.smd · md": {

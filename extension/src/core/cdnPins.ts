@@ -5,16 +5,16 @@
 export const CDN_PINS = {
   katexCss: {
     package: 'katex',
-    version: '0.16.47',
+    version: '0.19.1',
     file: 'dist/katex.min.css',
-    url: 'https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css',
-    integrity: 'sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA',
+    url: 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css',
+    integrity: 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG',
   },
   mermaidJs: {
     package: 'mermaid',
-    version: '11.17.2',
+    version: '12.4.1',
     file: 'dist/mermaid.min.js',
-    url: 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js',
-    integrity: 'sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2',
+    url: 'https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js',
+    integrity: 'sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO',
   },
 } as const;
