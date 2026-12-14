@@ -1,5 +1,17 @@
 # Changelog
 
+## 8.0.1 — 2026-12-14
+
+### ⚠️ Breaking changes
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Fixed
+
 ## 8.0.0 — 2026-12-14
 
 ### ⚠️ Breaking changes
