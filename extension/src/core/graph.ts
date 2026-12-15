@@ -378,17 +378,8 @@ export class DocumentGraph {
 
     // Governance and drill-down edges inside ```flow``` architecture blocks (R2).
     for (const fb of scanFlowBlocks(doc.text)) {
-      const section = doc.blocks.filter((b) => b.type === 'heading' && b.line < fb.fenceLine).at(-1)?.title ?? null;
-      const entityAtLine = new Map<number, { id: string; title: string }>();
-      for (const b of fb.boundaries) entityAtLine.set(b.line, { id: b.id, title: `${b.id} — ${b.label}` });
-      for (const n of fb.nodes) if (!n.implicit) entityAtLine.set(n.line, { id: n.id, title: `${n.id} — ${n.label}` });
-      for (const e of fb.edges) entityAtLine.set(e.line, { id: `${e.from}->${e.to}`, title: `${e.from} ${e.op} ${e.to}${e.label ? ` (${e.label})` : ''}` });
-
       for (const item of fb.refItems) {
-        const ent = entityAtLine.get(item.line);
-        const from: GraphNode = ent
-          ? { file: doc.path, type: 'flow', id: ent.id, title: ent.title, line: item.line, endLine: item.line, section }
-          : sourceAt(item.line);
+        const from = sourceAt(item.line);
         if (!item.path) {
           if (item.id) add('ref', from, item.line, item.id, doc.path, inDoc(item.id));
         } else if (/\.smd$/i.test(item.path)) {

@@ -2,9 +2,9 @@
  "format": 1,
  "generator": "extension/scripts/snapshots.mjs",
  "source": {
-  "commit": "092267620a3d06b3db727b47073f38dee6703511",
+  "commit": "4e835357bab75ce7254efbc4a31b97308723d908",
   "dirty": true,
-  "cli": "smd 8.0.0 (Semantic Markdown spec v2)"
+  "cli": "smd 8.1.0 (Semantic Markdown spec v2)"
  },
  "options": {
   "today": "2026-01-15",
@@ -15,13 +15,13 @@
   "env": "no SMD_* variables"
  },
  "corpus": {
-  "compat": 41,
+  "compat": 42,
   "focused": 8,
   "requests": {
    "focused": 26,
    "conformance": 74
   },
-  "digest": "3531b71adbaa387f46579c53"
+  "digest": "0c6d67ace3989ec7263cf2f0"
  },
  "commands": {
   "agent": [
@@ -876,6 +876,26 @@
   "extension/test/compat/corpus/vocabulary-case.smd · validate": {
    "status": 0,
    "stdout": "035d298205660a961696ab7b:155",
+   "stderr": "e3b0c44298fc1c149afbf4c8:0"
+  },
+  "extension/test/compat/corpus/zoom-data-flow.smd · agent": {
+   "status": 0,
+   "stdout": "5199506b88b167153464e56a:1609",
+   "stderr": "298feaf525641f855897b3d9:46"
+  },
+  "extension/test/compat/corpus/zoom-data-flow.smd · html": {
+   "status": 0,
+   "stdout": "f16c72e1bc337dfefb9df426:237109",
+   "stderr": "e3b0c44298fc1c149afbf4c8:0"
+  },
+  "extension/test/compat/corpus/zoom-data-flow.smd · md": {
+   "status": 0,
+   "stdout": "827d0bc22bcdf6947cca3c3a:813",
+   "stderr": "e3b0c44298fc1c149afbf4c8:0"
+  },
+  "extension/test/compat/corpus/zoom-data-flow.smd · validate": {
+   "status": 0,
+   "stdout": "fafb8e58e3f42ffed35a1db4:154",
    "stderr": "e3b0c44298fc1c149afbf4c8:0"
   },
   "extension/test/conformance/cases/01-rules-outside-section/doc.smd · conformance: brief section Storage carries the same rules": {

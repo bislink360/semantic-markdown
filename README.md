@@ -21,7 +21,7 @@
   <a href="https://bislink360.github.io/semantic-markdown/">Semantic Markdown documentation</a> ·
   <a href="#install">Install</a> ·
   <a href="#for-ai-agents">For agents</a> ·
-  <a href="#whats-new-and-revised-through-v80">What's new in v8.0</a> ·
+  <a href="#whats-new-and-revised-through-v81">What's new in v8.1</a> ·
   <a href="https://bislink360.github.io/semantic-markdown/playground/">Playground</a> ·
   <a href="docs/reference/features.md">Feature guide</a> ·
   <a href="docs/reference/spec.md">Specification</a>
@@ -98,9 +98,9 @@ Measured on [`checkout-redesign.smd`](extension/test/samples/checkout-redesign.s
 
 ---
 
-## What's New and Revised Through v8.0
+## What's New and Revised Through v8.1
 
-This section covers the major capabilities added across **v4.0 – v8.0** alongside behavior revisions that supersede older (`v2.x`–`v3.x`) documentation.
+This section covers the major capabilities added across **v4.0 – v8.1** alongside behavior revisions that supersede older (`v2.x`–`v3.x`) documentation.
 
 ### 1. Adaptive Semantic Markdown Graph Layer & Interactive `Preview | Graph` Tab
 - **Local-first, zero-LLM graph construction ([docs/rfcs/adaptive-semantic-graph.smd](docs/rfcs/adaptive-semantic-graph.smd)):** `smd graph init` and `smd graph index` create an embedded SQLite WAL knowledge graph at `.semantic-md/graph.db` using Node's built-in `node:sqlite` (zero external runtime dependencies, zero network or LLM calls). It preserves the full `H0` + `H1`–`H6` section tree without flattening, isolates parent `SHA-256` `content_hash` digests from child subsection edits, and seeds structural (`PARENT_OF`, `NEXT_SECTION`), explicit (`REFERENCES` from links, `:::include`, `:ref`, `verifies=`, `depends=`, `decides=`), `SHARES_CONCEPT`, and bidirectional `SEMANTIC` edges (128-D L2-normalized local feature-hashed cosine similarity ≥ `0.65`).
@@ -109,7 +109,11 @@ This section covers the major capabilities added across **v4.0 – v8.0** alongs
 
 ![Interactive Semantic Graph Explorer in the Preview | Graph tab](docs/images/07-semantic-graph.png)
 
-### 2. Rich Preview UX, Computed Views & 24+ New Semantic Containers / Directives
+### 2. Semantic Data-Flow & Enterprise Architecture DSL (```` ```flow ````)
+- **Multi-layer zoomable architecture diagrams ([docs/rfcs/semantic-data-flow.smd](docs/rfcs/semantic-data-flow.smd)):** Declare system topologies in flat ```` ```flow ```` blocks using dot-paths (`bus.orders`) with single-declaration automatic upward edge roll-up, clickable `⊕ N` containers, external `◀`/`▶` context stubs, breadcrumbs, cross-file `drill=path.smd#id` links, optical `+`/`−`/drag pan-zoom, and 58 vendor-independent pure-SVG component archetypes (`< 8 KB`, zero external runtime dependencies, with `flow/vendor-kind` `--fix` auto-devendoring).
+- **All 7 EA governance pillars & GitHub Mermaid fallback:** Switch orthogonal boundary lenses (`zone`, `owner`, `domain`, `region`, `stage`, `lifecycle`), trace component lineage, inspect clickable edge contracts (`schema=`, `compat=`, `auth=`, `MB/s`), audit PII masking & residency (`flow/unmasked-pii`, `flow/residency-violation`), simulate blast-radius outages (`Tier-0`–`Tier-3`, `Multi-AZ`, `RTO`/`RPO`), step `As-Is → Target` lifecycle timelines, toggle FinOps/latency/saturation heatmaps, traverse governance links (`decision=`, `risk=`, `api=`, `schema=`, `runbook=`) in `DocumentGraph` / `F2` rename, and export valid GitHub ```` ```mermaid ```` via `smd export --to md`.
+
+### 3. Rich Preview UX, Computed Views & 24+ New Semantic Containers / Directives
 - **Preview UX upgrades:** Collapsible **Preview Lens & Triage Filter** bar (`All`, `Open work`, `Risks & blockers`, `Decisions`, `Requirements`), rich hover/focus **`:ref[id]` preview popovers**, automatic **incoming backlinks footers** on referenced blocks, **Given / When / Then / And** acceptance step badges, and side-by-side `:::example{kind=do}` / `:::example{kind=dont}` pairing.
 - **Computed visual blocks:** `:::doc-health` (open tasks, questions, unvalidated assumptions, risks, and review items), `:::trace-matrix` (live requirement coverage, passing evidence, and sign-off table), and `:::dependency-graph` (inline SVG DAG with cycle highlighting and zero external chart libraries).
 - **Requirements, verification & review lifecycle blocks:** `:::requirement`, `:::constraint` (`scope=`, `applies-to=`, `level=`), `:::acceptance` (`verifies=`, `test=`), `:::assumption` (`review-by=`), `:::evidence` (`supports=`, `contradicts=`, `method=`, `result=`, `rev=`), `:::non-goals` (always carried to agents), `:::limitation`, `:::deprecated`, lifecycle `:::question` (`open` / `answered` / `incorporated` / `withdrawn`), `:::comment`, and `:::suggestion`.
@@ -123,7 +127,7 @@ This section covers the major capabilities added across **v4.0 – v8.0** alongs
 </tr>
 </table>
 
-### 3. Additional VS Code Extension, Playground, LSP & Ecosystem Capabilities
+### 4. Additional VS Code Extension, Playground, LSP & Ecosystem Capabilities
 - **VS Code extension intelligence:** Workspace-wide **Go to Definition, Hover Previews, Find References, and Rename** across headings and `{#id}` blocks (updating `verifies=`, `depends-on=`, `applies-to=`, `:ref[…]`, `:depends[…]`, front-matter `views:`, `rev=ID@hash`, and cross-file `spec.smd#R1` references); `Ctrl+T` workspace symbols for requirements, decisions, risks, APIs, alternatives, options, schemas, milestones, gates, and incidents; **"What the Agent View Leaves Out…"** quick-pick inspector; **Block Editor** inline **Accept / Reject / Resolve / Rebase** buttons on review blocks; `alert/caution` quick fixes (`> [!CAUTION]` → `:::danger` or `:::warning`); and offline PDF isolation (`smd.export.pdfOffline`).
 - **Web Playground (`playground/`):** Added both the interactive **Graph** tab and **Compare with .md** side-by-side view (comparing `.smd` against **Exported** or **Unconverted** Markdown rendered with **GitHub** or **Plain CommonMark** rules in isolated CSP sandboxes).
 - **Multi-editor & static-site ecosystem:** Dedicated **`smd-language-server`** (`smd lsp --stdio`) with full diagnostics, code actions, references, and workspace rename for Neovim, Helix, and Zed; native **JetBrains IDE plugin** (2025.3+); **Obsidian plugin**; **MkDocs plugin**; **Tree-sitter grammar**; **MADR & Spec Kit importers** (`smd from-md --from madr|spec-kit`); and **`smd build`** static documentation sites generating `llms.txt`, `sitemap.xml`, `robots.txt`, Open Graph cards, client-side search, and project dashboards.

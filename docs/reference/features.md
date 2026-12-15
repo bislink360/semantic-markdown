@@ -20,7 +20,7 @@ The short version of this guide; each item is described in full in the sections 
 | **Requirements** | `requirement` · `constraint` · `acceptance` (with styled Given/When/Then cues) · `assumption` · `evidence`, each with an id and incoming backlinks · `trace-matrix` · `dependency-graph` · `non-goals` · `example` (do, dont — auto-paired side-by-side) · `limitation` · `deprecated` and `:since` · questions with a lifecycle (open, answered, incorporated, withdrawn) |
 | **Review** | `comment` and `suggestion` on any block with an id, against its revision, with stale detection · `smd review` to accept, reject and resolve |
 | **Developers** | `api` endpoint blocks · `schema` data models (with JSON skeleton copy) · code titles · line highlights `{2,5-7}` · live source embeds `file="…" lines="…"` · shared text included from other documents `:::include{file="…" section="…"}` · syntax highlighting |
-| **Diagrams** | Every Mermaid type (flowchart, sequence, gantt, ER, state, class, pie, mindmap, timeline, xychart…), themed to match the document |
+| **Diagrams** | Semantic Data-Flow & Enterprise Architecture DSL (```` ```flow ````: multi-layer `a.b.c` & `drill=` zoom, 58 vendor-neutral SVG component icons, orthogonal boundaries, PII lineage, blast-radius outage simulator, clickable edge contracts, lifecycle timeline, FinOps/p99/saturation heatmaps, and GitHub Mermaid export) · Every Mermaid type (flowchart, sequence, gantt, ER, state, class, pie, mindmap, timeline, xychart…), themed to match the document |
 | **Audience** | `:::agent` (instructions for AI) · `:::human` (people only) · `## Heading {agent=skip}` |
 | **Safety** | No scripts, whitelisted CSS values, sandboxed file embeds and includes, strict Mermaid |
 
@@ -1007,7 +1007,29 @@ $$
 
 - **Mermaid:** every type is supported, colored from the document palette, and follows light/dark mode. The validator catches unknown diagram types (`flowchat` → `flowchart`).
 - **Math:** KaTeX, inline and display, with syntax errors reported. `$5 and $10` stays plain text. Put a display block's `$$` delimiters on lines of their own (or `$$ x $$` on one line): in an `smd: 2` document only such lines open and close it, so `$$5 per seat` is text. Display math is opaque, like code: a `:::` line inside it never closes the container around it.
-- **Agent view:** diagrams are kept (they're compact); `--brief` turns them into `[diagram: sequenceDiagram, 4 lines — see L10-L15]`. Code (fenced and indented) and math (`$…$` and `$$` blocks) stay exactly as written in the agent view and `smd export --to md`: no directive, styled span or `{{variable}}` inside them is converted.
+- **Agent view:** diagrams are kept (they're compact); `--brief` turns them into `[diagram: sequenceDiagram, 4 lines — see L10-L15]` (or `[flow "…": N nodes (depth D), M edges, K boundaries — see La-Lb]` for ```` ```flow ````). Code (fenced and indented) and math (`$…$` and `$$` blocks) stay exactly as written in the agent view and `smd export --to md`: no directive, styled span or `{{variable}}` inside them is converted.
+
+### Semantic Data-Flow & Enterprise Architecture diagrams (`flow`)
+
+````markdown
+```flow title="Order Ingestion & Lakehouse"
+lens zone
+zoom 1
+boundary dmz "Edge DMZ" {lens=zone trust=dmz color=amber}
+boundary vpc "Data VPC" {lens=zone trust=restricted decision=#D1 color=blue}
+gw "API Gateway" {kind=gateway tech="Envoy" stage=ingest zone=dmz owner=@edge}
+bus "Event Bus" {kind=bus tech="Kafka" stage=ingest zone=vpc owner=@stream retention="7d"}
+bus.orders "orders.v2" {kind=topic partitions=12 schema=#OrderEvent}
+etl "Stream Masker" {kind=compute tech="Flink" stage=process zone=vpc owner=@data}
+lake "Lakehouse" {kind=lakehouse tech="Iceberg" stage=serve zone=vpc owner=@bi retention="7y"}
+gw -> bus.orders "Avro + mTLS" {mode=async data=pii auth=mtls schema=#OrderEvent compat=backward}
+bus.orders -> etl "Stream" {mode=stream data=pii}
+etl -> lake "Parquet" {mode=stream data=masked transforms=mask-pii}
+```
+````
+
+- **Multi-layer zoom (`L1 → LN`) & 58 vendor-neutral icons:** write hierarchy flat via dots (`bus.orders`) with edges declared once; zoomed-out views automatically roll leaf edges up to visible containers badged with **`⊕ N`**, and clicking `⊕ N` zooms inside with dashed `◀`/`▶` external context stubs, breadcrumbs/`Escape`, `drill=other.smd#id` cross-file drill-down, and `+`/`−`/drag optical pan-zoom. Cloud/product names on `kind=` (`kind=s3`) warn `flow/vendor-kind` and auto-fix via `smd validate --fix` to `kind=object-store tech="S3"`.
+- **Enterprise Architecture lenses, governance & GitHub fallback:** switch orthogonal **Boundaries** (`zone`, `owner`, `domain`, `region`, `stage`, `lifecycle`), trace component lineage, click arrows to open the **Edge Contract Inspector**, simulate outages (**Simulate Outage**), audit **Compliance & PII** masking/residency, step **Lifecycle Timelines** (`As-Is` → `Target`), toggle **FinOps / `p99` / Saturation Heatmaps**, query `smd query "flow[kind=bus]"`, and export natively rendered GitHub ```` ```mermaid ```` diagrams via `smd export --to md`.
 
 ### Figures and numbered references
 

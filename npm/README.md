@@ -4,7 +4,7 @@
 
 # semantic-markdown
 
-**Semantic Markdown (`.smd`)** is Markdown for developers, product managers and AI agents: callouts, requirements, constraints, acceptance criteria, evidence, decisions, alternatives, risks, schemas, milestones, release gates, incidents, API blocks, KPI sparklines, and audience-aware content — with validation, an embedded SQLite **Adaptive Semantic Graph**, and token-efficient **agent views**.
+**Semantic Markdown (`.smd`)** is Markdown for developers, product managers and AI agents: callouts, requirements, constraints, acceptance criteria, evidence, decisions, alternatives, risks, schemas, milestones, release gates, incidents, API blocks, KPI sparklines, multi-layer zoomable ```` ```flow ```` Enterprise Architecture diagrams, and audience-aware content — with validation, an embedded SQLite **Adaptive Semantic Graph**, and token-efficient **agent views**.
 
 This package provides the complete engine as a **library** (`semantic-markdown` and `semantic-markdown/experimental`), the **`smd` CLI**, and **`smd-language-server`**, with **zero external runtime dependencies**.
 

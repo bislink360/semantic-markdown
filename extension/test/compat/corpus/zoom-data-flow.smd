@@ -1,0 +1,36 @@
+---
+smd: 2
+title: Data-Flow Architecture Corpus
+updated: 2026-01-01
+---
+
+:::decision{#D1 status=accepted date=2026-01-01 owner=@arch} Mask PII before analytical storage
+:::
+
+:::schema{#OrderEvent format=avro version=2} Order stream schema
+- `order_id` `string` — Primary event identifier
+:::
+
+```flow title="Order Ingestion & Lakehouse"
+lens zone
+direction lr
+zoom 1
+
+phase as-is "Current"
+phase target "Target"
+
+boundary dmz "Edge DMZ" {lens=zone trust=dmz region=eu-gdpr color=amber}
+boundary vpc "Data VPC" {lens=zone trust=restricted region=eu-gdpr egress-cost="$0.02/GB" decision=#D1 color=blue}
+
+gw "API Gateway" {kind=gateway tech="Envoy" stage=ingest zone=dmz owner=@edge tier=1 cost="$900/mo" p99="8ms"}
+bus "Event Bus" {kind=bus tech="Kafka" stage=ingest zone=vpc owner=@stream tier=1 ha=multi-az retention="7d" cost="$2400/mo"}
+bus.orders "orders.v2" {kind=topic partitions=12 schema=#OrderEvent}
+etl "Stream Masker" {kind=compute tech="Flink" stage=process zone=vpc owner=@data tier=1}
+lake "Lakehouse" {kind=lakehouse tech="Iceberg" stage=serve zone=vpc owner=@bi tier=2 retention="7y"}
+ai "RAG Service" {kind=ai tech="MCP" stage=serve zone=vpc owner=@ai lifecycle=planned phase=target}
+
+gw -> bus.orders "Avro + mTLS" {mode=async data=pii auth=mtls schema=#OrderEvent compat=backward delivery=at-least-once idempotent=true throughput="50 MB/s"}
+bus.orders -> etl "Partition Read" {mode=stream data=pii delivery=exactly-once}
+etl -> lake "Parquet" {mode=stream data=masked transforms=mask-pii}
+etl -> ai "Masked Context" {mode=stream data=masked transforms=anonymize lifecycle=planned phase=target}
+```
