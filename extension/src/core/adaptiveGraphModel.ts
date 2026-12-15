@@ -315,7 +315,7 @@ function extractSectionConcepts(headingTitle: string, bodyText: string, docTags:
   for (const t of tokenizeForEmbedding(headingTitle)) {
     if (t.length >= 4) concepts.add(`head:${t}`);
   }
-  return [...concepts].sort();
+  return [...concepts].sort((a, b) => a.localeCompare(b));
 }
 
 function baseFileName(filePath: string): string {

@@ -20,7 +20,7 @@ const snapshot = JSON.parse(fs.readFileSync(SNAPSHOTS, 'utf8')) as {
 test('t-01: the corpus is the 41 compatibility files and the 8 focused fixtures, and the snapshots were written from it', () => {
   const files = corpusFiles();
   const summary = corpusSummary(files);
-  assert.equal(summary.compat, 41);
+  assert.equal(summary.compat, 42);
   assert.equal(summary.focused, 8);
   assert.deepEqual(summary.requests, { focused: 26, conformance: 74 });
   assert.ok(!files.some((f) => f.includes('/parts/')), 'included parts are read through the fixtures, not as corpus files');

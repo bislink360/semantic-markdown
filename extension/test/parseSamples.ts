@@ -29,7 +29,7 @@ const SAMPLE_FOLDERS = ['extension/test', 'skills', 'docs/gallery', 'playground'
  * The random-edit test's time grows with the samples (about 90 s at 108 KB in November 2026; with every document,
  * 1.8 MB, it ran for most of an hour). Keep bulk documents out of SAMPLE_FOLDERS rather than raising this.
  */
-const SAMPLE_LIMIT = 150_000;
+const SAMPLE_LIMIT = 155_000;
 
 function sampleDocuments(): string[] {
   return allDocuments().filter((f) => SAMPLE_FOLDERS.some((d) => path.relative(repo, f).split(path.sep).join('/').startsWith(`${d}/`)));

@@ -88,6 +88,15 @@ class MarkdownConverter {
     };
 
     let fence: string | null = null;
+    let flowFence: { char: string; len: number; indent: string; marker: string; title?: string; inFigure: boolean; body: string[] } | null = null;
+    const flushFlowFence = () => {
+      if (!flowFence) return;
+      if (flowFence.title && !flowFence.inFigure) { emit(`**${TICK}${flowFence.title}${TICK}**`); emit(''); }
+      emit(`${flowFence.indent}${flowFence.marker}mermaid`);
+      for (const ml of flowToMermaid(flowFence.body, flowFence.inFigure ? undefined : flowFence.title).split('\n')) emit(flowFence.indent + ml);
+      emit(flowFence.indent + flowFence.marker);
+      flowFence = null;
+    };
     let i = 0;
     let current = 0;
     let sectionCounts: ((line: number) => TaskCount) | undefined;
@@ -104,6 +113,11 @@ class MarkdownConverter {
 
     for (; i < lines.length; i++) {
       const line = lines[i];
+      if (flowFence) {
+        if (closesFenceLine(line, flowFence.char, flowFence.len)) flushFlowFence();
+        else flowFence.body.push(line);
+        continue;
+      }
       if (fence) {
         emit(line);
         if (closesFenceLine(line, fence[0], fence.length)) fence = null;
@@ -129,18 +143,15 @@ class MarkdownConverter {
           continue;
         }
         if (info.lang.toLowerCase() === 'flow') {
-          let j = i + 1;
-          const flowBody: string[] = [];
-          while (j < lines.length && !closesFenceLine(lines[j], fenceOpen.char, fenceOpen.len)) {
-            flowBody.push(lines[j]);
-            j++;
-          }
-          const inFigure = stack.some((f) => f.name === 'figure');
-          if (info.title && !inFigure) { emit(`**${TICK}${info.title}${TICK}**`); emit(''); }
-          emit(`${fenceOpen.indent}${marker}mermaid`);
-          for (const ml of flowToMermaid(flowBody, inFigure ? undefined : info.title).split('\n')) emit(fenceOpen.indent + ml);
-          emit(fenceOpen.indent + marker);
-          i = j;
+          flowFence = {
+            char: fenceOpen.char,
+            len: fenceOpen.len,
+            indent: fenceOpen.indent,
+            marker,
+            title: info.title,
+            inFigure: stack.some((f) => f.name === 'figure'),
+            body: [],
+          };
           continue;
         }
         fence = marker;
@@ -191,6 +202,7 @@ class MarkdownConverter {
       const converted = lineMarkdown(line, literal.has(i), { variables, figures: figures.byId, blocks: figures.blocks, spec, counts }, inlineMath.get(i), inlineItems.get(i));
       emit(tasks.has(i) ? taskAnchor(converted) : converted);
     }
+    flushFlowFence();
     return headingAnchors(text, out.join('\n').replace(/\n{3,}/g, '\n\n'), options, !!this.state.scope);
   }
 

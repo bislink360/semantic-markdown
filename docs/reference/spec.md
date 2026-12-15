@@ -731,6 +731,7 @@ A space ends an id, so `{#a.b .wide}` is the id `a.b` and the class `wide`. Befo
 | Info string | Behaviour |
 |-------------|-----------|
 | `mermaid` | Rendered as a Mermaid diagram. The first non-comment line must be a Mermaid diagram type (`flowchart`, `sequenceDiagram`, `gantt`, `pie`, `erDiagram`, `stateDiagram-v2`, `classDiagram`, `mindmap`, `timeline`, `xychart-beta`, …). |
+| `flow` | Rendered as an interactive, multi-layer zoomable Semantic Data-Flow & Enterprise Architecture SVG diagram (`lens`, `direction`, `zoom`, `stage`, `phase`, `boundary`, `a.b.c` component nodes across 58 vendor-neutral `kind=` archetypes, and `->`/`<->`/`-.>` flow edges; optional `title="…"`). Transpiles to valid GitHub `mermaid` on `smd export --to md`, emits `<flow>` in the agent view (`[flow …]` under `--brief`), and participates in `DocumentGraph` and `smd query "flow[…]"`. |
 | `math` / `latex` / `katex` | Display math |
 | `<lang> title="path/file.ext"` | Code block with a file-name header |
 | `<lang> {2,5-7}` | Highlight lines 2 and 5–7 (combinable with `title`) |
@@ -775,6 +776,10 @@ Every diagnostic has a stable `code`, a severity and, when safe, a machine-appli
 | `mermaid/type` · `mermaid/empty` | error / warning | Unknown diagram type (fix: closest type) / empty diagram |
 | `mermaid/acc-title` | hint | A diagram with no `accTitle:` line, not inside a `:::figure` and with no title of its own. The page can only name it "Diagram" for screen readers (and gives its source as the description); there is no fix |
 | `mermaid/syntax` | error | The diagram does not parse (checked with Mermaid's own parser where the tool ships it). A warning from 1.2 to 1.10, an error in every document since 2.0; there is no fix |
+| `flow/syntax` · `flow/duplicate-id` · `flow/unknown-node` | error | Since 8.1.0: malformed `flow` statement, duplicate `NodePath`/phase/boundary id, or undeclared edge endpoint (fix for `flow/unknown-node`: closest declared `NodePath`) |
+| `flow/vendor-kind` · `flow/unknown-boundary` · `flow/drill-cycle` | warning | Since 8.1.0: cloud/product brand used on `kind=` (fix: canonical vendor-neutral `kind=` + `tech="…"`), undeclared boundary/phase reference (fix: closest declared id), or cyclic `drill=` chain |
+| `flow/unmasked-pii` · `flow/residency-violation` · `flow/untrusted-direct-access` | warning | Since 8.1.0: unmasked `data=pii\|pci` reaching untrusted zones or compliance sinks, sensitive data crossing distinct `region=` jurisdictions without `transforms=anonymize`, or `trust=untrusted` connecting directly to `trust=restricted` without a `trust=dmz` gate |
+| `flow/tier-inversion` · `flow/tier0-readiness` · `flow/orphan-node` | info | Since 8.1.0: unguarded `mode=sync` call from `tier=0` to `tier>=2`, `tier=0` live component missing `rto=`/`rpo=`/`runbook=`, or leaf component with zero edges |
 | `math/syntax` · `math/unclosed` | error | KaTeX parse error / unclosed `$$` |
 | `fence/unclosed` | error | Unclosed code fence (fix: add it at the end of the document, for an unindented fence) |
 | `link/missing-anchor` | error | `[x](#id)` or `[x](../other.smd#id)` with no heading or element with that id (fix: closest id) |

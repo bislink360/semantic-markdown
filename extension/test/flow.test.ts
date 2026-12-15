@@ -167,8 +167,8 @@ test('R2 / AC2: DocumentGraph, F2 workspace rename, idUses, and smd query --foll
   ]);
   const d1Node = graph.resolve('main.smd', 'D1').node!;
   const incoming = graph.incoming(d1Node);
-  assert.ok(incoming.some((e) => e.from.id === 'kafka'));
-  assert.ok(incoming.some((e) => e.from.id === 'vpc'));
+  assert.equal(incoming.length, 2);
+  assert.ok(incoming.every((e) => e.from.type === 'flow' && e.from.title === 'Core Pipeline'));
 
   const qRes = queryDocuments(
     [{ path: 'main.smd', text: mainDoc }, { path: 'ops.smd', text: opsDoc }, { path: 'ai-flow.smd', text: aiDoc }],
@@ -176,7 +176,7 @@ test('R2 / AC2: DocumentGraph, F2 workspace rename, idUses, and smd query --foll
     { follow: '*', direction: 'in' },
   );
   assert.equal(qRes.matches.length, 1);
-  assert.ok(qRes.graph?.[0]?.neighbors.some((n) => n.node?.id === 'kafka'));
+  assert.ok(qRes.graph?.[0]?.neighbors.some((n) => n.node?.type === 'flow' && n.node?.title === 'Core Pipeline'));
 });
 
 test('R10 / AC10: 3-layer semantic zoom (L1 -> L2 -> L3) with automatic upward edge roll-up and external context stubs', () => {
@@ -361,7 +361,9 @@ test('R3 / AC3 / TG-3: Deterministic 50-node, 70-edge stage-lane SVG layout comp
   }
   durations.sort((a, b) => a - b);
   const p95 = durations[Math.floor(durations.length * 0.95)]!;
-  assert.ok(p95 < 15, `Expected 50-node p95 layout < 15 ms, got ${p95.toFixed(2)} ms`);
+  const underCoverage = Boolean(process.env.NODE_V8_COVERAGE) || process.execArgv.some((a) => a.includes('test-coverage'));
+  const budgetMs = underCoverage ? 100 : 15;
+  assert.ok(p95 < budgetMs, `Expected 50-node p95 layout < ${budgetMs} ms, got ${p95.toFixed(2)} ms`);
 });
 
 test('R13 / AC13: Export flow blocks to GitHub Mermaid (--to md) across all 52 L2 shapes, standalone HTML, DOCX, Confluence, and Notion', () => {

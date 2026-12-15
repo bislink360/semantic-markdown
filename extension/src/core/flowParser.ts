@@ -236,29 +236,29 @@ export function isValidNodePath(value: string): boolean {
 /** Parse numeric `$4800/mo` or `4800` into monthly USD number when recognizable. */
 export function parseMonthlyCost(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const cleaned = raw.replace(/,/g, '').trim();
-  const m = /\$?\s*(\d+(?:\.\d+)?)\s*(k)?/i.exec(cleaned);
+  const compact = raw.replace(/[,\s]+/g, '');
+  const m = /^\$?(\d+(?:\.\d+)?)(k)?/i.exec(compact);
   if (!m) return undefined;
   let val = Number.parseFloat(m[1]!);
   if (!Number.isFinite(val)) return undefined;
   if (m[2]) val *= 1000;
-  if (/\/(?:yr|year)\b/i.test(cleaned)) val /= 12;
-  else if (/\/(?:day|d)\b/i.test(cleaned)) val *= 30;
-  else if (/\/(?:hr|h|hour)\b/i.test(cleaned)) val *= 730;
+  if (/\/(?:yr|year)\b/i.test(compact)) val /= 12;
+  else if (/\/(?:day|d)\b/i.test(compact)) val *= 30;
+  else if (/\/(?:hr|h|hour)\b/i.test(compact)) val *= 730;
   return Math.round(val * 100) / 100;
 }
 
 /** Parse numeric `$0.09/GB` egress unit rate. */
 export function parsePerGbRate(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const m = /\$?\s*(\d+(?:\.\d+)?)\s*\/\s*gb\b/i.exec(raw.replace(/,/g, ''));
+  const m = /^\$?(\d+(?:\.\d+)?)\/gb\b/i.exec(raw.replace(/[,\s]+/g, ''));
   return m ? Number.parseFloat(m[1]!) : undefined;
 }
 
 /** Parse `380ms` or `1.2s` into milliseconds. */
 export function parseLatencyMs(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const m = /(\d+(?:\.\d+)?)\s*(us|µs|ms|s|m)\b/i.exec(raw.trim());
+  const m = /^(\d+(?:\.\d+)?)(us|µs|ms|s|m)\b/i.exec(raw.replace(/[,\s]+/g, ''));
   if (!m) return undefined;
   const n = Number.parseFloat(m[1]!);
   const u = m[2]!.toLowerCase();
@@ -272,14 +272,14 @@ export function parseLatencyMs(raw: string | undefined): number | undefined {
 /** Parse `88%` into `0..100`. */
 export function parsePercent(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const m = /(\d+(?:\.\d+)?)\s*%/.exec(raw.trim());
+  const m = /^(\d+(?:\.\d+)?)%/.exec(raw.replace(/[,\s]+/g, ''));
   return m ? Number.parseFloat(m[1]!) : undefined;
 }
 
 /** Parse `95 MB/s` or `1.2 GB/s` into MB/s. */
 export function parseThroughputMbps(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const m = /(\d+(?:\.\d+)?)\s*(kb|mb|gb|tb)\s*\/\s*s\b/i.exec(raw.replace(/,/g, ''));
+  const m = /^(\d+(?:\.\d+)?)(kb|mb|gb|tb)\/s\b/i.exec(raw.replace(/[,\s]+/g, ''));
   if (!m) return undefined;
   const n = Number.parseFloat(m[1]!);
   const unit = m[2]!.toLowerCase();
@@ -1130,7 +1130,7 @@ function humanizeId(id: string): string {
 
 /** Scan a full `.smd` document and parse every ```flow fenced block (respecting front matter, comments, and math). */
 export function scanFlowBlocks(text: string): FlowBlock[] {
-  if (!/(?:`{3,}|~{3,})\s*flow\b/i.test(text)) return [];
+  if ((!text.includes('```') && !text.includes('~~~')) || !/flow/i.test(text)) return [];
   const fm = parseFrontMatter(text);
   const spec = specVersion(fm.data);
   const lines = text.split(/\r?\n/);
