@@ -12,6 +12,8 @@ import { specVersion, type SpecVersion } from './specVersion';
 import { extractTasks } from './tasks';
 import { closesFenceLine, codeFenceOpen, own } from './util';
 import { documentVariables } from './variables';
+import { scanFlowBlocks, type FlowBlock } from './flowParser';
+import { FLOW_REF_ATTRS } from './flowSpec';
 
 /** A heading or container that holds a block. */
 export interface QueryAncestor {
@@ -68,6 +70,7 @@ export function blocksOf(text: string, lines: string[], today: string): Document
   const blocks = [
     ...headingBlocks(headings, lines.length),
     ...taskBlocks(text, today, sectionAt),
+    ...flowDocumentBlocks(text, sectionAt),
     ...containers,
   ].sort((a, b) => a.line - b.line);
   for (const [block, held] of ancestorBlocks(blocks)) {
@@ -78,8 +81,72 @@ export function blocksOf(text: string, lines: string[], today: string): Document
 
 /** The headings and containers that hold each block, outermost first: those that start above it and end at or after it. */
 export function ancestorBlocks(blocks: DocumentBlock[]): Map<DocumentBlock, DocumentBlock[]> {
-  const holders = blocks.filter((b) => b.type !== 'task');
+  const holders = blocks.filter((b) => b.type !== 'task' && b.type !== 'flow');
   return new Map(blocks.map((b) => [b, holders.filter((h) => h.line < b.line && h.endLine >= b.line)]));
+}
+
+function flowDocumentBlocks(text: string, sectionAt: (line: number) => string | null): DocumentBlock[] {
+  const flows = scanFlowBlocks(text);
+  if (!flows.length) return [];
+  return flows.map((fb) => ({
+    type: 'flow',
+    line: fb.fenceLine,
+    endLine: fb.endLine,
+    title: fb.title ?? fb.figureCaption ?? 'flow',
+    attrs: collectFlowQueryAttrs(fb),
+    section: sectionAt(fb.fenceLine),
+    ancestors: [],
+  }));
+}
+
+function collectFlowQueryAttrs(fb: FlowBlock): Record<string, string | string[]> {
+  const buckets = new Map<string, Set<string>>();
+  const add = (k: string, v: string | undefined) => {
+    if (!v) return;
+    let set = buckets.get(k);
+    if (!set) { set = new Set(); buckets.set(k, set); }
+    set.add(v);
+  };
+  for (const b of fb.boundaries) {
+    for (const [k, v] of Object.entries(b.attrs)) {
+      if (k !== 'color') add(k, FLOW_REF_ATTRS.includes(k) ? v.replace(/^#/, '') : v);
+    }
+  }
+  for (const n of fb.nodes) {
+    if (n.implicit) continue;
+    add('kind', n.kind);
+    add('node', n.id);
+    for (const [k, v] of Object.entries(n.attrs)) {
+      if (k === 'color') continue;
+      if (k === 'transforms') for (const t of v.split(',')) add('transforms', t.trim());
+      else if (FLOW_REF_ATTRS.includes(k)) for (const id of v.split(',')) add(k, id.trim().replace(/^#/, ''));
+      else add(k, v);
+    }
+  }
+  for (const e of fb.edges) {
+    add('mode', e.coupling.mode);
+    for (const [k, v] of Object.entries(e.attrs)) {
+      if (k === 'color') continue;
+      if (k === 'transforms') for (const t of v.split(',')) add('transforms', t.trim());
+      else if (FLOW_REF_ATTRS.includes(k)) for (const id of v.split(',')) add(k, id.trim().replace(/^#/, ''));
+      else add(k, v);
+    }
+  }
+  const attrs: Record<string, string | string[]> = {
+    lens: fb.defaultLens,
+    direction: fb.direction,
+    zoom: String(fb.initialZoomDepth),
+    depth: String(fb.maxDepth),
+    nodes: String(fb.nodes.filter((n) => !n.implicit).length),
+    edges: String(fb.edges.length),
+  };
+  if (fb.figureId) attrs.id = fb.figureId;
+  for (const [k, set] of buckets) {
+    const vals = [...set];
+    if (vals.length === 1 && !(k in attrs)) attrs[k] = vals[0]!;
+    else if (vals.length > 0) attrs[k] = vals;
+  }
+  return attrs;
 }
 
 function questionStates(text: string, containers: DocumentBlock[]): void {

@@ -23,6 +23,7 @@ import type { ComputedSourceOptions, SmdContext } from './markdownItSetup';
 import type { ContainerMeta, FootnoteMeta } from './markdownItRules';
 import type { Env } from './render';
 import { splitFileRef, splitKbdKeys } from './util';
+import { renderFlowHtml } from './flowSvg';
 
 /** HTML for .smd blocks and inline directives, shared by renderSmd and the markdown-it plugin. */
 
@@ -1289,6 +1290,23 @@ export function fenceRule(previous: RenderRule, ctx: SmdContext, frames: boolean
     const fence = parseFenceInfo(token.info);
     const line = token.attrGet('data-line') ?? '';
     const lower = fence.lang.toLowerCase();
+    if (lower === 'flow') {
+      let figMeta: ContainerMeta | undefined;
+      for (let k = idx - 1; k >= 0; k--) {
+        if (tokens[k].type === 'container_smd_close') break;
+        if (tokens[k].type === 'container_smd_open' && (tokens[k].meta as ContainerMeta | undefined)?.name === 'figure') {
+          figMeta = tokens[k].meta as ContainerMeta;
+          break;
+        }
+      }
+      return renderFlowHtml(token.content, {
+        title: fence.title,
+        line,
+        figureId: figMeta?.attrs.id,
+        figureCaption: figMeta?.title,
+        messages: ctx.messages(env),
+      });
+    }
     if (lower === 'mermaid') {
       return `<div class="smd-diagram" data-line="${line}"><pre class="smd-mermaid">${escapeHtml(token.content)}</pre></div>\n`;
     }

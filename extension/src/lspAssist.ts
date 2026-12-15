@@ -6,7 +6,9 @@
 import {
   CONTAINERS, FONT_VALUES, FRONTMATTER_SCHEMA, INLINE_DIRECTIVES, MERMAID_TYPES, NAMED_COLORS, SIZE_VALUES, STYLE_KEYS, ALIGN_VALUES,
   TEXT_STYLE_VALUES, VARIABLE_SYNTAX, WEIGHT_VALUES, frontMatterValues, parseFrontMatter,
+  FLOW_BOUNDARY_ATTRS, FLOW_DIRECTIONS, FLOW_EDGE_ATTRS, FLOW_ENUM_VALUES, FLOW_KIND_SPECS, FLOW_LENSES, FLOW_NODE_ATTRS, FLOW_REF_ATTRS,
 } from './core';
+import { closesFenceLine, codeFenceOpen } from './core/util';
 import { footnoteAt, footnoteLabelPrefix, footnoteLabels, footnoteText } from './core/footnotes';
 import { frontMatterProperty } from './core/frontmatterSchema';
 import { anchorTargets, findLinks, isDocumentPath, linkAt, pathCompletionContext, splitTarget, type LinkCompletionContext } from './core/links';
@@ -70,7 +72,7 @@ const ATTR_VALUES: Record<string, readonly string[]> = {
   align: ALIGN_VALUES, style: Object.keys(TEXT_STYLE_VALUES), collapsible: ['open'],
 };
 
-const FENCE_LANGUAGES = ['mermaid', 'math', 'ts', 'js', 'json', 'yaml', 'bash', 'python', 'go', 'sql', 'diff'];
+const FENCE_LANGUAGES = ['mermaid', 'flow', 'math', 'ts', 'js', 'json', 'yaml', 'bash', 'python', 'go', 'sql', 'diff'];
 
 const CONTAINER_LINE = /^(\s*:{3,}\s*)([\w-]+)/;
 const NAME_CHAR = /[\w-]/;
@@ -79,7 +81,7 @@ type Provider = (cursor: Cursor, env: AssistEnv) => Completion | undefined;
 
 /** In order: the first provider that recognizes the context answers. */
 const PROVIDERS: Provider[] = [
-  linkCompletion, footnoteCompletion, frontMatterCompletion, variableCompletionProvider, attributeCompletion, containerCompletion, fenceCompletion, directiveCompletion,
+  flowCompletion, linkCompletion, footnoteCompletion, frontMatterCompletion, variableCompletionProvider, attributeCompletion, containerCompletion, fenceCompletion, directiveCompletion,
   mermaidCompletion,
 ];
 
@@ -274,9 +276,105 @@ function fenceCompletion(cursor: Cursor): Completion | undefined {
   const fence = /^\s*(?:`{3,}|~{3,})(\w*)$/.exec(cursor.prefix);
   if (!fence) return undefined;
   const items = FENCE_LANGUAGES.map((label) => ({
-    label, kind: label === 'mermaid' || label === 'math' ? COMPLETION_KIND.keyword : COMPLETION_KIND.value,
+    label, kind: label === 'flow' || label === 'mermaid' || label === 'math' ? COMPLETION_KIND.keyword : COMPLETION_KIND.value,
   }));
   return { from: cursor.column - fence[1].length, items };
+}
+
+/** Determine if `line` sits inside an open ```flow``` fenced block, returning its opening line or -1. */
+function enclosingFlowFenceLine(lines: readonly string[], line: number): number {
+  let open: { char: string; len: number; lang: string; line: number } | null = null;
+  for (let i = 0; i < line; i++) {
+    const raw = lines[i] ?? '';
+    if (open) {
+      if (closesFenceLine(raw, open.char, open.len)) open = null;
+      continue;
+    }
+    const f = codeFenceOpen(raw);
+    if (f) {
+      const lang = /^\s*([^\s`{]*)/.exec(f.info)?.[1]?.toLowerCase() ?? '';
+      open = { char: f.char, len: f.len, lang, line: i };
+    }
+  }
+  return open?.lang === 'flow' ? open.line : -1;
+}
+
+const FLOW_ALL_ATTR_KEYS = [...new Set([...FLOW_NODE_ATTRS, ...FLOW_EDGE_ATTRS, ...FLOW_BOUNDARY_ATTRS])];
+const FLOW_STATEMENT_KEYWORDS = ['lens', 'direction', 'zoom', 'stage', 'phase', 'boundary', 'zone', 'node'];
+
+/** Statement, directive, 58 vendor-neutral archetype, attribute, and `#id` reference completions inside ```flow```. */
+function flowCompletion(cursor: Cursor): Completion | undefined {
+  const startLine = enclosingFlowFenceLine(cursor.lines, cursor.line);
+  if (startLine < 0) return undefined;
+  const { prefix, column } = cursor;
+
+  // 1. Inside `{…}` attribute list
+  const brace = prefix.lastIndexOf('{');
+  if (brace >= 0 && brace > prefix.lastIndexOf('}')) {
+    const head = prefix.slice(0, brace);
+    const isBoundary = /^\s*(?:boundary|zone)\b/i.test(head);
+    const isEdge = /(?:->|-->|<->|-\.>|-\.->)/.test(head);
+    const allowedKeys = isBoundary ? FLOW_BOUNDARY_ATTRS : (isEdge ? FLOW_EDGE_ATTRS : FLOW_NODE_ATTRS);
+    const inside = prefix.slice(brace + 1);
+    const val = attributeValueAt(inside);
+    if (val) {
+      if (FLOW_REF_ATTRS.includes(val.key)) {
+        const cleanVal = val.value.startsWith('#') ? val.value.slice(1) : val.value;
+        return { from: column - cleanVal.length, items: anchorItems(cursor.text, val.value.startsWith('#') ? '' : '#') };
+      }
+      if (val.key === 'color') {
+        return { from: column - val.value.length, items: NAMED_COLORS.map((label) => ({ label, kind: COMPLETION_KIND.color })) };
+      }
+      const enums = own(FLOW_ENUM_VALUES, val.key);
+      if (enums) {
+        return {
+          from: column - val.value.length,
+          items: enums.map((label) => {
+            const spec = val.key === 'kind' ? own(FLOW_KIND_SPECS, label) : undefined;
+            return {
+              label,
+              kind: COMPLETION_KIND.enumMember,
+              ...(spec ? { detail: `${spec.label} (${spec.family})` } : {}),
+            };
+          }),
+        };
+      }
+      return undefined;
+    }
+    const typed = trailing(inside, NAME_CHAR);
+    return {
+      from: column - typed.length,
+      items: allowedKeys.map((key) => ({ label: key, kind: COMPLETION_KIND.property, insertText: `${key}=` })),
+    };
+  }
+
+  // 2. Directive value completions (`lens <val>`, `direction <val>`)
+  const lensMatch = /^\s*lens\s+([\w-]*)$/i.exec(prefix);
+  if (lensMatch) {
+    return {
+      from: column - lensMatch[1].length,
+      items: FLOW_LENSES.map((label) => ({ label, kind: COMPLETION_KIND.enumMember })),
+    };
+  }
+  const dirMatch = /^\s*direction\s+([\w-]*)$/i.exec(prefix);
+  if (dirMatch) {
+    return {
+      from: column - dirMatch[1].length,
+      items: FLOW_DIRECTIONS.map((label) => ({ label, kind: COMPLETION_KIND.enumMember })),
+    };
+  }
+
+  // 3. Statement-start keyword completions
+  const kwMatch = /^\s*([A-Za-z][\w.-]*)?$/.exec(prefix);
+  if (kwMatch) {
+    const word = kwMatch[1] ?? '';
+    return {
+      from: column - word.length,
+      items: FLOW_STATEMENT_KEYWORDS.map((label) => ({ label, kind: COMPLETION_KIND.keyword })),
+    };
+  }
+  void FLOW_ALL_ATTR_KEYS;
+  return undefined;
 }
 
 /** Inline directive names after `:`. */
@@ -308,9 +406,30 @@ export interface AssistHover {
 
 /** What the text at a zero-based line and UTF-16 column is: a front matter variable, container, directive, glossary term, link or code embed. */
 export function hoverAt(text: string, line: number, column: number, env: AssistEnv = {}): AssistHover | undefined {
-  const lineText = text.split(/\r?\n/)[line] ?? '';
-  return variableHover(text, line, column, codeLineTest(text)) ?? containerHover(lineText, column) ?? directiveHover(lineText, column) ?? footnoteHover(text, line, column)
+  const lines = text.split(/\r?\n/);
+  const lineText = lines[line] ?? '';
+  return flowHover(lines, line, column) ?? variableHover(text, line, column, codeLineTest(text)) ?? containerHover(lineText, column) ?? directiveHover(lineText, column) ?? footnoteHover(text, line, column)
     ?? termHover(text, line, column) ?? linkHover(text, line, column, env) ?? idHover(text, line, column, env) ?? embedHover(lineText, env);
+}
+
+function flowHover(lines: readonly string[], line: number, column: number): AssistHover | undefined {
+  if (enclosingFlowFenceLine(lines, line) < 0) return undefined;
+  const lineText = lines[line] ?? '';
+  for (const m of lineText.matchAll(/\bkind\s*=\s*["']?([A-Za-z0-9_-]+)["']?/g)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    if (column < start || column > end) continue;
+    const kindName = m[1]!.toLowerCase();
+    const spec = own(FLOW_KIND_SPECS, kindName);
+    if (!spec) return undefined;
+    const traits = Object.keys(spec.traits).filter((k) => (spec.traits as Record<string, unknown>)[k]);
+    return {
+      markdown: `**kind=${kindName}** — ${spec.label} (*${spec.family}*, vendor-independent)\n\nMermaid fallback: \`${spec.mermaidShape}\`${traits.length ? ` · Traits: \`${traits.join('`, `')}\`` : ''}`,
+      start,
+      end,
+    };
+  }
+  return undefined;
 }
 
 /**

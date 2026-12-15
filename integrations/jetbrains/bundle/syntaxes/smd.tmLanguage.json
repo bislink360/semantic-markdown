@@ -10,6 +10,9 @@
       "include": "#frontmatter"
     },
     {
+      "include": "#flow-block"
+    },
+    {
       "include": "text.html.markdown.smd"
     }
   ],
@@ -58,6 +61,79 @@
       "patterns": [
         {
           "include": "source.yaml"
+        }
+      ]
+    },
+    "flow-block": {
+      "begin": "^(\\s{0,3})(`{3,}|~{3,})\\s*(flow)(?:\\s+(.*))?$",
+      "end": "^\\s{0,3}(\\2)\\s*$",
+      "beginCaptures": {
+        "2": {
+          "name": "punctuation.definition.markdown"
+        },
+        "3": {
+          "name": "fenced_code.block.language.markdown keyword.control.flow.smd"
+        },
+        "4": {
+          "name": "fenced_code.block.language.attributes.markdown"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.markdown"
+        }
+      },
+      "contentName": "meta.embedded.block.flow.smd",
+      "patterns": [
+        {
+          "match": "(?:^|(?<=\\s))#.*$",
+          "name": "comment.line.number-sign.flow.smd"
+        },
+        {
+          "match": "^\\s*(lens|direction|zoom|stage|phase|boundary|zone|node)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.flow.smd"
+            }
+          }
+        },
+        {
+          "match": "<->|-.->|-->|-.>|->",
+          "name": "keyword.operator.arrow.flow.smd"
+        },
+        {
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'",
+          "name": "string.quoted.flow.smd"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.attributes.begin.smd"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.attributes.end.smd"
+            }
+          },
+          "patterns": [
+            {
+              "match": "([A-Za-z_][\\w-]*)\\s*(=)\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^\\s\"'}]+)",
+              "captures": {
+                "1": {
+                  "name": "entity.other.attribute-name.smd"
+                },
+                "2": {
+                  "name": "punctuation.separator.key-value.smd"
+                },
+                "3": {
+                  "name": "string.unquoted.attribute-value.smd"
+                }
+              }
+            }
+          ]
         }
       ]
     },

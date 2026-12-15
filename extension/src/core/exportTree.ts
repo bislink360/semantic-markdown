@@ -4,6 +4,8 @@ import { alertOf } from './alerts';
 import { computeDocHealth, dependencyGraphEdges, effectiveSource } from './computedHtml';
 import { isKnownContainer } from './containers';
 import { langFromPath, parseFenceInfo, sliceLines } from './fence';
+import { flowToMermaid } from './flowMermaid';
+import { parseFlowBlock } from './flowParser';
 import { FigureCounter } from './figures';
 import { idHref, splitIdRef } from './idTarget';
 import { label, term, type MessageKey, type Messages } from './i18n';
@@ -370,6 +372,7 @@ class TreeBuilder {
     const info = parseFenceInfo(t.info);
     const lang = info.lang.toLowerCase();
     if (MATH_FENCES.has(lang)) return [{ kind: 'math', tex: t.content.trim() }];
+    if (lang === 'flow') return this.flowFenceBlocks(t.content, info.title);
     if (!info.file) return [{ kind: 'code', code: t.content.replace(/\n$/, ''), lang: info.lang, title: info.title }];
     const loaded = this.options.readFile?.(info.file);
     const range = info.lines ? `:${info.lines[0]}-${info.lines[1]}` : '';
@@ -379,6 +382,32 @@ class TreeBuilder {
       return [paragraph([text(title, { code: true }), text(` ${problem}`, { italic: true })])];
     }
     return [{ kind: 'code', code: sliceLines(loaded, info.lines).text.replace(/\n$/, ''), lang: info.lang || langFromPath(info.file), title }];
+  }
+
+  private flowFenceBlocks(source: string, title?: string): Block[] {
+    const fb = parseFlowBlock(source, { title });
+    const explicitNodes = fb.nodes.filter((n) => !n.implicit);
+    const out: Block[] = [];
+    if (explicitNodes.length > 0) {
+      const nodeHead: Inline[][] = [[text('Component')], [text('Archetype / Stack')], [text('Boundary / Posture')]];
+      const nodeRows: Inline[][][] = explicitNodes.map((n) => {
+        const posture = [
+          n.lenses[fb.defaultLens] ? `${fb.defaultLens}:${n.lenses[fb.defaultLens]}` : '',
+          n.resilience.tier !== undefined ? `Tier-${n.resilience.tier}` : '',
+          n.resilience.ha ?? '',
+          n.compliance.retention ? `ret:${n.compliance.retention}` : '',
+          n.finops.cost ?? '',
+        ].filter(Boolean).join(' · ') || '—';
+        return [
+          [text(n.label, { bold: true }), text(` (${n.id})`, { code: true })],
+          [text(n.tech ? `${n.kind} · ${n.tech}` : n.kind)],
+          [text(posture)],
+        ];
+      });
+      out.push({ kind: 'table', header: true, rows: [nodeHead, ...nodeRows] });
+    }
+    out.push({ kind: 'code', code: flowToMermaid(fb, title), lang: 'mermaid', title: title ?? 'Architecture flow' });
+    return out;
   }
 
   private container(open: number, close: number): Step {

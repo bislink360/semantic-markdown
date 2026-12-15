@@ -1,0 +1,22 @@
+---
+smd: 2
+accent: indigo
+---
+
+:::decision{#D1 status=accepted date=2026-12-14 owner=@platform} Mask PII before lakehouse storage
+:::
+
+```flow title="Order Stream & PII Masking"
+lens zone
+zoom 1
+boundary dmz "DMZ" {lens=zone trust=dmz color=amber}
+boundary vpc "VPC" {lens=zone trust=restricted decision=#D1 color=blue}
+gw "Gateway" {kind=gateway stage=ingest zone=dmz}
+bus "Bus" {kind=bus tech="Kafka" stage=ingest zone=vpc}
+bus.orders "orders.v2" {kind=topic}
+etl "Masker" {kind=compute stage=process zone=vpc}
+lake "Lakehouse" {kind=lakehouse stage=serve zone=vpc}
+gw -> bus.orders "mTLS" {mode=async data=pii auth=mtls}
+bus.orders -> etl "Stream" {mode=stream data=pii}
+etl -> lake "Parquet" {mode=stream data=masked transforms=mask-pii}
+```

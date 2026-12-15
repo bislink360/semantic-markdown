@@ -25,6 +25,7 @@ const CORE_L0 = new Set([
   'core/cdnPins.ts',
   'core/clock.ts',
   'core/codeSpans.ts',
+  'core/flowSpec.ts',
   'core/idGrammar.ts',
   'core/idTarget.ts',
   'core/locales.ts',

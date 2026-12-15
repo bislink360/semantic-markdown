@@ -77,6 +77,18 @@ export type { DecisionEntry, DecisionLogOptions, DecisionLogMarkdownOptions } fr
 export { parseFenceInfo } from './fence';
 export { checkMermaid, hasMermaidFence, mermaidBlocks } from './mermaid';
 export type { MermaidParse, MermaidBlock } from './mermaid';
+export {
+  parseFlowBlock, scanFlowBlocks, isValidNodePath, parseMonthlyCost, parsePerGbRate, parseLatencyMs, parsePercent, parseThroughputMbps,
+} from './flowParser';
+export type {
+  FlowBlock, FlowBoundary, FlowNode, FlowEdge, FlowStage, FlowPhase, FlowArrowOp, FlowDirectiveEntry, FlowIdRefItem, FlowSyntaxProblem, ParseFlowOptions,
+} from './flowParser';
+export { FLOW_ICON_PATHS, flowIconSvg, flowIconGroup } from './flowIcons';
+export { projectFlowScope, layoutFlowScope, effectiveRootDepth, isActiveInPhase } from './flowLayout';
+export type { ProjectedFlowScope, ProjectedNode, ProjectedEdge, FlowLayoutResult, LayoutNodeBox, LayoutBoundaryBox, LayoutEdgeRoute } from './flowLayout';
+export { renderFlowHtml, renderFlowSvgElement } from './flowSvg';
+export type { RenderFlowOptions } from './flowSvg';
+export { flowToMermaid } from './flowMermaid';
 export { formatSmd } from './format';
 export { dueState } from './clock';
 export { SMD_CSS, SMD_RUNTIME_JS, SMD_SITE_CSS, SMD_SITE_JS, renderPage, renderRiskPage } from './assets';

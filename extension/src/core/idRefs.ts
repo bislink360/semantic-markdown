@@ -14,6 +14,7 @@ import { scanTasks } from './taskLines';
 import { escapeRegExp } from './util';
 import { ID_PATTERN, ID_RULE } from './idGrammar';
 import { dependsLists } from './codeSpans';
+import { scanFlowBlocks } from './flowParser';
 
 /**
  * Where a document names block ids, for go to definition, find references, hover and rename (semantic tags R18): the
@@ -67,6 +68,7 @@ function scan(text: string): IdUse[] {
     ...frontMatterViewUses(fm.data.views, lines, fm.present && !fm.error ? fm.bodyStartLine : 0),
     ...definitions(text, lines),
     ...attributes(text, lines, spec),
+    ...flowAttributes(text),
     ...refs(lines, fm.bodyStartLine, spec),
   ];
   if (spec >= 2) uses.push(...depends(text, lines, spec));
@@ -216,6 +218,29 @@ function revUses(value: string, offset: number, line: number): IdUse[] {
       uses.push(...listUses(written.slice(0, hash), start, line, 'attribute', 'rev'));
     }
     at += part.length + 1;
+  }
+  return uses;
+}
+
+/** Governance and drill-down ID attributes inside ```flow``` blocks (`decision=#D1`, `drill=other.smd#l2`). */
+function flowAttributes(text: string): IdUse[] {
+  const blocks = scanFlowBlocks(text);
+  if (!blocks.length) return [];
+  const uses: IdUse[] = [];
+  for (const block of blocks) {
+    for (const item of block.refItems) {
+      if (!item.id) continue;
+      uses.push({
+        kind: 'attribute',
+        line: item.line,
+        column: item.column,
+        endColumn: item.endColumn,
+        start: item.start,
+        id: item.id,
+        path: item.path,
+        key: item.key,
+      });
+    }
   }
   return uses;
 }

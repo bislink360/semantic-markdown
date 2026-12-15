@@ -1,7 +1,10 @@
 import { agentViewOfRange } from './agentViewTransform';
 import { todayOf } from './clock';
 import { ancestorBlocks, blocksOf, documentBlocks, questionState, type DocumentBlock, type QueryAncestor } from './documentBlocks';
-import { CALLOUT_TYPES, CONTAINERS, EFFORT_LEVELS, ID_ATTRIBUTES, idList, INCIDENT_SEVERITIES, RISK_LEVELS, STYLE_KEYS } from './spec';
+import {
+  CALLOUT_TYPES, CONTAINERS, EFFORT_LEVELS, FLOW_BOUNDARY_ATTRS, FLOW_EDGE_ATTRS, FLOW_NODE_ATTRS,
+  ID_ATTRIBUTES, idList, INCIDENT_SEVERITIES, RISK_LEVELS, STYLE_KEYS,
+} from './spec';
 import { own, suggest } from './util';
 import { REVIEW_CONTAINERS } from './reviewKinds';
 import { reviewItems } from './review';
@@ -90,11 +93,16 @@ export interface QueryMatch {
 }
 
 /** The types a selector names: read from the registry on each parse, so a kind declared there is a type at once. */
-const blockTypes = () => ['*', 'task', 'heading', 'callout', ...Object.keys(CONTAINERS)];
+const blockTypes = () => ['*', 'task', 'heading', 'flow', 'callout', ...Object.keys(CONTAINERS)];
 const COMMON_KEYS = ['title', 'section', 'type'];
+const FLOW_QUERY_KEYS = [...new Set([
+  'id', 'lens', 'direction', 'zoom', 'depth', 'nodes', 'edges', 'node',
+  ...FLOW_BOUNDARY_ATTRS, ...FLOW_NODE_ATTRS, ...FLOW_EDGE_ATTRS,
+])];
 const OWN_KEYS: Record<string, string[]> = {
   task: ['done', 'owner', 'priority', 'due', 'overdue', 'id', 'depends', 'blocked'],
   heading: ['level', 'id', 'agent'],
+  flow: FLOW_QUERY_KEYS,
 };
 /** Keys tools compute for a container type, beside its own attributes: a review block's `stale`. */
 const COMPUTED_KEYS: Record<string, string[]> = { comment: ['stale'], suggestion: ['stale'] };

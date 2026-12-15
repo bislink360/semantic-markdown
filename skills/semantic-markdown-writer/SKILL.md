@@ -51,7 +51,7 @@ Output tokens cost about 5× input tokens. Write meaning: decisions, risks, task
 5. **Named colors only** (red orange amber yellow green teal cyan blue indigo purple pink gray muted accent) unless a brand hex is required.
 6. **Tasks:** `- [ ] Verb-first task :priority[P1] @owner :due[2026-10-15]`, one owner where possible.
 7. **Code:** give fences a language; embed real source with `file="../src/x.ts" lines="10-24"` (empty body) instead of pasting it. Shared text goes in one file, pulled in with `:::include` (`syntax/developer.md`).
-8. **Diagrams:** ```` ```mermaid ```` with a valid first line (`flowchart LR`, `sequenceDiagram`, `gantt`, …).
+8. **Diagrams:** for system/data-flow architecture read `syntax/flow.md` (```` ```flow ````); else ```` ```mermaid ```` (`flowchart LR`, `sequenceDiagram`, `gantt`, …).
 9. **Facts that repeat** (version, product name, date) go in the front matter once and appear as `{{version}}`. Quote versions (`version: "2.10"`; `syntax/inline.md`).
 10. **Text shows as written:** straight quotes stay straight (type `—` or add `typography: true`), only `https://…`, `www.…` and e-mail addresses become links, and any `:name[…]` is a directive (`\:name[…]` is text; see `syntax/spec-v2.md`).
 
