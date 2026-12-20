@@ -457,12 +457,23 @@ export function layoutFlowScope(
   }
   syncRows();
 
+  const adjByNode = new Map<string, string[]>();
+  for (const e of projected.edges) {
+    let lf = adjByNode.get(e.from);
+    if (!lf) { lf = []; adjByNode.set(e.from, lf); }
+    lf.push(e.to);
+    let lt = adjByNode.get(e.to);
+    if (!lt) { lt = []; adjByNode.set(e.to, lt); }
+    lt.push(e.from);
+  }
+
   const neighborsInDir = (id: string, targetColDelta: -1 | 1): number[] => {
     const myCol = nodeCol.get(id) ?? 0;
     const rows: number[] = [];
-    for (const e of projected.edges) {
-      const other = e.from === id ? e.to : e.to === id ? e.from : undefined;
-      if (!other) continue;
+    const neighbors = adjByNode.get(id);
+    if (!neighbors) return rows;
+    for (let i = 0; i < neighbors.length; i++) {
+      const other = neighbors[i]!;
       const oc = nodeCol.get(other) ?? 0;
       if ((targetColDelta < 0 && oc < myCol) || (targetColDelta > 0 && oc > myCol)) {
         const r = rowOf.get(other);
@@ -962,34 +973,65 @@ function partitionCleanClusters(
 ): LayoutNodeBox[][] {
   if (members.length <= 1) return [members.slice()];
   const memberSet = new Set(members.map((m) => m.id));
-  const foreign = allBoxes.filter((b) => !memberSet.has(b.id));
+  const foreign: LayoutNodeBox[] = [];
+  for (let i = 0; i < allBoxes.length; i++) {
+    const b = allBoxes[i]!;
+    if (!memberSet.has(b.id)) foreign.push(b);
+  }
 
-  const enclosesForeign = (group: readonly LayoutNodeBox[]): boolean => {
-    const minX = Math.min(...group.map((b) => b.x)) - 4;
-    const maxX = Math.max(...group.map((b) => b.x + b.width)) + 4;
-    const minY = Math.min(...group.map((b) => b.y)) - 4;
-    const maxY = Math.max(...group.map((b) => b.y + b.height)) + 4;
-    return foreign.some((f) => (
-      f.x < maxX && f.x + f.width > minX && f.y < maxY && f.y + f.height > minY
-    ));
+  const hitsForeign = (minX: number, maxX: number, minY: number, maxY: number): boolean => {
+    const x0 = minX - 4;
+    const x1 = maxX + 4;
+    const y0 = minY - 4;
+    const y1 = maxY + 4;
+    for (let i = 0; i < foreign.length; i++) {
+      const f = foreign[i]!;
+      if (f.x < x1 && f.x + f.width > x0 && f.y < y1 && f.y + f.height > y0) return true;
+    }
+    return false;
   };
 
-  if (!enclosesForeign(members)) return [members.slice()];
+  let allMinX = Infinity;
+  let allMaxX = -Infinity;
+  let allMinY = Infinity;
+  let allMaxY = -Infinity;
+  for (let i = 0; i < members.length; i++) {
+    const b = members[i]!;
+    if (b.x < allMinX) allMinX = b.x;
+    if (b.x + b.width > allMaxX) allMaxX = b.x + b.width;
+    if (b.y < allMinY) allMinY = b.y;
+    if (b.y + b.height > allMaxY) allMaxY = b.y + b.height;
+  }
+  if (!hitsForeign(allMinX, allMaxX, allMinY, allMaxY)) return [members.slice()];
 
   const sorted = [...members].sort((a, b) => a.col - b.col || a.row - b.row);
-  const clusters: LayoutNodeBox[][] = [];
-  for (const box of sorted) {
+  const clusters: Array<{ items: LayoutNodeBox[]; minX: number; maxX: number; minY: number; maxY: number }> = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const box = sorted[i]!;
+    const bx2 = box.x + box.width;
+    const by2 = box.y + box.height;
     let merged = false;
-    for (const cluster of clusters) {
-      if (!enclosesForeign([...cluster, box])) {
-        cluster.push(box);
+    for (let j = 0; j < clusters.length; j++) {
+      const cl = clusters[j]!;
+      const nMinX = box.x < cl.minX ? box.x : cl.minX;
+      const nMaxX = bx2 > cl.maxX ? bx2 : cl.maxX;
+      const nMinY = box.y < cl.minY ? box.y : cl.minY;
+      const nMaxY = by2 > cl.maxY ? by2 : cl.maxY;
+      if (!hitsForeign(nMinX, nMaxX, nMinY, nMaxY)) {
+        cl.items.push(box);
+        cl.minX = nMinX;
+        cl.maxX = nMaxX;
+        cl.minY = nMinY;
+        cl.maxY = nMaxY;
         merged = true;
         break;
       }
     }
-    if (!merged) clusters.push([box]);
+    if (!merged) {
+      clusters.push({ items: [box], minX: box.x, maxX: bx2, minY: box.y, maxY: by2 });
+    }
   }
-  return clusters;
+  return clusters.map((c) => c.items);
 }
 
 /** Build smooth rounded-corner orthogonal polyline SVG path from `(x, y)` waypoints. */
@@ -1024,10 +1066,6 @@ function roundedPolylinePath(pts: ReadonlyArray<readonly [number, number]>, radi
   const last = pts.at(-1)!;
   parts.push(`L ${Math.round(last[0])} ${Math.round(last[1])}`);
   return parts.join(' ');
-}
-
-function rectsOverlap(a: Rect, b: Rect): boolean {
-  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 /**
@@ -1398,58 +1436,87 @@ function routeFlowEdgesClean(
   }
 
   // 2D Bounding-Box De-Overlapping for Edge Label Pills
-  const occupied: Rect[] = [
-    ...allNodes.map((n) => ({ x: n.x - 4, y: n.y - 4, width: n.width + 8, height: n.height + 8 })),
-    ...boundaries.flatMap((b) => b.subBoxes.map((sb) => ({ x: sb.x, y: sb.y, width: Math.min(sb.width, 200), height: 19 }))),
+  const occupied: Rect[] = [];
+  for (let i = 0; i < allNodes.length; i++) {
+    const n = allNodes[i]!;
+    occupied.push({ x: n.x - 4, y: n.y - 4, width: n.width + 8, height: n.height + 8 });
+  }
+  for (let i = 0; i < boundaries.length; i++) {
+    const sbs = boundaries[i]!.subBoxes;
+    for (let j = 0; j < sbs.length; j++) {
+      const sb = sbs[j]!;
+      occupied.push({ x: sb.x, y: sb.y, width: Math.min(sb.width, 200), height: 19 });
+    }
+  }
+
+  const candidates: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [0, -16],
+    [0, 16],
+    [0, -32],
+    [0, 32],
+    [-26, -12],
+    [26, -12],
+    [-26, 12],
+    [26, 12],
+    [0, -48],
+    [0, 48],
+    [-48, -22],
+    [48, -22],
+    [-48, 22],
+    [48, 22],
+    [0, -66],
+    [0, 66],
   ];
 
-  const finalRoutes: LayoutEdgeRoute[] = draftRoutes.map((r) => {
+  const finalRoutes: LayoutEdgeRoute[] = [];
+  for (let ri = 0; ri < draftRoutes.length; ri++) {
+    const r = draftRoutes[ri]!;
     const rawText = r.edge.label || (r.edge.mode !== 'sync' ? r.edge.mode : '');
-    if (!rawText) return r;
+    if (!rawText) {
+      finalRoutes.push(r);
+      continue;
+    }
     const estChars = Math.min(22, rawText.length + 2);
     const pillW = Math.round(estChars * 5.9 + 14);
     const pillH = 19;
+    const halfW = pillW / 2;
+    const halfH = pillH / 2;
 
-    const candidates: Array<[number, number]> = [
-      [0, 0],
-      [0, -16],
-      [0, 16],
-      [0, -32],
-      [0, 32],
-      [-26, -12],
-      [26, -12],
-      [-26, 12],
-      [26, 12],
-      [0, -48],
-      [0, 48],
-      [-48, -22],
-      [48, -22],
-      [-48, 22],
-      [48, 22],
-      [0, -66],
-      [0, 66],
-    ];
-
-    let chosenX = r.labelX;
-    let chosenY = r.labelY;
-    for (const [dx, dy] of candidates) {
-      const cx = r.labelX + dx;
-      const cy = r.labelY + dy;
-      const box: Rect = { x: Math.round(cx - pillW / 2), y: Math.round(cy - pillH / 2), width: pillW, height: pillH };
-      if (!occupied.some((obs) => rectsOverlap(box, obs))) {
-        chosenX = cx;
-        chosenY = cy;
+    let placed = false;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const cand = candidates[ci]!;
+      const cx = r.labelX + cand[0];
+      const cy = r.labelY + cand[1];
+      const bx = Math.round(cx - halfW);
+      const by = Math.round(cy - halfH);
+      const bx2 = bx + pillW;
+      const by2 = by + pillH;
+      let hit = false;
+      for (let oi = 0; oi < occupied.length; oi++) {
+        const obs = occupied[oi]!;
+        if (bx < obs.x + obs.width && bx2 > obs.x && by < obs.y + obs.height && by2 > obs.y) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        const box: Rect = { x: bx, y: by, width: pillW, height: pillH };
         occupied.push(box);
         extraBounds.push(box);
-        return { ...r, labelX: chosenX, labelY: chosenY };
+        finalRoutes.push(cand[0] === 0 && cand[1] === 0 ? r : { ...r, labelX: cx, labelY: cy });
+        placed = true;
+        break;
       }
     }
 
-    const fallbackBox: Rect = { x: Math.round(chosenX - pillW / 2), y: Math.round(chosenY - pillH / 2), width: pillW, height: pillH };
-    occupied.push(fallbackBox);
-    extraBounds.push(fallbackBox);
-    return r;
-  });
+    if (!placed) {
+      const fallbackBox: Rect = { x: Math.round(r.labelX - halfW), y: Math.round(r.labelY - halfH), width: pillW, height: pillH };
+      occupied.push(fallbackBox);
+      extraBounds.push(fallbackBox);
+      finalRoutes.push(r);
+    }
+  }
 
   return { routes: finalRoutes, extraBounds };
 }
