@@ -167,6 +167,7 @@ function renderFlowToolbar(block: FlowBlock, f: ToolbarFeatures): string {
   }
 
   parts.push(
+    `<button type="button" class="smd-flow-btn smd-flow-live-btn" data-flow-action="toggle-live" aria-pressed="true" aria-label="Toggle live data-flow animation">● Live</button>`,
     `<div class="smd-flow-zoom-bar" role="group" aria-label="Viewport zoom">` +
     `<button type="button" class="smd-flow-btn" data-flow-action="opt-out" aria-label="Zoom out">−</button>` +
     `<button type="button" class="smd-flow-btn smd-flow-zoom-pct" data-flow-action="opt-reset" aria-label="Reset zoom to 100%">100%</button>` +
@@ -249,17 +250,22 @@ function renderEdgeSvg(route: LayoutEdgeRoute): string {
     ? `<polygon points="0,0 8,-3.8 8,3.8" transform="translate(${route.startX},${route.startY}) rotate(${route.arrowAngleDeg})" class="smd-flow-arrow"/>`
     : '';
 
-  // Mode marker glyph on midpoint + concise label
+  // Mode marker glyph on midpoint + concise de-overlapped pill badge
   const modeTag = mode === 'batch' ? '⏱ ' : (mode === 'stream' || mode === 'async' ? '≋ ' : '');
-  const textLabel = edge.label ? `${modeTag}${trunc(edge.label, 22)}` : (mode !== 'sync' ? mode : '');
+  const textLabel = edge.label ? `${modeTag}${trunc(edge.label, 20)}` : (mode !== 'sync' ? mode : '');
+  const pillW = textLabel ? Math.round(textLabel.length * 5.9 + 14) : 0;
   const labelSvg = textLabel
-    ? `<text x="${route.labelX}" y="${route.labelY}" text-anchor="middle" class="smd-flow-edge-label">${escapeHtml(textLabel)}</text>`
+    ? `<g class="smd-flow-edge-tag">` +
+      `<rect x="${Math.round(route.labelX - pillW / 2)}" y="${Math.round(route.labelY - 9.5)}" width="${pillW}" height="19" rx="5" ry="5" class="smd-flow-edge-pill"/>` +
+      `<text x="${route.labelX}" y="${Math.round((route.labelY + 3.5) * 10) / 10}" text-anchor="middle" class="smd-flow-edge-label">${escapeHtml(textLabel)}</text>` +
+      `</g>`
     : '';
 
   const aria = `Flow ${edge.from} to ${edge.to}${edge.label ? `: ${edge.label}` : ''} (${mode})`;
   return `<g class="${cls}" data-flow-edge="${escapeHtml(route.id)}" data-flow-from="${escapeHtml(edge.from)}" data-flow-to="${escapeHtml(edge.to)}" tabindex="0" role="button" aria-label="${escapeHtml(aria)}">` +
     `<path d="${route.pathD}" class="smd-flow-edge-hit" fill="none"/>` +
     `<path d="${route.pathD}" class="smd-flow-edge-line" fill="none"/>` +
+    `<path d="${route.pathD}" class="smd-flow-edge-pulse" fill="none" aria-hidden="true"/>` +
     arrow + biArrow + labelSvg +
     `</g>`;
 }

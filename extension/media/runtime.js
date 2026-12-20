@@ -1460,6 +1460,63 @@
   /** Interactive Semantic Data-Flow & Enterprise Architecture Explorer (```flow) */
   const FLOW_PALETTE = ['blue', 'teal', 'indigo', 'amber', 'purple', 'green', 'cyan', 'orange', 'pink', 'red'];
   const FLOW_PII_GATES = new Set(['mask-pii', 'tokenize', 'encrypt', 'anonymize']);
+  const FLOW_ORIGIN_KINDS = new Set(['actor', 'client', 'mobile', 'iot']);
+
+  function flowRoundedPolyline(pts, radius) {
+    const rad = radius || 10;
+    if (!pts.length) return '';
+    if (pts.length === 1) return 'M ' + pts[0][0] + ' ' + pts[0][1];
+    const parts = ['M ' + Math.round(pts[0][0]) + ' ' + Math.round(pts[0][1])];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1], curr = pts[i], next = pts[i + 1];
+      const dx1 = curr[0] - prev[0], dy1 = curr[1] - prev[1];
+      const len1 = Math.hypot(dx1, dy1);
+      const dx2 = next[0] - curr[0], dy2 = next[1] - curr[1];
+      const len2 = Math.hypot(dx2, dy2);
+      if (len1 < 2 || len2 < 2) {
+        parts.push('L ' + Math.round(curr[0]) + ' ' + Math.round(curr[1]));
+        continue;
+      }
+      const r = Math.min(rad, len1 * 0.45, len2 * 0.45);
+      const p1x = curr[0] - (dx1 / len1) * r, p1y = curr[1] - (dy1 / len1) * r;
+      const p2x = curr[0] + (dx2 / len2) * r, p2y = curr[1] + (dy2 / len2) * r;
+      parts.push(
+        'L ' + (Math.round(p1x * 10) / 10) + ' ' + (Math.round(p1y * 10) / 10),
+        'Q ' + Math.round(curr[0]) + ' ' + Math.round(curr[1]) + ', ' + (Math.round(p2x * 10) / 10) + ' ' + (Math.round(p2y * 10) / 10)
+      );
+    }
+    const last = pts[pts.length - 1];
+    parts.push('L ' + Math.round(last[0]) + ' ' + Math.round(last[1]));
+    return parts.join(' ');
+  }
+
+  function flowRectsOverlap(a, b) {
+    return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  }
+
+  function flowOpenHorizontalCorridor(obstacles, targetY, globalMinY, globalMaxY, nextTop, nextBot) {
+    const sorted = obstacles.slice().sort((a, b) => a.y - b.y);
+    const intervals = [];
+    sorted.forEach((b) => {
+      const top = b.y - 8, bot = b.y + b.height + 8;
+      const last = intervals.length ? intervals[intervals.length - 1] : null;
+      if (last && top <= last[1]) last[1] = Math.max(last[1], bot);
+      else intervals.push([top, bot]);
+    });
+    let bestGapY = null, bestDist = Infinity;
+    for (let i = 0; i + 1 < intervals.length; i++) {
+      const gapStart = intervals[i][1], gapEnd = intervals[i + 1][0];
+      if (gapEnd - gapStart >= 18) {
+        const mid = Math.round((gapStart + gapEnd) / 2);
+        const dist = Math.abs(mid - targetY);
+        if (dist < bestDist) { bestDist = dist; bestGapY = mid; }
+      }
+    }
+    if (bestGapY !== null) return bestGapY;
+    return targetY <= (globalMinY + globalMaxY) / 2
+      ? globalMinY - 24 - nextTop() * 20
+      : globalMaxY + 24 + nextBot() * 20;
+  }
 
   function truncFlow(s, n) {
     const str = String(s || '');
@@ -1601,42 +1658,82 @@
   function flowLayoutScope(data, proj, activeLens) {
     const dir = data.direction === 'tb' ? 'tb' : 'lr';
     const isZoomed = proj.scopeNodeId !== null;
-    const nodeW = 192, nodeH = 66, stubW = 148, stubH = 50, gapX = 76, gapY = 30, padX = 26;
-    const padTop = (data.stages && data.stages.length > 0) || isZoomed ? 56 : 34;
-    const padBottom = 34;
+    const nodeW = 196, nodeH = 68, stubW = 152, stubH = 52, gapX = 152, gapY = 52, padX = 36;
+    const padTop = (data.stages && data.stages.length > 0) || isZoomed ? 58 : 38;
+    const padBottom = 40;
     if (!proj.nodes.length) return { width: 420, height: 120, direction: dir, activeLens, lanes: [], boundaries: [], nodes: [], edges: [] };
 
     const stageRank = new Map((data.stages || []).map((s, idx) => [s.id, idx]));
     const primaryNodes = proj.nodes.filter((n) => !n.stub);
     const ingressNodes = proj.nodes.filter((n) => n.stub === 'ingress');
     const egressNodes = proj.nodes.filter((n) => n.stub === 'egress');
+    const declIdx = new Map(proj.nodes.map((n, i) => [n.id, i]));
 
+    // 1. Cycle-safe Eades-Lin-Smyth greedy cycle breaking + longest-path ranking
     const rawCol = new Map();
     const pSet = new Set(primaryNodes.map((n) => n.id));
-    const outAdj = new Map(primaryNodes.map((n) => [n.id, []]));
-    const indeg = new Map(primaryNodes.map((n) => [n.id, 0]));
+    const nodeMap = new Map(primaryNodes.map((n) => [n.id, n]));
+    const primaryEdges = [], secondaryEdges = [];
     proj.edges.forEach((e) => {
-      if (!pSet.has(e.from) || !pSet.has(e.to) || e.from === e.to || e.primaryEdge.fallback) return;
-      outAdj.get(e.from).push(e.to);
-      indeg.set(e.to, (indeg.get(e.to) || 0) + 1);
+      if (!pSet.has(e.from) || !pSet.has(e.to) || e.from === e.to) return;
+      if (e.primaryEdge.fallback || e.dotted || e.mode === 'control') secondaryEdges.push(e);
+      else primaryEdges.push(e);
     });
-    const q = [];
-    primaryNodes.forEach((n) => {
-      if (!isZoomed && n.stage && stageRank.has(n.stage)) rawCol.set(n.id, stageRank.get(n.stage));
-      if ((indeg.get(n.id) || 0) === 0) q.push(n.id);
-    });
-    q.forEach((id) => { if (!rawCol.has(id)) rawCol.set(id, 0); });
-    for (let h = 0; h < q.length; h++) {
-      const u = q[h];
-      const cu = rawCol.get(u) || 0;
-      (outAdj.get(u) || []).forEach((v) => {
-        const vn = primaryNodes.find((p) => p.id === v);
-        if (isZoomed || !(vn && vn.stage && stageRank.has(vn.stage))) rawCol.set(v, Math.max(rawCol.get(v) || 0, cu + 1));
-        indeg.set(v, (indeg.get(v) || 1) - 1);
-        if (indeg.get(v) === 0) q.push(v);
+    const outSet = new Map(primaryNodes.map((n) => [n.id, new Set()]));
+    const inSet = new Map(primaryNodes.map((n) => [n.id, new Set()]));
+    const remaining = new Set(primaryNodes.map((n) => n.id));
+    primaryEdges.forEach((e) => { outSet.get(e.from).add(e.to); inSet.get(e.to).add(e.from); });
+    const leftOrder = [], rightOrder = [];
+    const removeV = (id) => {
+      remaining.delete(id);
+      (outSet.get(id) || []).forEach((v) => { if (inSet.has(v)) inSet.get(v).delete(id); });
+      (inSet.get(id) || []).forEach((u) => { if (outSet.has(u)) outSet.get(u).delete(id); });
+    };
+    while (remaining.size > 0) {
+      let changed = true;
+      while (changed && remaining.size > 0) {
+        changed = false;
+        Array.from(remaining).forEach((id) => {
+          if (outSet.get(id).size === 0 && inSet.get(id).size > 0) { rightOrder.push(id); removeV(id); changed = true; }
+        });
+        Array.from(remaining).forEach((id) => {
+          if (inSet.get(id).size === 0) { leftOrder.push(id); removeV(id); changed = true; }
+        });
+      }
+      if (!remaining.size) break;
+      let bestId = null, bestScore = -Infinity;
+      remaining.forEach((id) => {
+        const n = nodeMap.get(id);
+        const originBonus = FLOW_ORIGIN_KINDS.has(n.kind) ? 100 : 0;
+        const stageBonus = !isZoomed && n.stage && stageRank.has(n.stage) ? (50 - stageRank.get(n.stage) * 5) : 0;
+        const score = (outSet.get(id).size - inSet.get(id).size) * 10 + originBonus + stageBonus - (declIdx.get(id) || 0) * 0.01;
+        if (score > bestScore) { bestScore = score; bestId = id; }
       });
+      if (bestId) { leftOrder.push(bestId); removeV(bestId); }
     }
-    primaryNodes.forEach((n) => { if (!rawCol.has(n.id)) rawCol.set(n.id, 0); });
+    const linearOrder = leftOrder.concat(rightOrder.slice().reverse());
+    const orderPos = new Map(linearOrder.map((id, idx) => [id, idx]));
+    const dagOut = new Map(primaryNodes.map((n) => [n.id, []]));
+    const addDagEdge = (u, v) => {
+      if ((orderPos.get(u) || 0) >= (orderPos.get(v) || 0)) return;
+      const list = dagOut.get(u);
+      if (list.indexOf(v) < 0) list.push(v);
+    };
+    primaryEdges.forEach((e) => addDagEdge(e.from, e.to));
+    secondaryEdges.forEach((e) => addDagEdge(e.from, e.to));
+    const isPinned = (id) => {
+      if (isZoomed) return false;
+      const n = nodeMap.get(id);
+      return Boolean(n && n.stage && stageRank.has(n.stage));
+    };
+    primaryNodes.forEach((n) => { if (isPinned(n.id)) rawCol.set(n.id, stageRank.get(n.stage)); });
+    linearOrder.forEach((u) => {
+      if (!rawCol.has(u)) rawCol.set(u, 0);
+      const cu = rawCol.get(u) || 0;
+      (dagOut.get(u) || []).forEach((v) => {
+        if (!isPinned(v)) rawCol.set(v, Math.max(rawCol.get(v) || 0, cu + 1));
+      });
+    });
 
     const distCols = Array.from(new Set(primaryNodes.map((n) => rawCol.get(n.id) || 0))).sort((a, b) => a - b);
     const colShift = ingressNodes.length > 0 ? 1 : 0;
@@ -1649,9 +1746,9 @@
     const totalCols = egressNodes.length > 0 ? egressCol + 1 : colShift + Math.max(1, distCols.length);
 
     const columns = Array.from({ length: totalCols }, () => []);
-    const declIdx = new Map(proj.nodes.map((n, i) => [n.id, i]));
     proj.nodes.forEach((n) => columns[nodeCol.get(n.id) || 0].push(n));
 
+    // 2. Boundary-contiguous 3-pass barycenter row ordering
     const lensOrder = new Map();
     (data.boundaries || []).filter((b) => b.lens === activeLens).forEach((b, i) => lensOrder.set(b.id, i));
     const rowOf = new Map();
@@ -1683,37 +1780,57 @@
       });
       return out;
     };
-    const sortBary = (list, delta) => {
-      const bary = new Map();
+    const sortClustered = (list, delta) => {
+      if (list.length <= 1) return;
+      const bary = new Map(), hasN = new Map();
       list.forEach((n) => {
         const r = neighRows(n.id, delta);
-        bary.set(n.id, r.length ? r.reduce((a, b) => a + b, 0) / r.length : (rowOf.get(n.id) || 0));
+        if (r.length) { bary.set(n.id, r.reduce((a, b) => a + b, 0) / r.length); hasN.set(n.id, true); }
+        else { bary.set(n.id, rowOf.get(n.id) || 0); hasN.set(n.id, false); }
       });
+      if (!activeLens || activeLens === 'none') {
+        list.sort((a, b) => {
+          const diff = (bary.get(a.id) || 0) - (bary.get(b.id) || 0);
+          return Math.abs(diff) > 0.05 ? diff : (declIdx.get(a.id) || 0) - (declIdx.get(b.id) || 0);
+        });
+        return;
+      }
+      const gSum = new Map();
+      list.forEach((n) => {
+        const g = (n.lenses && n.lenses[activeLens]) || ('__solo_' + n.id);
+        const ent = gSum.get(g) || { sum: 0, count: 0, fb: rowOf.get(n.id) || 0 };
+        if (hasN.get(n.id)) { ent.sum += bary.get(n.id) || 0; ent.count += 1; }
+        ent.fb = Math.min(ent.fb, rowOf.get(n.id) || 0);
+        gSum.set(g, ent);
+      });
+      const gScore = (g) => { const e = gSum.get(g); return !e ? 0 : (e.count > 0 ? e.sum / e.count : e.fb); };
       list.sort((a, b) => {
-        const diff = (bary.get(a.id) || 0) - (bary.get(b.id) || 0);
-        if (Math.abs(diff) > 0.05) return diff;
-        const la = (a.lenses && a.lenses[activeLens]) || '';
-        const lb = (b.lenses && b.lenses[activeLens]) || '';
-        if (la !== lb && activeLens !== 'none') {
-          const oa = lensOrder.has(la) ? lensOrder.get(la) : 999;
-          const ob = lensOrder.has(lb) ? lensOrder.get(lb) : 999;
+        const ga = (a.lenses && a.lenses[activeLens]) || ('__solo_' + a.id);
+        const gb = (b.lenses && b.lenses[activeLens]) || ('__solo_' + b.id);
+        if (ga !== gb) {
+          const diff = gScore(ga) - gScore(gb);
+          if (Math.abs(diff) > 0.08) return diff;
+          const oa = lensOrder.has((a.lenses && a.lenses[activeLens]) || '') ? lensOrder.get(a.lenses[activeLens]) : 999;
+          const ob = lensOrder.has((b.lenses && b.lenses[activeLens]) || '') ? lensOrder.get(b.lenses[activeLens]) : 999;
           if (oa !== ob) return oa - ob;
         }
-        return (declIdx.get(a.id) || 0) - (declIdx.get(b.id) || 0);
+        const nd = (bary.get(a.id) || 0) - (bary.get(b.id) || 0);
+        return Math.abs(nd) > 0.05 ? nd : (declIdx.get(a.id) || 0) - (declIdx.get(b.id) || 0);
       });
     };
-    for (let pass = 0; pass < 2; pass++) {
-      for (let c = 1; c < totalCols; c++) { sortBary(columns[c], -1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
-      for (let c = totalCols - 2; c >= 0; c--) { sortBary(columns[c], 1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
+    for (let pass = 0; pass < 3; pass++) {
+      for (let c = 1; c < totalCols; c++) { sortClustered(columns[c], -1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
+      for (let c = totalCols - 2; c >= 0; c--) { sortClustered(columns[c], 1); columns[c].forEach((n, idx) => rowOf.set(n.id, idx)); }
     }
 
+    // 3. Initial pixel placement
     const colWidths = columns.map((list) => (list.length > 0 && list.every((n) => Boolean(n.stub)) ? stubW : nodeW));
     const colX = [];
     let cx = padX;
     for (let c = 0; c < totalCols; c++) { colX.push(cx); cx += colWidths[c] + (c < totalCols - 1 ? gapX : 0); }
     const maxRows = Math.max(1, ...columns.map((l) => l.length));
     const contentH = maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
-    const nodeBoxes = [];
+    const rawNodes = [];
     const boxById = new Map();
     for (let c = 0; c < totalCols; c++) {
       const list = columns[c];
@@ -1721,47 +1838,45 @@
       const isStub = list.every((n) => Boolean(n.stub));
       const ih = isStub ? stubH : nodeH;
       const stackH = list.length * ih + Math.max(0, list.length - 1) * gapY;
-      const sy = padTop + (isZoomed ? 14 : 0) + Math.round((contentH - stackH) / 2);
+      const sy = padTop + (isZoomed ? 16 : 0) + Math.round((contentH - stackH) / 2);
       list.forEach((n, r) => {
         const w = n.stub ? stubW : nodeW;
         const h = n.stub ? stubH : nodeH;
         const box = dir === 'lr'
           ? { id: n.id, node: n, col: c, row: r, x: colX[c] + Math.round((colWidths[c] - w) / 2), y: sy + r * (ih + gapY), width: w, height: h }
-          : { id: n.id, node: n, col: c, row: r, x: padX + r * (nodeW + 28), y: padTop + c * (nodeH + 58), width: w, height: h };
-        nodeBoxes.push(box);
+          : { id: n.id, node: n, col: c, row: r, x: padX + r * (nodeW + 38), y: padTop + c * (nodeH + 76), width: w, height: h };
+        rawNodes.push(box);
         boxById.set(n.id, box);
       });
     }
-    const width = dir === 'lr' ? cx + padX : Math.max(360, padX * 2 + maxRows * nodeW + Math.max(0, maxRows - 1) * 28);
-    const height = dir === 'lr' ? padTop + contentH + padBottom + (isZoomed ? 22 : 0) : padTop + totalCols * nodeH + Math.max(0, totalCols - 1) * 58 + padBottom;
 
-    const lanes = [];
+    const rawLanes = [];
     if (dir === 'lr') {
       if (isZoomed) {
-        if (ingressNodes.length) lanes.push({ label: 'External Callers', x: colX[0], y: 18, width: colWidths[0] });
-        if (egressNodes.length) lanes.push({ label: 'External Consumers', x: colX[egressCol], y: 18, width: colWidths[egressCol] });
+        if (ingressNodes.length) rawLanes.push({ label: 'External Callers', x: colX[0], y: 20, width: colWidths[0] });
+        if (egressNodes.length) rawLanes.push({ label: 'External Consumers', x: colX[egressCol], y: 20, width: colWidths[egressCol] });
       } else if (data.stages && data.stages.length) {
         const byRank = new Map(data.stages.map((s, idx) => [idx, s]));
         distCols.forEach((rc, idx) => {
           const st = byRank.get(rc);
           const ci = idx + colShift;
-          if (st) lanes.push({ label: st.label, x: colX[ci], y: 18, width: colWidths[ci] });
+          if (st) rawLanes.push({ label: st.label, x: colX[ci], y: 20, width: colWidths[ci] });
         });
       }
     }
 
-    let scopeFrame = null;
+    let rawScopeFrame = null;
     if (isZoomed && proj.scopeNode && primaryNodes.length) {
       const pbs = primaryNodes.map((n) => boxById.get(n.id)).filter(Boolean);
-      const minX = Math.min(...pbs.map((b) => b.x)) - 16;
-      const minY = Math.min(...pbs.map((b) => b.y)) - 26;
-      const maxX = Math.max(...pbs.map((b) => b.x + b.width)) + 16;
-      const maxY = Math.max(...pbs.map((b) => b.y + b.height)) + 14;
-      scopeFrame = { label: proj.scopeNode.label + ' (' + proj.scopeNode.id + '.*)', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+      const minX = Math.min(...pbs.map((b) => b.x)) - 18;
+      const minY = Math.min(...pbs.map((b) => b.y)) - 28;
+      const maxX = Math.max(...pbs.map((b) => b.x + b.width)) + 18;
+      const maxY = Math.max(...pbs.map((b) => b.y + b.height)) + 16;
+      rawScopeFrame = { label: proj.scopeNode.label + ' (' + proj.scopeNode.id + '.*)', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
     }
 
-    // Boundary enclosures
-    const boundaries = [];
+    // 4. Clean non-overlapping boundary enclosures
+    const rawBoundaries = [];
     if (activeLens && activeLens !== 'none') {
       const expMap = new Map();
       (data.boundaries || []).filter((b) => b.lens === activeLens).forEach((b) => expMap.set(b.id, b));
@@ -1782,9 +1897,9 @@
         const memSet = new Set(mems.map((m) => m.id));
         const foreign = allP.filter((b) => !memSet.has(b.id));
         const hasForeign = (grp) => {
-          const x0 = Math.min(...grp.map((b) => b.x)), x1 = Math.max(...grp.map((b) => b.x + b.width));
-          const y0 = Math.min(...grp.map((b) => b.y)), y1 = Math.max(...grp.map((b) => b.y + b.height));
-          return foreign.some((f) => { const fcx = f.x + f.width / 2, fcy = f.y + f.height / 2; return fcx >= x0 && fcx <= x1 && fcy >= y0 && fcy <= y1; });
+          const x0 = Math.min(...grp.map((b) => b.x)) - 4, x1 = Math.max(...grp.map((b) => b.x + b.width)) + 4;
+          const y0 = Math.min(...grp.map((b) => b.y)) - 4, y1 = Math.max(...grp.map((b) => b.y + b.height)) + 4;
+          return foreign.some((f) => f.x < x1 && f.x + f.width > x0 && f.y < y1 && f.y + f.height > y0);
         };
         let clusters = [mems.slice()];
         if (mems.length > 1 && hasForeign(mems)) {
@@ -1795,66 +1910,260 @@
           });
         }
         const subBoxes = clusters.map((cl) => {
-          const x0 = Math.min(...cl.map((b) => b.x)) - 10, y0 = Math.min(...cl.map((b) => b.y)) - 22;
-          const x1 = Math.max(...cl.map((b) => b.x + b.width)) + 10, y1 = Math.max(...cl.map((b) => b.y + b.height)) + 10;
+          const x0 = Math.min(...cl.map((b) => b.x)) - 11, y0 = Math.min(...cl.map((b) => b.y)) - 22;
+          const x1 = Math.max(...cl.map((b) => b.x + b.width)) + 11, y1 = Math.max(...cl.map((b) => b.y + b.height)) + 11;
           return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
         });
-        const bridges = [];
-        for (let i = 0; i + 1 < subBoxes.length; i++) {
-          bridges.push({ x1: subBoxes[i].x + subBoxes[i].width, y1: subBoxes[i].y + 12, x2: subBoxes[i + 1].x, y2: subBoxes[i + 1].y + 12 });
-        }
-        boundaries.push({
+        rawBoundaries.push({
           boundaryId: gid, lens: activeLens, label: (decl && decl.label) || gid,
           trust: decl && decl.trust, cidr: decl && decl.cidr, region: decl && decl.region,
           egressCost: decl && decl.egressCost, color, memberIds: mems.map((m) => m.id),
-          subBoxes, bridges, boundary: decl,
+          subBoxes, bridges: [], boundary: decl,
         });
       });
     }
 
-    // Route edges
+    // 5. Obstacle-avoiding rounded-channel edge router + 2D pill de-overlapping
     const outBy = new Map(), inBy = new Map();
     proj.edges.forEach((e) => {
-      if (!boxById.has(e.from) || !boxById.has(e.to)) return;
-      if (!outBy.has(e.from)) outBy.set(e.from, []);
-      outBy.get(e.from).push(e);
-      if (!inBy.has(e.to)) inBy.set(e.to, []);
-      inBy.get(e.to).push(e);
+      const a = boxById.get(e.from), b = boxById.get(e.to);
+      if (!a || !b) return;
+      if (dir === 'tb' || b.col > a.col) {
+        if (!outBy.has(e.from)) outBy.set(e.from, []);
+        outBy.get(e.from).push(e);
+        if (!inBy.has(e.to)) inBy.set(e.to, []);
+        inBy.get(e.to).push(e);
+      }
+    });
+    outBy.forEach((list, id) => {
+      const src = boxById.get(id);
+      list.sort((a, b) => {
+        const ba = boxById.get(a.to), bb = boxById.get(b.to);
+        return dir === 'lr' ? (ba.y - src.y) - (bb.y - src.y) : (ba.x - src.x) - (bb.x - src.x);
+      });
+    });
+    inBy.forEach((list, id) => {
+      const dst = boxById.get(id);
+      list.sort((a, b) => {
+        const ba = boxById.get(a.from), bb = boxById.get(b.from);
+        return dir === 'lr' ? (ba.y - dst.y) - (bb.y - dst.y) : (ba.x - dst.x) - (bb.x - dst.x);
+      });
     });
     const pOff = (list, eid, span) => {
       if (!list || list.length <= 1) return 0;
       const idx = list.findIndex((x) => x.id === eid);
-      return idx < 0 ? 0 : Math.round((idx - (list.length - 1) / 2) * Math.min(8, span / list.length));
+      return idx < 0 ? 0 : Math.round((idx - (list.length - 1) / 2) * Math.min(12, span / list.length));
     };
-    const edges = [];
+
+    const nodesByCol = new Map();
+    rawNodes.forEach((nb) => {
+      if (!nodesByCol.has(nb.col)) nodesByCol.set(nb.col, []);
+      nodesByCol.get(nb.col).push(nb);
+    });
+    nodesByCol.forEach((list) => list.sort((a, b) => a.y - b.y));
+
+    const pairCount = new Map();
+    let topTrack = 0, botTrack = 0;
+    const colRightT = new Map(), colLeftT = new Map();
+    const nextRT = (c) => { const t = colRightT.get(c) || 0; colRightT.set(c, t + 1); return t; };
+    const nextLT = (c) => { const t = colLeftT.get(c) || 0; colLeftT.set(c, t + 1); return t; };
+
+    let globalMinY = Math.min(...rawNodes.map((n) => n.y));
+    let globalMaxY = Math.max(...rawNodes.map((n) => n.y + n.height));
+    rawBoundaries.forEach((b) => b.subBoxes.forEach((sb) => {
+      if (sb.y < globalMinY) globalMinY = sb.y;
+      if (sb.y + sb.height > globalMaxY) globalMaxY = sb.y + sb.height;
+    }));
+    const midCanvasY = (globalMinY + globalMaxY) / 2;
+
+    const extraBounds = [];
+    const draftEdges = [];
     proj.edges.forEach((e) => {
       const a = boxById.get(e.from), b = boxById.get(e.to);
       if (!a || !b) return;
-      const o1 = pOff(outBy.get(e.from), e.id, a.height * 0.55);
-      const o2 = pOff(inBy.get(e.to), e.id, b.height * 0.55);
+      const uKey = a.id < b.id ? (a.id + '\0' + b.id) : (b.id + '\0' + a.id);
+      const pIdx = pairCount.get(uKey) || 0;
+      pairCount.set(uKey, pIdx + 1);
+
       if (dir === 'tb') {
-        const x1 = Math.round(a.x + a.width / 2), y1 = a.y + a.height, x2 = Math.round(b.x + b.width / 2), y2 = b.y;
-        const dy = Math.max(22, Math.round(Math.abs(y2 - y1) * 0.5));
-        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2) - 4, arrowAngleDeg: 90, startX: x1, startY: y1, endX: x2, endY: y2 });
-      } else if (b.col > a.col) {
-        const x1 = a.x + a.width, y1 = Math.round(a.y + a.height / 2 + o1), x2 = b.x, y2 = Math.round(b.y + b.height / 2 + o2);
-        const dx = Math.max(28, Math.round((x2 - x1) * 0.48));
-        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2) - 6, arrowAngleDeg: 0, startX: x1, startY: y1, endX: x2, endY: y2 });
+        const o1 = pOff(outBy.get(e.from), e.id, a.width * 0.55);
+        const o2 = pOff(inBy.get(e.to), e.id, b.width * 0.55);
+        if (b.y > a.y) {
+          const x1 = Math.round(a.x + a.width / 2 + o1), y1 = a.y + a.height, x2 = Math.round(b.x + b.width / 2 + o2), y2 = b.y;
+          const dy = Math.max(24, Math.round((y2 - y1) * 0.5));
+          draftEdges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: 90, startX: x1, startY: y1, endX: x2, endY: y2, isBackEdge: false });
+        } else {
+          const tr = nextRT(Math.max(a.col, b.col));
+          const maxR = Math.max(...rawNodes.map((n) => n.x + n.width));
+          const chX = maxR + 28 + tr * 20;
+          const y1 = Math.round(a.y + a.height / 2), y2 = Math.round(b.y + b.height / 2);
+          const pathD = flowRoundedPolyline([[a.x + a.width, y1], [chX, y1], [chX, y2], [b.x + b.width, y2]], 12);
+          extraBounds.push({ x: chX - 10, y: Math.min(y1, y2), width: 24, height: Math.abs(y2 - y1) });
+          draftEdges.push({ id: e.id, edge: e, pathD, labelX: chX, labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: 180, startX: a.x + a.width, startY: y1, endX: b.x + b.width, endY: y2, isBackEdge: true });
+        }
+        return;
+      }
+
+      if (b.col > a.col) {
+        const o1 = pOff(outBy.get(e.from), e.id, a.height * 0.58);
+        const o2 = pOff(inBy.get(e.to), e.id, b.height * 0.58);
+        const x1 = a.x + a.width, y1 = Math.round(a.y + a.height / 2 + o1);
+        const x2 = b.x, y2 = Math.round(b.y + b.height / 2 + o2);
+        let blocked = false;
+        if (b.col > a.col + 1) {
+          const bMin = Math.min(y1, y2) - 10, bMax = Math.max(y1, y2) + 10;
+          for (let c = a.col + 1; c < b.col && !blocked; c++) {
+            const mids = nodesByCol.get(c) || [];
+            for (let mi = 0; mi < mids.length; mi++) {
+              if (mids[mi].y < bMax && mids[mi].y + mids[mi].height > bMin) { blocked = true; break; }
+            }
+          }
+        }
+        if (!blocked) {
+          const dx = Math.max(32, Math.round((x2 - x1) * 0.46));
+          draftEdges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: 0, startX: x1, startY: y1, endX: x2, endY: y2, isBackEdge: false });
+        } else {
+          const midBoxes = [];
+          for (let c = a.col + 1; c < b.col; c++) (nodesByCol.get(c) || []).forEach((mb) => midBoxes.push(mb));
+          const corrY = flowOpenHorizontalCorridor(midBoxes, (y1 + y2) / 2, globalMinY, globalMaxY, () => topTrack++, () => botTrack++);
+          const tX1 = x1 + 22 + nextRT(a.col) * 10;
+          const tX2 = x2 - 22 - nextLT(b.col) * 10;
+          const pathD = flowRoundedPolyline([[x1, y1], [tX1, y1], [tX1, corrY], [tX2, corrY], [tX2, y2], [x2, y2]], 11);
+          extraBounds.push({ x: Math.min(x1, x2), y: corrY - 12, width: Math.abs(x2 - x1), height: 24 });
+          draftEdges.push({ id: e.id, edge: e, pathD, labelX: Math.round((tX1 + tX2) / 2), labelY: corrY, arrowAngleDeg: 0, startX: x1, startY: y1, endX: x2, endY: y2, isBackEdge: false });
+        }
       } else if (b.col === a.col) {
         const down = b.y >= a.y;
-        const x1 = Math.round(a.x + a.width / 2 + o1), y1 = down ? a.y + a.height : a.y;
-        const x2 = Math.round(b.x + b.width / 2 + o2), y2 = down ? b.y : b.y + b.height;
-        const dy = Math.max(14, Math.round(Math.abs(y2 - y1) * 0.45));
-        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + (down ? dy : -dy)}, ${x2} ${y2 - (down ? dy : -dy)}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2) + 8, labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: down ? 90 : -90, startX: x1, startY: y1, endX: x2, endY: y2 });
+        if (Math.abs(b.row - a.row) <= 1) {
+          const pShift = pIdx === 0 ? 0 : (down ? 16 : -16);
+          const x1 = Math.round(a.x + a.width / 2 + pShift), y1 = down ? a.y + a.height : a.y;
+          const x2 = Math.round(b.x + b.width / 2 + pShift), y2 = down ? b.y : b.y + b.height;
+          const dy = Math.max(14, Math.round(Math.abs(y2 - y1) * 0.45));
+          draftEdges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${y1 + (down ? dy : -dy)}, ${x2} ${y2 - (down ? dy : -dy)}, ${x2} ${y2}`, labelX: x1 + (pIdx === 0 ? 0 : (down ? 26 : -26)), labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: down ? 90 : -90, startX: x1, startY: y1, endX: x2, endY: y2, isBackEdge: !down });
+        } else {
+          const tr = nextRT(a.col);
+          const chX = a.x + a.width + 22 + tr * 15;
+          const y1 = Math.round(a.y + a.height / 2 + (down ? 10 : -10));
+          const y2 = Math.round(b.y + b.height / 2 + (down ? -10 : 10));
+          const pathD = flowRoundedPolyline([[a.x + a.width, y1], [chX, y1], [chX, y2], [b.x + b.width, y2]], 10);
+          extraBounds.push({ x: a.x + a.width, y: Math.min(y1, y2), width: chX - (a.x + a.width) + 12, height: Math.abs(y2 - y1) });
+          draftEdges.push({ id: e.id, edge: e, pathD, labelX: chX, labelY: Math.round((y1 + y2) / 2), arrowAngleDeg: 180, startX: a.x + a.width, startY: y1, endX: b.x + b.width, endY: y2, isBackEdge: !down });
+        }
       } else {
-        const below = a.y >= b.y;
-        const x1 = Math.round(a.x + a.width / 2 + o1), y1 = below ? a.y + a.height : a.y;
-        const x2 = Math.round(b.x + b.width / 2 + o2), y2 = below ? b.y + b.height : b.y;
-        const cy = below ? Math.max(a.y + a.height, b.y + b.height) + 28 : Math.min(a.y, b.y) - 28;
-        edges.push({ id: e.id, edge: e, pathD: `M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}`, labelX: Math.round((x1 + x2) / 2), labelY: cy + (below ? 4 : -6), arrowAngleDeg: below ? -90 : 90, startX: x1, startY: y1, endX: x2, endY: y2 });
+        const colA = nodesByCol.get(a.col) || [a];
+        const colB = nodesByCol.get(b.col) || [b];
+        const aTop = colA[0].id === a.id, aBot = colA[colA.length - 1].id === a.id;
+        const bTop = colB[0].id === b.id, bBot = colB[colB.length - 1].id === b.id;
+        const avgY = (a.y + b.y + a.height) / 2;
+        const useTop = (aTop && bTop) || (!bBot && bTop && avgY <= midCanvasY);
+        const corrY = useTop ? globalMinY - 26 - (topTrack++) * 22 : globalMaxY + 26 + (botTrack++) * 22;
+        const wps = [];
+        let sX, sY;
+        if ((useTop && aTop) || (!useTop && aBot)) {
+          sX = Math.round(a.x + a.width / 2); sY = useTop ? a.y : a.y + a.height;
+          wps.push([sX, sY], [sX, corrY]);
+        } else {
+          const exX = a.x + a.width + 20 + nextRT(a.col) * 14;
+          sX = a.x + a.width; sY = Math.round(a.y + a.height / 2 + (useTop ? -12 : 12));
+          wps.push([sX, sY], [exX, sY], [exX, corrY]);
+          extraBounds.push({ x: sX, y: Math.min(sY, corrY), width: exX - sX + 12, height: Math.abs(corrY - sY) });
+        }
+        let eX, eY, ang;
+        if ((useTop && bTop) || (!useTop && bBot)) {
+          eX = Math.round(b.x + b.width / 2); eY = useTop ? b.y : b.y + b.height;
+          ang = useTop ? 90 : -90;
+          wps.push([eX, corrY], [eX, eY]);
+        } else {
+          const enX = b.x - 22 - nextLT(b.col) * 14;
+          eX = b.x; eY = Math.round(b.y + b.height / 2 + (useTop ? -12 : 12));
+          ang = 0;
+          wps.push([enX, corrY], [enX, eY], [eX, eY]);
+          extraBounds.push({ x: enX - 12, y: Math.min(eY, corrY), width: b.x - enX + 12, height: Math.abs(corrY - eY) });
+        }
+        const pathD = flowRoundedPolyline(wps, 12);
+        const cX1 = wps.length >= 2 ? wps[1][0] : sX;
+        const cX2 = wps.length >= 2 ? wps[wps.length - 2][0] : eX;
+        extraBounds.push({ x: Math.min(cX1, cX2), y: corrY - 14, width: Math.abs(cX2 - cX1), height: 28 });
+        draftEdges.push({ id: e.id, edge: e, pathD, labelX: Math.round((cX1 + cX2) / 2), labelY: corrY, arrowAngleDeg: ang, startX: sX, startY: sY, endX: eX, endY: eY, isBackEdge: true });
       }
     });
-    return { width, height, direction: dir, activeLens, lanes, scopeFrame, boundaries, nodes: nodeBoxes, edges };
+
+    const occupied = [
+      ...rawNodes.map((n) => ({ x: n.x - 4, y: n.y - 4, width: n.width + 8, height: n.height + 8 })),
+      ...rawBoundaries.flatMap((b) => b.subBoxes.map((sb) => ({ x: sb.x, y: sb.y, width: Math.min(sb.width, 200), height: 19 }))),
+    ];
+    const cands = [
+      [0, 0], [0, -16], [0, 16], [0, -32], [0, 32],
+      [-26, -12], [26, -12], [-26, 12], [26, 12],
+      [0, -48], [0, 48], [-48, -22], [48, -22], [-48, 22], [48, 22], [0, -66], [0, 66],
+    ];
+    const rawEdges = draftEdges.map((r) => {
+      const rawTxt = r.edge.label || (r.edge.mode !== 'sync' ? r.edge.mode : '');
+      if (!rawTxt) return r;
+      const pillW = Math.round(Math.min(22, rawTxt.length + 2) * 5.9 + 14);
+      const pillH = 19;
+      for (let ci = 0; ci < cands.length; ci++) {
+        const lx = r.labelX + cands[ci][0], ly = r.labelY + cands[ci][1];
+        const bx = { x: Math.round(lx - pillW / 2), y: Math.round(ly - pillH / 2), width: pillW, height: pillH };
+        if (!occupied.some((obs) => flowRectsOverlap(bx, obs))) {
+          occupied.push(bx);
+          extraBounds.push(bx);
+          return Object.assign({}, r, { labelX: lx, labelY: ly });
+        }
+      }
+      const fb = { x: Math.round(r.labelX - pillW / 2), y: Math.round(r.labelY - pillH / 2), width: pillW, height: pillH };
+      occupied.push(fb);
+      extraBounds.push(fb);
+      return r;
+    });
+
+    // 6. Auto-fit viewBox shift & expansion
+    let minX = padX;
+    let minY = rawLanes.length > 0 ? 4 : 14;
+    let maxX = dir === 'lr' ? cx : Math.max(360, padX + maxRows * nodeW + Math.max(0, maxRows - 1) * 38);
+    let maxY = dir === 'lr' ? padTop + contentH + (isZoomed ? 20 : 0) : padTop + totalCols * nodeH + Math.max(0, totalCols - 1) * 76;
+    const inc = (r) => {
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.x + r.width > maxX) maxX = r.x + r.width;
+      if (r.y + r.height > maxY) maxY = r.y + r.height;
+    };
+    rawNodes.forEach(inc);
+    if (rawScopeFrame) inc(rawScopeFrame);
+    rawBoundaries.forEach((b) => b.subBoxes.forEach(inc));
+    extraBounds.forEach(inc);
+
+    const marginX = 22, marginTop = 16, marginBottom = Math.max(24, padBottom - 12);
+    const shiftX = minX < marginX ? Math.round(marginX - minX) : 0;
+    const shiftY = minY < marginTop ? Math.round(marginTop - minY) : 0;
+    const shiftPath = (d) => {
+      if (!shiftX && !shiftY) return d;
+      let idx = 0;
+      return d.replace(/-?\d+(?:\.\d+)?/g, (ns) => {
+        const v = Number.parseFloat(ns);
+        const s = (idx % 2 === 0) ? v + shiftX : v + shiftY;
+        idx++;
+        return String(Math.round(s * 10) / 10);
+      });
+    };
+
+    const nodes = rawNodes.map((b) => Object.assign({}, b, { x: b.x + shiftX, y: b.y + shiftY }));
+    const lanes = rawLanes.map((l) => Object.assign({}, l, { x: l.x + shiftX, y: l.y + shiftY }));
+    const scopeFrame = rawScopeFrame ? Object.assign({}, rawScopeFrame, { x: rawScopeFrame.x + shiftX, y: rawScopeFrame.y + shiftY }) : null;
+    const boundaries = rawBoundaries.map((b) => Object.assign({}, b, {
+      subBoxes: b.subBoxes.map((sb) => ({ x: sb.x + shiftX, y: sb.y + shiftY, width: sb.width, height: sb.height })),
+      bridges: [],
+    }));
+    const edges = rawEdges.map((r) => Object.assign({}, r, {
+      pathD: shiftPath(r.pathD),
+      labelX: r.labelX + shiftX, labelY: r.labelY + shiftY,
+      startX: r.startX + shiftX, startY: r.startY + shiftY,
+      endX: r.endX + shiftX, endY: r.endY + shiftY,
+    }));
+    const width = Math.round(maxX + shiftX + marginX);
+    const height = Math.round(maxY + shiftY + marginBottom);
+
+    return { width, height, direction: dir, activeLens, lanes, scopeFrame, boundaries, nodes, edges };
   }
 
   function initFlowDiagrams(scope) {
@@ -1892,6 +2201,7 @@
         overlay: 'lineage',
         phase: 'all',
         zoomPct: 100,
+        paused: false,
         selected: null, // { kind: 'node' | 'edge' | 'boundary', id: string }
       };
 
@@ -2224,7 +2534,12 @@
         const edgesHtml = currentLayout.edges.map((r) => {
           const e = r.edge;
           const p = e.primaryEdge;
-          const cls = ['smd-flow-edge', 'smd-flow-edge-' + e.mode.replace(/[^a-z0-9-]/g, ''), e.dotted || p.fallback ? 'smd-flow-edge-dotted' : ''].filter(Boolean).join(' ');
+          const cls = [
+            'smd-flow-edge',
+            'smd-flow-edge-' + e.mode.replace(/[^a-z0-9-]/g, ''),
+            e.dotted || p.fallback ? 'smd-flow-edge-dotted' : '',
+            p.lifecycle ? 'smd-flow-lifecycle-' + p.lifecycle : '',
+          ].filter(Boolean).join(' ');
           const sel = state.selected && state.selected.kind === 'edge' && state.selected.id === r.id ? ' data-selected="true"' : '';
           const dim = hi && !hi.hiEdges.has(r.id) ? ' data-dimmed="true"' : '';
           const heat = ov.edgeHeat.has(r.id) ? ` data-heat="${ov.edgeHeat.get(r.id)}"` : '';
@@ -2232,11 +2547,17 @@
           const arrow = `<polygon points="0,0 -8,-3.8 -8,3.8" transform="translate(${r.endX},${r.endY}) rotate(${r.arrowAngleDeg})" class="smd-flow-arrow"/>`;
           const bi = e.bidirectional ? `<polygon points="0,0 8,-3.8 8,3.8" transform="translate(${r.startX},${r.startY}) rotate(${r.arrowAngleDeg})" class="smd-flow-arrow"/>` : '';
           const tag = e.mode === 'batch' ? '⏱ ' : (e.mode === 'stream' || e.mode === 'async' ? '≋ ' : '');
-          let lblText = e.label ? tag + truncFlow(e.label, 22) : '';
-          if (state.overlay === 'compliance' && p.data) lblText = `[${p.data.toUpperCase()}] ${truncFlow(e.label, 14)}`;
-          else if (state.overlay === 'finops' && p.cost) lblText = `${p.cost} · ${truncFlow(e.label, 12)}`;
-          const lbl = lblText ? `<text x="${r.labelX}" y="${r.labelY}" text-anchor="middle" class="smd-flow-edge-label">${escapeHtml(lblText)}</text>` : '';
-          return `<g class="${cls}" data-flow-edge="${escapeHtml(r.id)}"${sel}${dim}${heat}${out} tabindex="0" role="button" aria-label="${escapeHtml('Flow ' + e.from + ' to ' + e.to)}"><path d="${r.pathD}" class="smd-flow-edge-hit" fill="none"/><path d="${r.pathD}" class="smd-flow-edge-line" fill="none"/>${arrow}${bi}${lbl}</g>`;
+          let lblText = e.label ? tag + truncFlow(e.label, 20) : (e.mode !== 'sync' ? e.mode : '');
+          if (state.overlay === 'compliance' && p.data && p.data !== 'internal' && p.data !== 'public') {
+            lblText = `[${p.data.toUpperCase()}] ${truncFlow(e.label, 12)}`;
+          } else if (state.overlay === 'finops' && p.cost) {
+            lblText = `${p.cost} · ${truncFlow(e.label, 11)}`;
+          }
+          const pillW = lblText ? Math.round(lblText.length * 5.9 + 14) : 0;
+          const lbl = lblText
+            ? `<g class="smd-flow-edge-tag"><rect x="${Math.round(r.labelX - pillW / 2)}" y="${Math.round(r.labelY - 9.5)}" width="${pillW}" height="19" rx="5" ry="5" class="smd-flow-edge-pill"/><text x="${r.labelX}" y="${Math.round((r.labelY + 3.5) * 10) / 10}" text-anchor="middle" class="smd-flow-edge-label">${escapeHtml(lblText)}</text></g>`
+            : '';
+          return `<g class="${cls}" data-flow-edge="${escapeHtml(r.id)}"${sel}${dim}${heat}${out} tabindex="0" role="button" aria-label="${escapeHtml('Flow ' + e.from + ' to ' + e.to)}"><path d="${r.pathD}" class="smd-flow-edge-hit" fill="none"/><path d="${r.pathD}" class="smd-flow-edge-line" fill="none"/><path d="${r.pathD}" class="smd-flow-edge-pulse" fill="none" aria-hidden="true"/>${arrow}${bi}${lbl}</g>`;
         }).join('');
 
         const nodesHtml = currentLayout.nodes.map((bx) => {
@@ -2357,6 +2678,11 @@
           } else if (act === 'opt-reset') {
             state.zoomPct = 100;
             applyOpticalZoom();
+          } else if (act === 'toggle-live') {
+            state.paused = !state.paused;
+            host.setAttribute('data-flow-paused', state.paused ? 'true' : 'false');
+            actBtn.setAttribute('aria-pressed', state.paused ? 'false' : 'true');
+            actBtn.textContent = state.paused ? '⏸ Paused' : '● Live';
           }
           return;
         }
