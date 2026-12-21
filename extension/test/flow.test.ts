@@ -577,3 +577,103 @@ test('Cycle-safe Sugiyama layout prevents single-column collapse on cyclic feedb
   assert.match(html, /class="smd-flow-edge-pill"/);
   assert.match(html, /data-flow-action="toggle-live"/);
 });
+
+test('Nested zoomed flow views keep scopeFrame, boundary, lane, and feedback pill titles strictly non-overlapping', () => {
+  const writerSrc = [
+    'lens stage',
+    'direction lr',
+    'zoom 2',
+    'stage validate "3. Validate & Fix"',
+    'stage commit "4. Commit, Audit & Export"',
+    'scaffold "Scaffolder" {kind=service stage=validate}',
+    'scaffold.surgical "Surgical Line Editor" {kind=operator}',
+    'val_engine "Validation & Repair Loop" {kind=policy stage=validate}',
+    'val_engine.rules "Syntax & View Checks" {kind=operator}',
+    'val_engine.fixer "fixUntilStable (<= 5 passes)" {kind=operator}',
+    'val_engine.gate "Revision & newErrors Gate" {kind=operator}',
+    'sink "Atomic Commit & Verification" {kind=service stage=commit}',
+    'sink.disk "Atomic File Writer" {kind=file-storage}',
+    'sink.audit "Agent-View Completeness Check" {kind=operator}',
+    'sink.export "Human Renderer & Site Builder" {kind=operator}',
+    'scaffold.surgical -> val_engine.gate "Line-span candidate"',
+    'val_engine.rules -> val_engine.fixer "Diagnostics with safe Fix spans"',
+    'val_engine.fixer -> val_engine.rules "Repaired text (up to 5 passes)"',
+    'val_engine.rules -> val_engine.gate "Before/after error delta"',
+    'val_engine.fixer -> sink.disk "Clean .smd (0 errors)"',
+    'val_engine.gate -> sink.disk "Approved surgical edit"',
+    'sink.disk -> sink.audit "Verify agent view & dependencies"',
+    'sink.disk -> sink.export "Render styled preview & exports"',
+  ].join('\n');
+
+  const block = parseFlowBlock(writerSrc);
+  const rectsOverlap = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number },
+  ) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+  for (const scopeId of ['sink', 'val_engine']) {
+    const proj = projectFlowScope(block, scopeId);
+    const layout = layoutFlowScope(block, proj, 'stage');
+    assert.ok(layout.scopeFrame, `Expected scopeFrame when zoomed into ${scopeId}`);
+    assert.ok(layout.boundaries.length > 0, `Expected stage boundary inside ${scopeId}`);
+
+    const sf = layout.scopeFrame!;
+    const sfTitleChars = Math.min(sf.label.length, Math.max(18, Math.floor((sf.width - 24) / 7)));
+    const sfTitleBox = {
+      x: sf.x + 12,
+      y: sf.y + 5,
+      width: Math.min(sf.width - 24, Math.round(sfTitleChars * 7)),
+      height: 15,
+    };
+
+    // Resolve stage directive human title instead of raw stage slug
+    const expectedLabel = scopeId === 'sink' ? '4. Commit, Audit & Export' : '3. Validate & Fix';
+    assert.equal(layout.boundaries[0]!.label, expectedLabel);
+
+    for (const b of layout.boundaries) {
+      for (const sb of b.subBoxes) {
+        // Outer scopeFrame must strictly enclose every inner boundary subBox with room for its own header band
+        assert.ok(sf.x <= sb.x - 14, `scopeFrame left (${sf.x}) must wrap boundary left (${sb.x})`);
+        assert.ok(sf.y <= sb.y - 26, `scopeFrame top (${sf.y}) must leave >= 26px header clearance above boundary top (${sb.y})`);
+        assert.ok(sf.x + sf.width >= sb.x + sb.width + 14, 'scopeFrame right must wrap boundary right');
+        assert.ok(sf.y + sf.height >= sb.y + sb.height + 12, 'scopeFrame bottom must leave padding below boundary');
+
+        const capChars = Math.min(b.label.length, Math.max(16, Math.floor(sb.width / 6.5)));
+        const bTitleBox = {
+          x: sb.x + 10,
+          y: sb.y + 3,
+          width: Math.min(sb.width - 20, Math.round(capChars * 6.5)),
+          height: 14,
+        };
+        assert.equal(
+          rectsOverlap(sfTitleBox, bTitleBox),
+          false,
+          `scopeFrame title "${sf.label}" must not overlap boundary title "${b.label}" in ${scopeId}.*`,
+        );
+      }
+    }
+
+    // Lane headers and edge label pills (including top feedback loop pills) must not overlap scopeFrame or boundary titles
+    for (const lane of layout.lanes) {
+      const laneBox = { x: lane.x, y: lane.y - 11, width: lane.width, height: 14 };
+      assert.equal(rectsOverlap(laneBox, sfTitleBox), false, `Lane "${lane.label}" must not overlap scopeFrame title`);
+    }
+    for (const r of layout.edges) {
+      if (!r.edge.label) continue;
+      const pw = Math.round(Math.min(22, r.edge.label.length + 2) * 5.9 + 14);
+      const pillBox = { x: Math.round(r.labelX - pw / 2), y: Math.round(r.labelY - 9.5), width: pw, height: 19 };
+      assert.equal(
+        rectsOverlap(pillBox, sfTitleBox),
+        false,
+        `Edge pill "${r.edge.label}" must not overlap scopeFrame title in ${scopeId}.*`,
+      );
+      if (r.isBackEdge) {
+        // Feedback back-edge corridor must route cleanly outside scopeFrame rather than across its header
+        assert.ok(
+          r.labelY <= sf.y - 12 || r.labelY >= sf.y + sf.height + 12,
+          `Back-edge "${r.edge.label}" (labelY=${r.labelY}) must route outside scopeFrame [${sf.y}..${sf.y + sf.height}]`,
+        );
+      }
+    }
+  }
+});

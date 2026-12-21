@@ -576,13 +576,24 @@ export function layoutFlowScope(
     }
   }
 
+  // 4. Orthogonal Boundary Enclosures (non-overlapping clusters, clean spacing, zero diagonal bridge clutter)
+  const rawBoundaries = computeBoundaryEnclosures(block, primaryNodes, boxById, activeLens);
+
   let rawScopeFrame: { label: string; x: number; y: number; width: number; height: number } | undefined;
   if (isZoomed && projected.scopeNode && primaryNodes.length > 0) {
     const pBoxes = primaryNodes.map((n) => boxById.get(n.id)!).filter(Boolean);
-    const minX = Math.min(...pBoxes.map((b) => b.x)) - 18;
-    const minY = Math.min(...pBoxes.map((b) => b.y)) - 28;
-    const maxX = Math.max(...pBoxes.map((b) => b.x + b.width)) + 18;
-    const maxY = Math.max(...pBoxes.map((b) => b.y + b.height)) + 16;
+    const innerRects: Rect[] = [
+      ...pBoxes,
+      ...rawBoundaries.flatMap((b) => b.subBoxes),
+    ];
+    const hasInnerBoundaries = rawBoundaries.some((b) => b.subBoxes.length > 0);
+    const framePadX = hasInnerBoundaries ? 16 : 18;
+    const framePadTop = 28;
+    const framePadBottom = hasInnerBoundaries ? 14 : 16;
+    const minX = Math.min(...innerRects.map((b) => b.x)) - framePadX;
+    const minY = Math.min(...innerRects.map((b) => b.y)) - framePadTop;
+    const maxX = Math.max(...innerRects.map((b) => b.x + b.width)) + framePadX;
+    const maxY = Math.max(...innerRects.map((b) => b.y + b.height)) + framePadBottom;
     rawScopeFrame = {
       label: `${projected.scopeNode.label} (${projected.scopeNode.id}.*)`,
       x: minX,
@@ -592,11 +603,41 @@ export function layoutFlowScope(
     };
   }
 
-  // 4. Orthogonal Boundary Enclosures (non-overlapping clusters, clean spacing, zero diagonal bridge clutter)
-  const rawBoundaries = computeBoundaryEnclosures(block, primaryNodes, boxById, activeLens);
-
   // 5. Obstacle-avoiding rounded-channel edge router + 2D pill label collision de-overlapping
-  const { routes: rawEdges, extraBounds } = routeFlowEdgesClean(projected.edges, boxById, rawNodes, rawBoundaries, dir);
+  const { routes: rawEdges, extraBounds } = routeFlowEdgesClean(
+    projected.edges,
+    boxById,
+    rawNodes,
+    rawBoundaries,
+    dir,
+    rawScopeFrame,
+  );
+
+  // Keep top lane headers clear of any top-routed corridors or outer scope frames overlapping their X span
+  if (rawLanes.length > 0) {
+    const ceilingItems: Rect[] = [
+      ...rawNodes,
+      ...(rawScopeFrame ? [rawScopeFrame] : []),
+      ...rawBoundaries.flatMap((b) => b.subBoxes),
+      ...extraBounds,
+    ];
+    let topOverlapY = Infinity;
+    for (const lane of rawLanes) {
+      const lx0 = lane.x - 16;
+      const lx1 = lane.x + lane.width + 16;
+      for (const item of ceilingItems) {
+        if (item.x < lx1 && item.x + item.width > lx0 && item.y < topOverlapY) {
+          topOverlapY = item.y;
+        }
+      }
+    }
+    if (Number.isFinite(topOverlapY)) {
+      const targetLaneY = Math.min(20, Math.round(topOverlapY - 14));
+      if (targetLaneY < 20) {
+        for (const lane of rawLanes) lane.y = targetLaneY;
+      }
+    }
+  }
 
   // 6. Auto-fit SVG viewBox normalization so outer back-edge tracks & pill labels are never clipped
   let minX = padX;
@@ -613,6 +654,7 @@ export function layoutFlowScope(
     if (r.y + r.height > maxY) maxY = r.y + r.height;
   };
 
+  for (const lane of rawLanes) includeRect({ x: lane.x, y: lane.y - 12, width: lane.width, height: 16 });
   for (const nb of rawNodes) includeRect(nb);
   if (rawScopeFrame) includeRect(rawScopeFrame);
   for (const b of rawBoundaries) for (const sb of b.subBoxes) includeRect(sb);
@@ -930,10 +972,14 @@ function computeBoundaryEnclosures(
     ...[...membersByGroup.keys()].filter((k) => !explicitMap.has(k)),
   ];
 
+  const stageLabelById = activeLens === 'stage'
+    ? new Map(block.stages.map((s) => [s.id, s.label]))
+    : undefined;
   const out: LayoutBoundaryBox[] = [];
   groupKeys.forEach((gid, idx) => {
     const members = membersByGroup.get(gid)!;
     const decl = explicitMap.get(gid);
+    const resolvedLabel = decl?.label ?? stageLabelById?.get(gid) ?? gid;
     const color = decl?.color ?? PALETTE_CYCLE[idx % PALETTE_CYCLE.length]!;
     const padX = 11;
     const padTop = 22;
@@ -951,7 +997,7 @@ function computeBoundaryEnclosures(
     out.push({
       boundaryId: gid,
       lens: activeLens,
-      label: decl?.label ?? gid,
+      label: resolvedLabel,
       ...(decl?.trust ? { trust: decl.trust } : {}),
       ...(decl?.cidr ? { cidr: decl.cidr } : {}),
       ...(decl?.region ? { region: decl.region } : {}),
@@ -1077,6 +1123,7 @@ function routeFlowEdgesClean(
   allNodes: readonly LayoutNodeBox[],
   boundaries: readonly LayoutBoundaryBox[],
   dir: 'lr' | 'tb',
+  scopeFrame?: { readonly label: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number },
 ): { routes: LayoutEdgeRoute[]; extraBounds: Rect[] } {
   const outByNode = new Map<string, ProjectedEdge[]>();
   const inByNode = new Map<string, ProjectedEdge[]>();
@@ -1145,9 +1192,13 @@ function routeFlowEdgesClean(
     return t;
   };
 
-  // Global vertical envelope across all nodes and boundaries for clean outer back-edge tracks
+  // Global vertical envelope across all nodes, boundaries, and outer scope frame for clean outer back-edge tracks
   let globalMinY = Math.min(...allNodes.map((n) => n.y));
   let globalMaxY = Math.max(...allNodes.map((n) => n.y + n.height));
+  if (scopeFrame) {
+    if (scopeFrame.y < globalMinY) globalMinY = scopeFrame.y;
+    if (scopeFrame.y + scopeFrame.height > globalMaxY) globalMaxY = scopeFrame.y + scopeFrame.height;
+  }
   for (const b of boundaries) {
     for (const sb of b.subBoxes) {
       if (sb.y < globalMinY) globalMinY = sb.y;
@@ -1441,11 +1492,17 @@ function routeFlowEdgesClean(
     const n = allNodes[i]!;
     occupied.push({ x: n.x - 4, y: n.y - 4, width: n.width + 8, height: n.height + 8 });
   }
+  if (scopeFrame) {
+    const titleW = Math.min(scopeFrame.width, Math.max(200, Math.round(scopeFrame.label.length * 7.2 + 24)));
+    occupied.push({ x: scopeFrame.x, y: scopeFrame.y, width: titleW, height: 22 });
+  }
   for (let i = 0; i < boundaries.length; i++) {
-    const sbs = boundaries[i]!.subBoxes;
+    const b = boundaries[i]!;
+    const capEstW = Math.max(200, Math.round(b.label.length * 7 + 24));
+    const sbs = b.subBoxes;
     for (let j = 0; j < sbs.length; j++) {
       const sb = sbs[j]!;
-      occupied.push({ x: sb.x, y: sb.y, width: Math.min(sb.width, 200), height: 19 });
+      occupied.push({ x: sb.x, y: sb.y, width: Math.min(sb.width, capEstW), height: 19 });
     }
   }
 

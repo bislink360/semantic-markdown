@@ -194,8 +194,9 @@ export function renderFlowSvgElement(
 
   const scopeFrameSvg = layout.scopeFrame
     ? `<g class="smd-flow-scope-frame">` +
+      `<title>${escapeHtml(layout.scopeFrame.label)}</title>` +
       `<rect x="${layout.scopeFrame.x}" y="${layout.scopeFrame.y}" width="${layout.scopeFrame.width}" height="${layout.scopeFrame.height}" rx="12" ry="12"/>` +
-      `<text x="${layout.scopeFrame.x + 12}" y="${layout.scopeFrame.y + 16}" class="smd-flow-scope-title">${escapeHtml(layout.scopeFrame.label)}</text>` +
+      `<text x="${layout.scopeFrame.x + 12}" y="${layout.scopeFrame.y + 17}" class="smd-flow-scope-title">${escapeHtml(trunc(layout.scopeFrame.label, Math.max(18, Math.floor((layout.scopeFrame.width - 24) / 7))))}</text>` +
       `</g>`
     : '';
 

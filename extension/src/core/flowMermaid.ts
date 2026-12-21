@@ -67,12 +67,16 @@ export function flowToMermaid(source: string | readonly string[] | FlowBlock, ti
     ...[...grouped.keys()].filter((k) => !explicitBoundaries.has(k)),
   ];
 
+  const stageLabelById = activeLens === 'stage'
+    ? new Map(block.stages.map((s) => [s.id, s.label]))
+    : undefined;
   for (const gid of orderedGroupIds) {
     const members = grouped.get(gid)!;
     const decl = explicitBoundaries.get(gid);
+    const baseLabel = decl?.label ?? stageLabelById?.get(gid) ?? gid;
     const subId = safeMermaidId(`sg_${gid}`, usedIds);
     const meta = [decl?.cidr, decl?.region].filter(Boolean).join(' · ');
-    const subLabel = escapeMermaidLabel(meta ? `${decl?.label ?? gid} (${meta})` : (decl?.label ?? gid));
+    const subLabel = escapeMermaidLabel(meta ? `${baseLabel} (${meta})` : baseLabel);
     lines.push(`  subgraph ${subId}["${subLabel}"]`);
     for (const n of members) {
       lines.push(`    ${formatMermaidNode(idMap.get(n.id)!, n)}`);

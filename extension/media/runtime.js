@@ -1865,21 +1865,14 @@
       }
     }
 
-    let rawScopeFrame = null;
-    if (isZoomed && proj.scopeNode && primaryNodes.length) {
-      const pbs = primaryNodes.map((n) => boxById.get(n.id)).filter(Boolean);
-      const minX = Math.min(...pbs.map((b) => b.x)) - 18;
-      const minY = Math.min(...pbs.map((b) => b.y)) - 28;
-      const maxX = Math.max(...pbs.map((b) => b.x + b.width)) + 18;
-      const maxY = Math.max(...pbs.map((b) => b.y + b.height)) + 16;
-      rawScopeFrame = { label: proj.scopeNode.label + ' (' + proj.scopeNode.id + '.*)', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
-    }
-
     // 4. Clean non-overlapping boundary enclosures
     const rawBoundaries = [];
     if (activeLens && activeLens !== 'none') {
       const expMap = new Map();
       (data.boundaries || []).filter((b) => b.lens === activeLens).forEach((b) => expMap.set(b.id, b));
+      const stageLabelMap = activeLens === 'stage'
+        ? new Map((data.stages || []).map((s) => [s.id, s.label]))
+        : null;
       const members = new Map();
       primaryNodes.forEach((n) => {
         const val = n.lenses && n.lenses[activeLens];
@@ -1893,6 +1886,7 @@
       keys.forEach((gid, idx) => {
         const mems = members.get(gid);
         const decl = expMap.get(gid);
+        const resolvedLabel = (decl && decl.label) || (stageLabelMap && stageLabelMap.get(gid)) || gid;
         const color = (decl && decl.color) || FLOW_PALETTE[idx % FLOW_PALETTE.length];
         const memSet = new Set(mems.map((m) => m.id));
         const foreign = allP.filter((b) => !memSet.has(b.id));
@@ -1915,12 +1909,27 @@
           return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
         });
         rawBoundaries.push({
-          boundaryId: gid, lens: activeLens, label: (decl && decl.label) || gid,
+          boundaryId: gid, lens: activeLens, label: resolvedLabel,
           trust: decl && decl.trust, cidr: decl && decl.cidr, region: decl && decl.region,
           egressCost: decl && decl.egressCost, color, memberIds: mems.map((m) => m.id),
           subBoxes, bridges: [], boundary: decl,
         });
       });
+    }
+
+    let rawScopeFrame = null;
+    if (isZoomed && proj.scopeNode && primaryNodes.length) {
+      const pbs = primaryNodes.map((n) => boxById.get(n.id)).filter(Boolean);
+      const innerRects = pbs.concat(rawBoundaries.flatMap((b) => b.subBoxes));
+      const hasInnerBounds = rawBoundaries.some((b) => b.subBoxes.length > 0);
+      const framePadX = hasInnerBounds ? 16 : 18;
+      const framePadTop = 28;
+      const framePadBottom = hasInnerBounds ? 14 : 16;
+      const minX = Math.min(...innerRects.map((b) => b.x)) - framePadX;
+      const minY = Math.min(...innerRects.map((b) => b.y)) - framePadTop;
+      const maxX = Math.max(...innerRects.map((b) => b.x + b.width)) + framePadX;
+      const maxY = Math.max(...innerRects.map((b) => b.y + b.height)) + framePadBottom;
+      rawScopeFrame = { label: proj.scopeNode.label + ' (' + proj.scopeNode.id + '.*)', x: minX, y: minY, width: maxX - minX, height: maxY - minY };
     }
 
     // 5. Obstacle-avoiding rounded-channel edge router + 2D pill de-overlapping
@@ -1970,6 +1979,10 @@
 
     let globalMinY = Math.min(...rawNodes.map((n) => n.y));
     let globalMaxY = Math.max(...rawNodes.map((n) => n.y + n.height));
+    if (rawScopeFrame) {
+      if (rawScopeFrame.y < globalMinY) globalMinY = rawScopeFrame.y;
+      if (rawScopeFrame.y + rawScopeFrame.height > globalMaxY) globalMaxY = rawScopeFrame.y + rawScopeFrame.height;
+    }
     rawBoundaries.forEach((b) => b.subBoxes.forEach((sb) => {
       if (sb.y < globalMinY) globalMinY = sb.y;
       if (sb.y + sb.height > globalMaxY) globalMaxY = sb.y + sb.height;
@@ -2090,7 +2103,18 @@
 
     const occupied = [
       ...rawNodes.map((n) => ({ x: n.x - 4, y: n.y - 4, width: n.width + 8, height: n.height + 8 })),
-      ...rawBoundaries.flatMap((b) => b.subBoxes.map((sb) => ({ x: sb.x, y: sb.y, width: Math.min(sb.width, 200), height: 19 }))),
+      ...(rawScopeFrame
+        ? [{
+            x: rawScopeFrame.x,
+            y: rawScopeFrame.y,
+            width: Math.min(rawScopeFrame.width, Math.max(200, Math.round(rawScopeFrame.label.length * 7.2 + 24))),
+            height: 22,
+          }]
+        : []),
+      ...rawBoundaries.flatMap((b) => {
+        const capEstW = Math.max(200, Math.round(b.label.length * 7 + 24));
+        return b.subBoxes.map((sb) => ({ x: sb.x, y: sb.y, width: Math.min(sb.width, capEstW), height: 19 }));
+      }),
     ];
     const cands = [
       [0, 0], [0, -16], [0, 16], [0, -32], [0, 32],
@@ -2117,6 +2141,26 @@
       return r;
     });
 
+    if (rawLanes.length > 0) {
+      const ceilingItems = [
+        ...rawNodes,
+        ...(rawScopeFrame ? [rawScopeFrame] : []),
+        ...rawBoundaries.flatMap((b) => b.subBoxes),
+        ...extraBounds,
+      ];
+      let topOverlapY = Infinity;
+      rawLanes.forEach((lane) => {
+        const lx0 = lane.x - 16, lx1 = lane.x + lane.width + 16;
+        ceilingItems.forEach((item) => {
+          if (item.x < lx1 && item.x + item.width > lx0 && item.y < topOverlapY) topOverlapY = item.y;
+        });
+      });
+      if (Number.isFinite(topOverlapY)) {
+        const targetLaneY = Math.min(20, Math.round(topOverlapY - 14));
+        if (targetLaneY < 20) rawLanes.forEach((lane) => { lane.y = targetLaneY; });
+      }
+    }
+
     // 6. Auto-fit viewBox shift & expansion
     let minX = padX;
     let minY = rawLanes.length > 0 ? 4 : 14;
@@ -2128,6 +2172,7 @@
       if (r.x + r.width > maxX) maxX = r.x + r.width;
       if (r.y + r.height > maxY) maxY = r.y + r.height;
     };
+    rawLanes.forEach((l) => inc({ x: l.x, y: l.y - 12, width: l.width, height: 16 }));
     rawNodes.forEach(inc);
     if (rawScopeFrame) inc(rawScopeFrame);
     rawBoundaries.forEach((b) => b.subBoxes.forEach(inc));
@@ -2514,7 +2559,7 @@
         )).join('');
 
         const frameHtml = currentLayout.scopeFrame
-          ? `<g class="smd-flow-scope-frame"><rect x="${currentLayout.scopeFrame.x}" y="${currentLayout.scopeFrame.y}" width="${currentLayout.scopeFrame.width}" height="${currentLayout.scopeFrame.height}" rx="12" ry="12"/><text x="${currentLayout.scopeFrame.x + 12}" y="${currentLayout.scopeFrame.y + 16}" class="smd-flow-scope-title">${escapeHtml(currentLayout.scopeFrame.label)}</text></g>`
+          ? `<g class="smd-flow-scope-frame"><title>${escapeHtml(currentLayout.scopeFrame.label)}</title><rect x="${currentLayout.scopeFrame.x}" y="${currentLayout.scopeFrame.y}" width="${currentLayout.scopeFrame.width}" height="${currentLayout.scopeFrame.height}" rx="12" ry="12"/><text x="${currentLayout.scopeFrame.x + 12}" y="${currentLayout.scopeFrame.y + 17}" class="smd-flow-scope-title">${escapeHtml(truncFlow(currentLayout.scopeFrame.label, Math.max(18, Math.floor((currentLayout.scopeFrame.width - 24) / 7))))}</text></g>`
           : '';
 
         const boundsHtml = currentLayout.boundaries.map((b) => {
