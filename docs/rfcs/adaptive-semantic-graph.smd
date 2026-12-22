@@ -812,3 +812,33 @@ Renaming a Markdown heading alters `path/to/doc.md#section-slug` and drops histo
 - Keep `base_weight` immutable, clamp `current_weight` strictly within $[0.05, 1.0]$, and append an audit row to `feedback_events` on every explicit or implicit weight update (`FR-5.1`, `FR-5.3`, `D3`).
 - Do not mark any `:::requirement` as `verified` automatically; record `:::evidence` blocks when benchmarks and test suites pass, leaving `status=verified` sign-off to a human maintainer.
 :::
+
+
+## Release 9.0.0 Specification Amendments (R3–R8 & R10) {#v9-amendments}
+
+Release `9.0.0` (schema version `2`) codifies the following operational rules and configurable defaults:
+
+- **R3 — Edit-Aware Weight Shrinkage (Incremental & `--force` Parity):** On both single-file incremental sync (`smd graph index`) and atomic shadow-table rebuild (`smd graph index --force`), surviving edges preserve their learned columns (`current_weight`, `reinforcement_count`, `decay_count`, `ignore_streak`) identically. When both endpoint `content_hash` digests are unchanged, `retention = 1.0` and the full learned delta `old_current - old_base` is carried onto `new_base`. When either endpoint's content changed, `retention = min(max(0, cos(old_src, new_src)), max(0, cos(old_dst, new_dst)))`, and `current_weight = clamp(new_base + retention * (old_current - old_base), weightMin, weightMax)`.
+- **R4 — Rule-First Cross-File Token Budgeting:** Under `smd graph query --context --max-tokens N`, Pass 1 reserves all binding blocks (`:::agent`, `:::constraint`, `:::danger`, `:::non-goals`, accepted `:::decision`, and carried cross-file `applies-to` rules) across every retrieved file. Pass 2 allocates `max(0, N - ruleTokens)` to section bodies in relevance order, emitting `[graph section omitted (budget): <node_id> L<start>-L<end> (score <score>)]` receipts for omitted bodies. When rules alone exceed `N`, all applicable rules are printed and the output ends with `[budget: ≈<tokens> of <N> tokens, required content does not fit]`.
+- **R5 — Typed Explicit Edges & Cross-File `applies-to` Rule Carry:** Explicit edges preserve their `DocumentGraph` types (`APPLIES_TO`, `DEPENDS_ON`, `INCLUDES`, `VERIFIES`, `SUPPORTS`, `CONTRADICTS`, `SUPERSEDES`, `REFERENCES`). Whenever a section is returned by `--context`, every agent-visible `:::constraint` or accepted `:::decision` in any indexed file whose `applies-to` targets that section, an ancestor heading, or its document root is delivered next to the section (attributed to its source file, id, and line) regardless of `--hops`, `--top-k`, `--bidirectional`, `--min-weight`, or feedback decay. Sandboxed `readDocument` prevents cross-file `applies-to` rules from attaching to unrelated sections of their own file.
+- **R6 — Feedback Provenance, Default Agent Policy, Replay, & Revert:** `feedback_events.source` records `validation`, `review`, `agent`, `implicit`, or `unknown` (default when omitted). Under the default `agentSignalPolicy: "cap-at-base"`, positive signals from `agent` do not raise an edge above `base_weight` until a `validation` or `review` signal arrives for that edge. `smd graph replay` deterministically recomputes all learned columns from `base_weight`, `feedback_events`, and reconciled `retrieval_evaluations`. `smd graph revert --session <id>` marks that session revoked and replays all remaining sessions.
+- **R7 — Ranking Precedence, Full-Body Seeding, & Deterministic Tie-Break:** Author-written edges (`structuralBaseWeight = 0.85`) strictly outrank inferred `SHARES_CONCEPT` and `SEMANTIC` edges (`<= conceptMaxWeight = 0.80`) at the same hop before feedback. Free-text seeding matches full agent-visible `nodes.body_text` alongside title, preview, concepts, and embeddings. For free-text queries, neighbors tied on path score are ordered by query similarity (`0.6 * cos + 0.4 * lex`) first, then by the final deterministic tie-break `(depth ASC, node_id ASC)`.
+- **R8 — Deterministic Top-M Inferred Edge Bound & Exact Best-First Traversal:** Each node retains at most `maxInferredEdgesPerNode` (`24`) outgoing inferred edges (`SHARES_CONCEPT`, `SEMANTIC`) ordered by `(base_weight DESC, edge_type ASC, target_id ASC)`. Incremental sync and file deletion recompute affected peers' Top-M sets so single-file sync produces the exact same bounded edge set as a clean crawl (NFR-4 / AC21). Multi-hop traversal uses an exact max-heap best-first search over indexed edge queries, returning identical top-K node ids and path scores as exhaustive simple-path enumeration while keeping 2-hop `p95 < 25 ms` on 10,000-section corpora.
+- **R10 — Workspace Graph Parameters & Defaults (`smd.config.json` `"graph"` key, stored in `graph_meta`):**
+
+| Parameter | Default | Index-Affecting (`--force` required on change) |
+| --- | --- | --- |
+| `structuralBaseWeight` | `0.85` | Yes |
+| `semanticThreshold` | `0.65` | Yes |
+| `hopDecay` | `0.85` | No |
+| `weightMin` | `0.05` | No |
+| `weightMax` | `1.0` | No |
+| `alpha` | `0.15` | No |
+| `beta` | `0.20` | No |
+| `ignoreStreakThreshold` | `3` | No |
+| `implicitIgnoreSignal` | `-0.05` | No |
+| `embeddingDim` | `128` | Yes |
+| `maxInferredEdgesPerNode` | `24` | Yes |
+| `conceptMinShared` | `3` | Yes |
+| `conceptMaxWeight` | `0.80` | Yes |
+| `agentSignalPolicy` | `"cap-at-base"` | No |

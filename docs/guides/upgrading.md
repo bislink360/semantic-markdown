@@ -4,12 +4,23 @@ What changes when you move across a major release, and what to do about it. What
 
 ## Contents
 
+- [Upgrading to 9.0](#upgrading-to-90)
 - [Upgrading to 8.0](#upgrading-to-80)
 - [Upgrading to 7.0](#upgrading-to-70)
 - [Upgrading to 6.0](#upgrading-to-60)
 - [Upgrading to 5.0](#upgrading-to-50)
 - [Moving from Styled Markdown](#moving-from-styled-markdown) (3.0)
 - [Upgrading to 2.0](#upgrading-to-20)
+
+## Upgrading to 9.0
+
+9.0 overhauls the Adaptive Semantic Markdown Graph layer (`smd graph`, `.semantic-md/graph.db`) with typed governance edges, cross-file `applies-to` rule carrying, rule-first cross-file token budgeting, feedback provenance/replay/revert, query-aware ranking, deterministic Top-24 inferred edge bounding, exact best-first traversal, and workspace-configurable parameters. Commands outside `smd graph` and single-document `smd agent` / `smd read` views are unchanged.
+
+- **What happens to an existing 8.x `graph.db` and its learned weights.** Opening an 8.x `.semantic-md/graph.db` in 9.0 automatically migrates the new schema version 2 columns (`graph_meta`, `nodes.body_text`, `feedback_events.source`/`revoked`, `retrieval_evaluations.reconciled`/`revoked`) without dropping existing rows or resetting learned weights. To populate `graph_meta`, typed explicit edges (`APPLIES_TO`, `DEPENDS_ON`, `INCLUDES`), full-body `body_text`, and Top-24 inferred edge bounds, run `smd graph index --force` once after upgrading; `--force` preserves learned weights on all surviving edges using edit-aware shrinkage (and resets weights only if you pass `--reset-weights`).
+- **Typed explicit edges.** `applies-to`, `depends-on`, `:::include`, `verifies`, `supports`, `contradicts`, and `supersedes` links now store their own `edge_type` (`APPLIES_TO`, `DEPENDS_ON`, `INCLUDES`, etc.) rather than `REFERENCES`. Update any SQL queries against `.semantic-md/graph.db` that filtered exclusively on `edge_type = 'REFERENCES'`.
+- **Query ranking order and Top-24 inferred cap.** Author-written links (`0.85`) now strictly outrank inferred `SHARES_CONCEPT`/`SEMANTIC` edges (capped at `0.80`, minimum 3 shared non-tag concepts, bounded to Top-24 outgoing inferred edges per node). Free-text queries seed against full section bodies and break path-score ties by query similarity before `(depth ASC, node_id ASC)`.
+- **Default `agent` feedback signal policy (`cap-at-base`).** Positive `--source agent` signals do not raise an edge above its `base_weight` until a `validation` or `review` signal arrives for that edge. Pass `--source validation` or `--source review` for verified signals, or set `"graph": { "agentSignalPolicy": "full" }` in `smd.config.json`.
+- **Configuration mismatch guard.** Changing an index-affecting parameter in `smd.config.json`'s `"graph"` section causes `smd graph index` (without `--force`) to stop and name the changed parameter until you rebuild with `smd graph index --force`.
 
 ## Upgrading to 8.0
 
