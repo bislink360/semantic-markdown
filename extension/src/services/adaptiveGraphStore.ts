@@ -2,26 +2,33 @@ import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import {
+  boundInferredEdgesPerSource,
+  computeEditAwarePreservedWeight,
   computeEdgeId,
   computePairwiseCrossDocEdges,
+  computePolicyEdgeWeight,
   computeSectionEmbedding,
-  computeUpdatedEdgeWeight,
   cosineSimilarity,
-  DEFAULT_HOP_DECAY,
-  DEFAULT_SEMANTIC_THRESHOLD,
+  DEFAULT_GRAPH_CONFIG,
   deserializeEmbedding,
-  IMPLICIT_IGNORE_SIGNAL,
+  diffIndexAffectingConfig,
+  GRAPH_SCHEMA_VERSION,
+  normalizeFeedbackSource,
   parseAdaptiveDocument,
   resolveExplicitReferenceEdges,
+  resolveGraphConfig,
   roundWeight,
   serializeEmbedding,
-  STRUCTURAL_BASE_WEIGHT,
   tokenizeForEmbedding,
   type AdaptiveEdgeRecord,
+  type AdaptiveGraphConfig,
   type AdaptiveNodeRecord,
+  type CarriedRuleRecord,
   type DiffSummary,
   type EdgeSignal,
+  type ExplicitEdgeType,
   type FeedbackEventRecord,
+  type FeedbackSource,
   type ParsedAdaptiveDocument,
   type RankedSection,
   type ReferenceCandidate,
@@ -30,8 +37,49 @@ import {
   type WeightUpdateParams,
   type WriteCoordinator,
 } from '../core/adaptiveGraphModel';
-import { agentView } from '../core/agentView';
-import { normalizePath } from '../core/paths';
+import { agentText } from '../core/audience';
+import { agentView, estimateTokens } from '../core/agentView';
+import { documentBlocks } from '../core/documentBlocks';
+import type { DocumentRead } from '../core/graph';
+import { normalizePath, resolvePath } from '../core/paths';
+import { CONFIG_FILES } from '../config';
+
+declare const __SMD_PKG_VERSION__: string | undefined;
+
+function currentSmdVersion(): string {
+  try {
+    if (typeof __SMD_PKG_VERSION__ === 'string' && __SMD_PKG_VERSION__) return __SMD_PKG_VERSION__;
+  } catch { /* unbundled tsx execution */ }
+  try {
+    const pkgPath = path.resolve(__dirname, '..', '..', 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+      if (parsed.version) return parsed.version;
+    }
+  } catch { /* fallback */ }
+  return '9.0.0';
+}
+
+/** Read optional `"graph"` configuration block from `smd.config.json`, `.smdrc`, or `.smdrc.json` in `workspaceRoot`. */
+export function loadWorkspaceGraphConfig(
+  workspaceRoot: string,
+  overrides: Partial<AdaptiveGraphConfig> = {},
+): AdaptiveGraphConfig {
+  const root = path.resolve(workspaceRoot);
+  let fileOverrides: Partial<AdaptiveGraphConfig> = {};
+  for (const name of CONFIG_FILES) {
+    const full = path.join(root, name);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as { graph?: Partial<AdaptiveGraphConfig> };
+      if (parsed && typeof parsed === 'object' && parsed.graph && typeof parsed.graph === 'object') {
+        fileOverrides = parsed.graph;
+      }
+      break;
+    } catch { /* ignore unreadable/malformed config */ }
+  }
+  return resolveGraphConfig({ ...fileOverrides, ...overrides });
+}
 
 /**
  * Embedded SQLite WAL engine for the Adaptive Semantic Markdown Graph Layer (Phases 1–4 of adaptive-semantic-graph.smd).
@@ -206,6 +254,7 @@ CREATE TABLE IF NOT EXISTS ${nodesT} (
     section_slug    TEXT NOT NULL,
     content_hash    TEXT NOT NULL,
     content_preview TEXT,
+    body_text       TEXT NOT NULL DEFAULT '',
     embedding_blob  BLOB,
     concepts_json   TEXT NOT NULL DEFAULT '[]',
     start_line      INTEGER NOT NULL,
@@ -250,10 +299,18 @@ CREATE TABLE IF NOT EXISTS feedback_events (
     signal          REAL NOT NULL,
     previous_weight REAL NOT NULL,
     new_weight      REAL NOT NULL,
+    source          TEXT NOT NULL DEFAULT 'unknown',
+    revoked         INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_events_edge ON feedback_events(edge_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_feedback_events_session ON feedback_events(session_id, revoked);
+
+CREATE TABLE IF NOT EXISTS graph_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS retrieval_evaluations (
     eval_id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -263,6 +320,8 @@ CREATE TABLE IF NOT EXISTS retrieval_evaluations (
     top_k        INTEGER NOT NULL,
     latency_ms   REAL NOT NULL,
     results_json TEXT NOT NULL,
+    reconciled   INTEGER NOT NULL DEFAULT 0,
+    revoked      INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL
 );
 `;
@@ -285,6 +344,7 @@ export interface ReindexSummary {
   totalEdges: number;
   preservedWeights: number;
   durationMs: number;
+  warnings?: string[];
 }
 
 export interface FileInspectionResult {
@@ -369,6 +429,7 @@ interface StoredEdgeWeightState {
 export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   readonly workspaceRoot: string;
   readonly dbPath: string;
+  readonly config: AdaptiveGraphConfig;
   private readonly similarityThreshold: number;
   private readonly weightParams: WeightUpdateParams;
   private readonly ignoreDecayStreakThreshold: number;
@@ -381,13 +442,29 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       similarityThreshold?: number;
       weightParams?: WeightUpdateParams;
       ignoreDecayStreakThreshold?: number;
+      config?: Partial<AdaptiveGraphConfig>;
     } = {},
   ) {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.dbPath = options.dbPath ? path.resolve(options.dbPath) : resolveGraphDbPath(this.workspaceRoot);
-    this.similarityThreshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
-    this.weightParams = options.weightParams ?? {};
-    this.ignoreDecayStreakThreshold = options.ignoreDecayStreakThreshold ?? 3;
+    const explicitOverrides: Partial<AdaptiveGraphConfig> = {
+      ...(options.config ?? {}),
+      ...(options.similarityThreshold !== undefined ? { semanticThreshold: options.similarityThreshold } : {}),
+      ...(options.weightParams?.alpha !== undefined ? { alpha: options.weightParams.alpha } : {}),
+      ...(options.weightParams?.beta !== undefined ? { beta: options.weightParams.beta } : {}),
+      ...(options.weightParams?.wMin !== undefined ? { weightMin: options.weightParams.wMin } : {}),
+      ...(options.weightParams?.wMax !== undefined ? { weightMax: options.weightParams.wMax } : {}),
+      ...(options.ignoreDecayStreakThreshold !== undefined ? { ignoreStreakThreshold: options.ignoreDecayStreakThreshold } : {}),
+    };
+    this.config = loadWorkspaceGraphConfig(this.workspaceRoot, explicitOverrides);
+    this.similarityThreshold = this.config.semanticThreshold;
+    this.weightParams = {
+      alpha: this.config.alpha,
+      beta: this.config.beta,
+      wMin: this.config.weightMin,
+      wMax: this.config.weightMax,
+    };
+    this.ignoreDecayStreakThreshold = this.config.ignoreStreakThreshold;
   }
 
   /** Ensure `.semantic-md/graph.db` directory exists, open WAL connection, and initialize schema. */
@@ -406,6 +483,25 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     conn.exec(schemaTablesSql(''));
     conn.exec(LIVE_INDEXES_SQL);
     conn.exec(AUDIT_TABLES_SQL);
+    const nodeCols = new Set(conn.prepare('PRAGMA table_info(nodes)').all().map((r) => String(r.name)));
+    if (!nodeCols.has('body_text')) {
+      conn.exec("ALTER TABLE nodes ADD COLUMN body_text TEXT NOT NULL DEFAULT '';");
+    }
+    const fbCols = new Set(conn.prepare('PRAGMA table_info(feedback_events)').all().map((r) => String(r.name)));
+    if (!fbCols.has('source')) {
+      conn.exec("ALTER TABLE feedback_events ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown';");
+    }
+    if (!fbCols.has('revoked')) {
+      conn.exec('ALTER TABLE feedback_events ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;');
+    }
+    conn.exec('CREATE INDEX IF NOT EXISTS idx_feedback_events_session ON feedback_events(session_id, revoked);');
+    const evalCols = new Set(conn.prepare('PRAGMA table_info(retrieval_evaluations)').all().map((r) => String(r.name)));
+    if (!evalCols.has('reconciled')) {
+      conn.exec('ALTER TABLE retrieval_evaluations ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0;');
+    }
+    if (!evalCols.has('revoked')) {
+      conn.exec('ALTER TABLE retrieval_evaluations ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;');
+    }
     this.db = conn;
     return conn;
   }
@@ -442,6 +538,65 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     };
   }
 
+  /** Read stored schema version, smd version, config parameters, and counts from `graph.db` (R10). */
+  getGraphInfo(): {
+    workspaceRoot: string;
+    dbPath: string;
+    schemaVersion: number;
+    smdVersion: string;
+    config: AdaptiveGraphConfig;
+    counts: { files: number; nodes: number; edges: number; feedbackEvents: number };
+  } {
+    const conn = this.open();
+    const metaRows = conn.prepare('SELECT key, value FROM graph_meta').all();
+    const meta = new Map<string, string>(metaRows.map((r) => [String(r.key), String(r.value)]));
+    let storedConfig: Partial<AdaptiveGraphConfig> = {};
+    if (meta.has('config_json')) {
+      try {
+        storedConfig = JSON.parse(meta.get('config_json')!) as Partial<AdaptiveGraphConfig>;
+      } catch { /* fallback to resolved config */ }
+    }
+    return {
+      workspaceRoot: this.workspaceRoot,
+      dbPath: this.dbPath,
+      schemaVersion: Number(meta.get('schema_version') ?? GRAPH_SCHEMA_VERSION),
+      smdVersion: meta.get('smd_version') ?? currentSmdVersion(),
+      config: resolveGraphConfig({ ...DEFAULT_GRAPH_CONFIG, ...storedConfig }),
+      counts: this.counts(),
+    };
+  }
+
+  private writeGraphMeta(conn: SqliteDatabase): void {
+    const upsert = conn.prepare(
+      'INSERT INTO graph_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    );
+    upsert.run('schema_version', String(GRAPH_SCHEMA_VERSION));
+    upsert.run('smd_version', currentSmdVersion());
+    upsert.run('config_json', JSON.stringify(this.config));
+  }
+
+  /**
+   * R10 (AC24): Refuse to mix an existing `graph.db` with different index-affecting settings without `--force`.
+   */
+  assertConfigCompatible(): void {
+    const conn = this.open();
+    const row = conn.prepare("SELECT value FROM graph_meta WHERE key = 'config_json'").get();
+    if (!row?.value) return;
+    let stored: Partial<AdaptiveGraphConfig>;
+    try {
+      stored = JSON.parse(String(row.value)) as Partial<AdaptiveGraphConfig>;
+    } catch {
+      return;
+    }
+    const diffs = diffIndexAffectingConfig(stored, this.config);
+    if (diffs.length > 0) {
+      const desc = diffs.map((d) => `${d.key} (db=${String(d.stored)}, config=${String(d.current)})`).join(', ');
+      throw new Error(
+        `Graph configuration mismatch for ${desc}. Run "smd graph index --force" to rebuild ${this.dbPath} with the new settings.`,
+      );
+    }
+  }
+
   /**
    * Bootstrap, incremental sync, or zero-downtime shadow-table atomic full rebuild (`smd index [--force] [--reset-weights]`).
    */
@@ -453,6 +608,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const existingFilesCount = Number(conn.prepare('SELECT COUNT(*) AS c FROM files').get()?.c ?? 0);
     const isBootstrap = existingFilesCount === 0;
     const useAtomicShadow = Boolean(options.force || isBootstrap);
+
+    if (!useAtomicShadow) {
+      this.assertConfigCompatible();
+    }
 
     const diskRelFiles = crawlMarkdownFiles(this.workspaceRoot);
 
@@ -466,6 +625,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       let indexed = 0;
       let skipped = 0;
       let preservedWeights = 0;
+      const warnings: string[] = [];
 
       for (const rel of diskRelFiles) {
         seenOnDisk.add(rel);
@@ -476,7 +636,11 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         } catch {
           continue;
         }
-        const parsed = parseAdaptiveDocument(rel, content, now);
+        const parsed = parseAdaptiveDocument(rel, content, now, {
+          embeddingDim: this.config.embeddingDim,
+          structuralBaseWeight: this.config.structuralBaseWeight,
+        });
+        if (parsed.warnings.length) warnings.push(...parsed.warnings);
         if (trackedMap.get(rel) === parsed.fileHash) {
           skipped++;
           continue;
@@ -510,22 +674,29 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         totalEdges: totals.edges,
         preservedWeights,
         durationMs: Math.round((performance.now() - started) * 100) / 100,
+        ...(warnings.length ? { warnings } : {}),
       };
     }
 
     // ---------- Shadow-table atomic full rebuild (§7.3, FR-3.1, FR-3.2, FR-3.3, D2) ----------
     // Step 1: Parse ASTs and compute embeddings & edges in memory outside any locking transaction (RK1 mitigation)
     const parsedDocs: ParsedAdaptiveDocument[] = [];
+    const warnings: string[] = [];
     for (const rel of diskRelFiles) {
       try {
         const content = fs.readFileSync(path.join(this.workspaceRoot, rel), 'utf8');
-        parsedDocs.push(parseAdaptiveDocument(rel, content, now));
+        const doc = parseAdaptiveDocument(rel, content, now, {
+          embeddingDim: this.config.embeddingDim,
+          structuralBaseWeight: this.config.structuralBaseWeight,
+        });
+        if (doc.warnings.length) warnings.push(...doc.warnings);
+        parsedDocs.push(doc);
       } catch { /* skip unreadable */ }
     }
 
     const allNodes: AdaptiveNodeRecord[] = parsedDocs.flatMap((d) => d.nodes);
     const localEdges: AdaptiveEdgeRecord[] = parsedDocs.flatMap((d) => d.localEdges);
-    const refEdges = resolveExplicitReferenceEdges(parsedDocs, now);
+    const refEdges = resolveExplicitReferenceEdges(parsedDocs, now, this.config.structuralBaseWeight);
 
     // Symmetric cross-document SHARES_CONCEPT and SEMANTIC edges
     const crossEdges: AdaptiveEdgeRecord[] = [];
@@ -535,28 +706,43 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       for (let j = i + 1; j < sortedNodes.length; j++) {
         const b = sortedNodes[j]!;
         if (a.filePath === b.filePath) continue;
-        crossEdges.push(...computePairwiseCrossDocEdges(a, b, { similarityThreshold: threshold, updatedAt: now }));
+        crossEdges.push(
+          ...computePairwiseCrossDocEdges(a, b, {
+            similarityThreshold: threshold,
+            conceptMinShared: this.config.conceptMinShared,
+            inferredMaxWeight: Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01)),
+            updatedAt: now,
+          }),
+        );
       }
     }
 
+    // R8: Apply deterministic per-node Top-M cap to inferred edges (`SHARES_CONCEPT`, `SEMANTIC`)
+    const boundedCrossEdges = boundInferredEdgesPerSource(crossEdges, this.config.maxInferredEdgesPerNode);
+
     // Deduplicate all edges by `(sourceId, targetId, edgeType)` keeping highest baseWeight on collision
     const edgeMap = new Map<string, AdaptiveEdgeRecord>();
-    for (const e of [...localEdges, ...refEdges, ...crossEdges]) {
+    for (const e of [...localEdges, ...refEdges, ...boundedCrossEdges]) {
       const key = `${e.sourceId}\0${e.targetId}\0${e.edgeType}`;
       const prev = edgeMap.get(key);
       if (!prev || e.baseWeight > prev.baseWeight) edgeMap.set(key, e);
     }
 
-    // Step 2: Optional historical weight preservation where both endpoint content_hashes match
+    // Step 2 (R3): Consistent edit-aware historical weight & learned-state preservation (matches incremental sync)
     let preservedWeights = 0;
     if (!options.resetWeights && !isBootstrap) {
-      const oldNodeRows = conn.prepare('SELECT node_id, content_hash FROM nodes').all();
-      const oldNodeHash = new Map<string, string>(
-        oldNodeRows.map((r) => [String(r.node_id), String(r.content_hash)]),
+      const oldNodeRows = conn.prepare('SELECT node_id, content_hash, embedding_blob FROM nodes').all();
+      const oldNodeMeta = new Map<string, { hash: string; embedding: Float32Array }>(
+        oldNodeRows.map((r) => [
+          String(r.node_id),
+          { hash: String(r.content_hash), embedding: deserializeEmbedding(r.embedding_blob as Uint8Array | null) },
+        ]),
       );
-      const newNodeHash = new Map<string, string>(allNodes.map((n) => [n.nodeId, n.contentHash]));
+      const newNodeMeta = new Map<string, { hash: string; embedding: Float32Array }>(
+        allNodes.map((n) => [n.nodeId, { hash: n.contentHash, embedding: n.embedding }]),
+      );
       const oldEdgeRows = conn.prepare(
-        'SELECT source_id, target_id, edge_type, current_weight, reinforcement_count, decay_count, ignore_streak, last_traversed_at FROM edges',
+        'SELECT source_id, target_id, edge_type, base_weight, current_weight, reinforcement_count, decay_count, ignore_streak, last_traversed_at FROM edges',
       ).all();
 
       for (const row of oldEdgeRows) {
@@ -565,16 +751,32 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const type = String(row.edge_type);
         const targetEdge = edgeMap.get(`${src}\0${dst}\0${type}`);
         if (!targetEdge) continue;
-        if (oldNodeHash.get(src) === newNodeHash.get(src) && oldNodeHash.get(dst) === newNodeHash.get(dst)) {
-          const cw = Number(row.current_weight);
-          const rc = Number(row.reinforcement_count ?? 0);
-          const dc = Number(row.decay_count ?? 0);
-          targetEdge.currentWeight = cw;
-          targetEdge.reinforcementCount = rc;
-          targetEdge.decayCount = dc;
-          if (rc > 0 || dc > 0 || Math.abs(cw - targetEdge.baseWeight) > 1e-6) preservedWeights++;
-          targetEdge.lastTraversedAt = row.last_traversed_at != null ? Number(row.last_traversed_at) : null;
-        }
+        const oldSrc = oldNodeMeta.get(src);
+        const newSrc = newNodeMeta.get(src);
+        const oldDst = oldNodeMeta.get(dst);
+        const newDst = newNodeMeta.get(dst);
+        if (!oldSrc || !newSrc || !oldDst || !newDst) continue;
+
+        const srcRet = oldSrc.hash === newSrc.hash ? 1.0 : Math.max(0, cosineSimilarity(oldSrc.embedding, newSrc.embedding));
+        const dstRet = oldDst.hash === newDst.hash ? 1.0 : Math.max(0, cosineSimilarity(oldDst.embedding, newDst.embedding));
+        const retention = Math.min(srcRet, dstRet);
+
+        const oldBase = Number(row.base_weight);
+        const oldCw = Number(row.current_weight);
+        const rc = Number(row.reinforcement_count ?? 0);
+        const dc = Number(row.decay_count ?? 0);
+        const streak = Number(row.ignore_streak ?? 0);
+        const hadFeedback = rc > 0 || dc > 0 || Math.abs(oldCw - oldBase) > 1e-6;
+        const nextCw = hadFeedback
+          ? computeEditAwarePreservedWeight(oldBase, oldCw, targetEdge.baseWeight, retention, this.weightParams)
+          : targetEdge.baseWeight;
+
+        targetEdge.currentWeight = nextCw;
+        targetEdge.reinforcementCount = rc;
+        targetEdge.decayCount = dc;
+        targetEdge.ignoreStreak = streak;
+        if (hadFeedback && Math.abs(nextCw - targetEdge.baseWeight) > 1e-6) preservedWeights++;
+        targetEdge.lastTraversedAt = row.last_traversed_at != null ? Number(row.last_traversed_at) : null;
       }
     }
 
@@ -602,9 +804,9 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const insNode = conn.prepare(
           `INSERT INTO nodes_new (
             node_id, file_path, heading_level, heading_title, section_slug,
-            content_hash, content_preview, embedding_blob, concepts_json,
+            content_hash, content_preview, body_text, embedding_blob, concepts_json,
             start_line, end_line, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         for (const n of allNodes) {
           insNode.run(
@@ -615,6 +817,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
             n.sectionSlug,
             n.contentHash,
             n.contentPreview,
+            n.bodyText ?? '',
             serializeEmbedding(n.embedding),
             JSON.stringify(n.concepts),
             n.startLine,
@@ -627,7 +830,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           `INSERT INTO edges_new (
             edge_id, source_id, target_id, edge_type, base_weight, current_weight,
             reinforcement_count, decay_count, ignore_streak, last_traversed_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         for (const e of edgeMap.values()) {
           insEdge.run(
@@ -639,6 +842,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
             e.currentWeight,
             e.reinforcementCount,
             e.decayCount,
+            e.ignoreStreak ?? 0,
             e.lastTraversedAt,
             e.updatedAt,
           );
@@ -661,6 +865,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         ${LIVE_INDEXES_SQL}
         COMMIT;
       `);
+      this.writeGraphMeta(conn);
     } finally {
       conn.exec('PRAGMA foreign_keys = ON;');
     }
@@ -676,6 +881,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       totalEdges: edgeMap.size,
       preservedWeights,
       durationMs: Math.round((performance.now() - started) * 100) / 100,
+      ...(warnings.length ? { warnings } : {}),
     };
   }
 
@@ -692,13 +898,30 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
   onFileWriteSync(filePath: string, newContent: string, now = Date.now()): DiffSummary {
     const relPath = this.normalizeWorkspaceFile(filePath);
-    const parsed = parseAdaptiveDocument(relPath, newContent, now);
+    const parsed = parseAdaptiveDocument(relPath, newContent, now, {
+      embeddingDim: this.config.embeddingDim,
+      structuralBaseWeight: this.config.structuralBaseWeight,
+    });
     return this.applyParsedFileWrite(parsed, now, this.similarityThreshold);
   }
 
   private applyParsedFileWrite(parsed: ParsedAdaptiveDocument, now: number, threshold: number): DiffSummary {
     const conn = this.open();
     const relPath = parsed.filePath;
+
+    // R9: Non-interference fast-path — if agent-visible file_hash is unchanged, skip all DB writes.
+    const existingFileRow = conn.prepare('SELECT file_hash FROM files WHERE file_path = ?').get(relPath);
+    if (existingFileRow && String(existingFileRow.file_hash) === parsed.fileHash) {
+      return {
+        filePath: relPath,
+        upsertedNodes: 0,
+        deletedNodes: 0,
+        upsertedEdges: 0,
+        prunedEdges: 0,
+        preservedWeightedEdges: 0,
+        ...(parsed.warnings.length ? { warnings: parsed.warnings } : {}),
+      };
+    }
 
     // Load other files' nodes & anchors/references so cross-document edges stay 100% identical to full crawl (NFR-4)
     const otherNodeRows = conn.prepare(
@@ -739,20 +962,21 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
     for (const e of parsed.localEdges) putEdge(e);
 
-    // Outgoing & intra-file explicit REFERENCES from `parsed`
+    // Outgoing & intra-file typed explicit edges from `parsed`
     for (const ref of parsed.references) {
       const targetAnchors = anchorsByFile.get(ref.targetFile);
       if (!targetAnchors) continue;
       const targetNodeId = targetAnchors.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : ref.targetFile);
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
       putEdge({
-        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, 'REFERENCES'),
+        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, edgeType),
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
-        edgeType: 'REFERENCES',
-        baseWeight: STRUCTURAL_BASE_WEIGHT,
-        currentWeight: STRUCTURAL_BASE_WEIGHT,
+        edgeType,
+        baseWeight: this.config.structuralBaseWeight,
+        currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
         decayCount: 0,
         lastTraversedAt: null,
@@ -760,20 +984,21 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       });
     }
 
-    // Incoming explicit REFERENCES from other files pointing into `relPath`
+    // Incoming typed explicit edges from other files pointing into `relPath`
     for (const ref of incomingRefCandidates) {
       const targetNodeId = parsed.anchorToNodeId.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : relPath);
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
       // Ensure source node still exists in otherNodes
       if (!otherNodes.some((n) => n.nodeId === ref.sourceNodeId)) continue;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
       putEdge({
-        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, 'REFERENCES'),
+        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, edgeType),
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
-        edgeType: 'REFERENCES',
-        baseWeight: STRUCTURAL_BASE_WEIGHT,
-        currentWeight: STRUCTURAL_BASE_WEIGHT,
+        edgeType,
+        baseWeight: this.config.structuralBaseWeight,
+        currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
         decayCount: 0,
         lastTraversedAt: null,
@@ -781,12 +1006,58 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       });
     }
 
-    // Cross-document SHARES_CONCEPT and SEMANTIC edges between `parsed.nodes` and `otherNodes`
+    // Cross-document SHARES_CONCEPT and SEMANTIC edges between `parsed.nodes` and `otherNodes` (R8 Top-M bounded)
+    const inferredMaxWeight = Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01));
+    const maxPerNode = this.config.maxInferredEdgesPerNode;
+    const pairwiseOpts = {
+      similarityThreshold: threshold,
+      conceptMinShared: this.config.conceptMinShared,
+      inferredMaxWeight,
+      updatedAt: now,
+    };
+
+    // 1. Outgoing inferred edges from `parsed.nodes` -> `otherNodes`, capped to Top-M per source node in `relPath`
+    const outgoingFromFile: AdaptiveEdgeRecord[] = [];
+    const newlyAffectedPeers = new Set<string>();
     for (const myNode of parsed.nodes) {
       for (const peer of otherNodes) {
-        for (const ce of computePairwiseCrossDocEdges(myNode, peer, { similarityThreshold: threshold, updatedAt: now })) {
-          putEdge(ce);
+        const pairEdges = computePairwiseCrossDocEdges(myNode, peer, pairwiseOpts);
+        for (const ce of pairEdges) {
+          if (ce.sourceId === myNode.nodeId) outgoingFromFile.push(ce);
+          else newlyAffectedPeers.add(ce.sourceId);
         }
+      }
+    }
+    for (const ce of boundInferredEdgesPerSource(outgoingFromFile, maxPerNode)) {
+      putEdge(ce);
+    }
+
+    // 2. Identify every peer node outside `relPath` whose Top-M outgoing inferred set may have changed:
+    //    either it previously had an outgoing inferred edge into `relPath`, or it now qualifies for one.
+    const prevIncomingInferredRows = conn.prepare(
+      `SELECT DISTINCT source_id FROM edges
+       WHERE edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')
+         AND target_id IN (SELECT node_id FROM nodes WHERE file_path = ?)`,
+    ).all(relPath);
+    const affectedPeerIds = new Set<string>(newlyAffectedPeers);
+    for (const r of prevIncomingInferredRows) affectedPeerIds.add(String(r.source_id));
+
+    // Recompute exact Top-M outgoing inferred edges for every affected peer (guarantees AC21 parity)
+    const allCurrentNodes = [...otherNodes, ...parsed.nodes];
+    const otherNodeById = new Map(otherNodes.map((n) => [n.nodeId, n]));
+    const affectedPeerDesiredInferred = new Map<string, AdaptiveEdgeRecord>();
+    for (const peerId of affectedPeerIds) {
+      const peerNode = otherNodeById.get(peerId);
+      if (!peerNode) continue;
+      const peerCandidates: AdaptiveEdgeRecord[] = [];
+      for (const other of allCurrentNodes) {
+        if (other.filePath === peerNode.filePath) continue;
+        for (const ce of computePairwiseCrossDocEdges(peerNode, other, pairwiseOpts)) {
+          if (ce.sourceId === peerId) peerCandidates.push(ce);
+        }
+      }
+      for (const ce of boundInferredEdgesPerSource(peerCandidates, maxPerNode)) {
+        affectedPeerDesiredInferred.set(`${ce.sourceId}\0${ce.targetId}\0${ce.edgeType}`, ce);
       }
     }
 
@@ -799,10 +1070,14 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
     conn.exec('BEGIN IMMEDIATE TRANSACTION;');
     try {
-      const oldNodeRows = conn.prepare('SELECT node_id, content_hash FROM nodes WHERE file_path = ?').all(relPath);
+      const oldNodeRows = conn.prepare('SELECT node_id, content_hash, embedding_blob FROM nodes WHERE file_path = ?').all(relPath);
       const oldNodeHashes = new Map<string, string>(
         oldNodeRows.map((r) => [String(r.node_id), String(r.content_hash)]),
       );
+      const oldNodeEmbeddings = new Map<string, Float32Array>(
+        oldNodeRows.map((r) => [String(r.node_id), deserializeEmbedding(r.embedding_blob as Uint8Array | null)]),
+      );
+      const newNodeById = new Map<string, AdaptiveNodeRecord>(parsed.nodes.map((n) => [n.nodeId, n]));
       const newNodeIds = new Set<string>(parsed.nodes.map((n) => n.nodeId));
 
       // RK3: Map unique unchanged `content_hash` from removed node_id -> renamed new node_id within this file
@@ -878,15 +1153,16 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       const upsertNodeStmt = conn.prepare(
         `INSERT INTO nodes (
           node_id, file_path, heading_level, heading_title, section_slug,
-          content_hash, content_preview, embedding_blob, concepts_json,
+          content_hash, content_preview, body_text, embedding_blob, concepts_json,
           start_line, end_line, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(node_id) DO UPDATE SET
           heading_level = excluded.heading_level,
           heading_title = excluded.heading_title,
           section_slug = excluded.section_slug,
           content_hash = excluded.content_hash,
           content_preview = excluded.content_preview,
+          body_text = excluded.body_text,
           embedding_blob = excluded.embedding_blob,
           concepts_json = excluded.concepts_json,
           start_line = excluded.start_line,
@@ -902,6 +1178,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           n.sectionSlug,
           n.contentHash,
           n.contentPreview,
+          n.bodyText ?? '',
           serializeEmbedding(n.embedding),
           JSON.stringify(n.concepts),
           n.startLine,
@@ -947,12 +1224,26 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
         if (saved) {
           const hadFeedback = saved.reinforcementCount > 0 || saved.decayCount > 0 || Math.abs(saved.currentWeight - saved.baseWeight) > 1e-6;
-          cw = hadFeedback ? saved.currentWeight : edge.baseWeight;
+          if (hadFeedback) {
+            const nodeRetention = (nid: string): number => {
+              const newN = newNodeById.get(nid);
+              if (!newN) return 1.0; // peer node in another file did not change
+              const oldHash = oldNodeHashes.get(nid);
+              if (!oldHash) return 1.0; // renamed node with identical content_hash
+              if (oldHash === newN.contentHash) return 1.0;
+              const oldEmb = oldNodeEmbeddings.get(nid);
+              return oldEmb ? Math.max(0, cosineSimilarity(oldEmb, newN.embedding)) : 0;
+            };
+            const retention = Math.min(nodeRetention(edge.sourceId), nodeRetention(edge.targetId));
+            cw = computeEditAwarePreservedWeight(saved.baseWeight, saved.currentWeight, edge.baseWeight, retention, this.weightParams);
+            if (Math.abs(cw - edge.baseWeight) > 1e-6) preservedWeightedEdges++;
+          } else {
+            cw = edge.baseWeight;
+          }
           rc = saved.reinforcementCount;
           dc = saved.decayCount;
           streak = saved.ignoreStreak;
           lastTrav = saved.lastTraversedAt;
-          if (hadFeedback) preservedWeightedEdges++;
         } else {
           upsertedEdges++;
         }
@@ -970,6 +1261,77 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           lastTrav,
           now,
         );
+      }
+
+      // Reconcile affected peer nodes' outgoing inferred edges (R8 AC21 exact Top-M parity)
+      if (affectedPeerIds.size > 0) {
+        const peerSavedWeights = new Map<string, StoredEdgeWeightState & { baseWeight: number }>();
+        const selPeerEdges = conn.prepare(
+          `SELECT edge_id, source_id, target_id, edge_type, base_weight, current_weight,
+                  reinforcement_count, decay_count, ignore_streak, last_traversed_at
+           FROM edges
+           WHERE source_id = ? AND edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')`,
+        );
+        for (const peerId of affectedPeerIds) {
+          for (const r of selPeerEdges.all(peerId)) {
+            const k = `${String(r.source_id)}\0${String(r.target_id)}\0${String(r.edge_type)}`;
+            peerSavedWeights.set(k, {
+              baseWeight: Number(r.base_weight),
+              currentWeight: Number(r.current_weight),
+              reinforcementCount: Number(r.reinforcement_count ?? 0),
+              decayCount: Number(r.decay_count ?? 0),
+              ignoreStreak: Number(r.ignore_streak ?? 0),
+              lastTraversedAt: r.last_traversed_at != null ? Number(r.last_traversed_at) : null,
+            });
+            if (!affectedPeerDesiredInferred.has(k)) {
+              delEdgeStmt.run(String(r.edge_id));
+              prunedEdges++;
+            }
+          }
+        }
+        for (const [k, edge] of affectedPeerDesiredInferred) {
+          const saved = peerSavedWeights.get(k) ?? savedEdgeWeights.get(k);
+          let cw = edge.baseWeight;
+          let rc = 0;
+          let dc = 0;
+          let streak = 0;
+          let lastTrav: number | null = null;
+          if (saved) {
+            const hadFeedback = saved.reinforcementCount > 0 || saved.decayCount > 0 || Math.abs(saved.currentWeight - saved.baseWeight) > 1e-6;
+            if (hadFeedback) {
+              const targetNew = newNodeById.get(edge.targetId);
+              let retention = 1.0;
+              if (targetNew) {
+                const oldHash = oldNodeHashes.get(edge.targetId);
+                if (oldHash && oldHash !== targetNew.contentHash) {
+                  const oldEmb = oldNodeEmbeddings.get(edge.targetId);
+                  retention = oldEmb ? Math.max(0, cosineSimilarity(oldEmb, targetNew.embedding)) : 0;
+                }
+              }
+              cw = computeEditAwarePreservedWeight(saved.baseWeight, saved.currentWeight, edge.baseWeight, retention, this.weightParams);
+              if (Math.abs(cw - edge.baseWeight) > 1e-6) preservedWeightedEdges++;
+            }
+            rc = saved.reinforcementCount;
+            dc = saved.decayCount;
+            streak = saved.ignoreStreak;
+            lastTrav = saved.lastTraversedAt;
+          } else {
+            upsertedEdges++;
+          }
+          upsertEdgeStmt.run(
+            edge.edgeId,
+            edge.sourceId,
+            edge.targetId,
+            edge.edgeType,
+            edge.baseWeight,
+            cw,
+            rc,
+            dc,
+            streak,
+            lastTrav,
+            now,
+          );
+        }
       }
 
       conn.exec('COMMIT;');
@@ -995,7 +1357,64 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   deleteTrackedFileSync(filePath: string): void {
     const conn = this.open();
     const relPath = this.normalizeWorkspaceFile(filePath);
+    const affectedPeerRows = conn.prepare(
+      `SELECT DISTINCT source_id FROM edges
+       WHERE edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')
+         AND target_id IN (SELECT node_id FROM nodes WHERE file_path = ?)`,
+    ).all(relPath);
+    const affectedPeerIds = new Set<string>(affectedPeerRows.map((r) => String(r.source_id)));
+
     conn.prepare('DELETE FROM files WHERE file_path = ?').run(relPath);
+
+    // R8 AC21: Re-fill Top-M outgoing inferred edges for peers that lost an edge to the deleted file
+    if (affectedPeerIds.size > 0 && this.config.maxInferredEdgesPerNode > 0) {
+      const now = Date.now();
+      const allNodeRows = conn.prepare(
+        'SELECT node_id, file_path, heading_level, embedding_blob, concepts_json FROM nodes',
+      ).all();
+      const allNodes = allNodeRows.map((r) => ({
+        nodeId: String(r.node_id),
+        filePath: String(r.file_path),
+        headingLevel: Number(r.heading_level),
+        embedding: deserializeEmbedding(r.embedding_blob as Uint8Array | null),
+        concepts: JSON.parse(String(r.concepts_json || '[]')) as string[],
+      }));
+      const nodeById = new Map(allNodes.map((n) => [n.nodeId, n]));
+      const inferredMaxWeight = Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01));
+      const pairwiseOpts = {
+        similarityThreshold: this.similarityThreshold,
+        conceptMinShared: this.config.conceptMinShared,
+        inferredMaxWeight,
+        updatedAt: now,
+      };
+      const upsertEdgeStmt = conn.prepare(
+        `INSERT OR IGNORE INTO edges (
+          edge_id, source_id, target_id, edge_type, base_weight, current_weight,
+          reinforcement_count, decay_count, ignore_streak, last_traversed_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, NULL, ?)`,
+      );
+      conn.exec('BEGIN IMMEDIATE TRANSACTION;');
+      try {
+        for (const peerId of affectedPeerIds) {
+          const peer = nodeById.get(peerId);
+          if (!peer) continue;
+          const cands: AdaptiveEdgeRecord[] = [];
+          for (const other of allNodes) {
+            if (other.filePath === peer.filePath) continue;
+            for (const ce of computePairwiseCrossDocEdges(peer, other, pairwiseOpts)) {
+              if (ce.sourceId === peerId) cands.push(ce);
+            }
+          }
+          for (const ce of boundInferredEdgesPerSource(cands, this.config.maxInferredEdgesPerNode)) {
+            upsertEdgeStmt.run(ce.edgeId, ce.sourceId, ce.targetId, ce.edgeType, ce.baseWeight, ce.baseWeight, now);
+          }
+        }
+        conn.exec('COMMIT;');
+      } catch (err) {
+        conn.exec('ROLLBACK;');
+        throw err;
+      }
+    }
   }
 
   /**
@@ -1039,27 +1458,33 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
     if (direct.length) return direct;
 
-    // 2. Free-text hybrid lexical + 128-D semantic cosine seed resolution
+    // 2. Free-text hybrid lexical (title + preview + full body_text + concepts + nodeId) + semantic cosine seed resolution (R7 AC17)
     const queryText = inputs.join(' ');
-    const queryVec = computeSectionEmbedding(queryText, queryText);
+    const queryVec = computeSectionEmbedding(queryText, queryText, [], this.config.embeddingDim);
     const queryTerms = tokenizeForEmbedding(queryText);
-    const rows = conn.prepare('SELECT node_id, heading_title, content_preview, embedding_blob FROM nodes').all();
+    const rawQueryWords = queryText.toLowerCase().match(/[a-z0-9_-]{2,}/g) ?? [];
+    const rows = conn.prepare('SELECT node_id, heading_title, content_preview, body_text, concepts_json, embedding_blob FROM nodes').all();
 
     const scored: Array<{ nodeId: string; seedScore: number; isExplicitSeed: boolean }> = [];
     for (const r of rows) {
       const nodeId = String(r.node_id);
       const title = String(r.heading_title || '');
       const preview = String(r.content_preview || '');
+      const body = String(r.body_text || '');
+      const concepts = String(r.concepts_json || '');
       const vec = deserializeEmbedding(r.embedding_blob as Uint8Array | null);
       const cos = Math.max(0, cosineSimilarity(queryVec, vec));
-      const hay = `${title} ${preview} ${nodeId}`.toLowerCase();
+      const hay = `${title} ${preview} ${body} ${concepts} ${nodeId}`.toLowerCase();
       let termHits = 0;
-      for (const term of queryTerms) {
+      const termsToCheck = queryTerms.length ? queryTerms : rawQueryWords;
+      for (const term of termsToCheck) {
         if (hay.includes(term)) termHits++;
       }
-      const lex = queryTerms.length ? termHits / queryTerms.length : 0;
+      const lex = termsToCheck.length ? termHits / termsToCheck.length : 0;
       const combined = roundWeight(0.6 * cos + 0.4 * lex);
-      if (combined >= 0.18) scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)), isExplicitSeed: false });
+      if (combined >= 0.18 || lex >= 0.5) {
+        scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)), isExplicitSeed: false });
+      }
     }
 
     scored.sort((a, b) => b.seedScore - a.seedScore || a.nodeId.localeCompare(b.nodeId));
@@ -1082,10 +1507,11 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   ): RankedSection[] {
     const started = performance.now();
     const conn = this.open();
+    this.assertConfigCompatible();
     const maxHops = Math.max(1, Math.min(6, options.hops ?? 2));
     const topK = Math.max(1, Math.min(100, options.topK ?? 10));
     const minEdgeWeight = options.minWeight ?? 0.25;
-    const gamma = options.gamma ?? DEFAULT_HOP_DECAY;
+    const gamma = options.gamma ?? this.config.hopDecay;
     const bidirectional = Boolean(options.bidirectional);
 
     const seeds = this.resolveSeedNodes(queryOrSeedNodes);
@@ -1096,111 +1522,191 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const includeSeeds = options.includeSeeds ?? !allExplicit;
     const minDepth = includeSeeds ? 0 : 1;
 
-    const seedPlaceholders = seeds.map(() => '(?, ?)').join(', ');
-    const seedParams: SqlValue[] = [];
-    for (const s of seeds) seedParams.push(s.nodeId, s.seedScore);
+    // For free-text queries, fetch a wider candidate pool so query-similarity tie-breaking (R7 AC18)
+    // can break equal path scores before applying topK.
+    const freeTextQuery = !allExplicit
+      ? (typeof queryOrSeedNodes === 'string' ? queryOrSeedNodes : queryOrSeedNodes.join(' ')).trim()
+      : '';
+    const fetchLimit = freeTextQuery ? Math.max(topK * 4, 40) : topK;
 
-    const sql = bidirectional
-      ? `
-      WITH RECURSIVE
-      seed_input(seed_id, seed_score) AS (VALUES ${seedPlaceholders}),
-      traversal(node_id, path_score, depth, visited_path, edge_path) AS (
-          SELECT n.node_id, s.seed_score AS path_score, 0 AS depth, '|' || n.node_id || '|' AS visited_path, '' AS edge_path
-          FROM nodes n
-          JOIN seed_input s ON n.node_id = s.seed_id
+    // R8 (AC19, AC20): Exact max-heap best-first traversal over indexed edge queries.
+    // Because edge weights w <= 1 and gamma <= 1, path scores are monotonically non-increasing, so the first
+    // pop of any node at depth >= minDepth is globally optimal and matches v8.0.0's exhaustive simple-path CTE.
+    interface FrontierState {
+      nodeId: string;
+      pathScore: number;
+      depth: number;
+      visited: Set<string>;
+      edgePath: string[];
+    }
+    const heap: FrontierState[] = [];
+    const better = (a: FrontierState, b: FrontierState): boolean =>
+      a.pathScore > b.pathScore ||
+      (a.pathScore === b.pathScore && (a.depth < b.depth || (a.depth === b.depth && a.nodeId.localeCompare(b.nodeId) < 0)));
 
-          UNION ALL
+    const pushHeap = (item: FrontierState) => {
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (!better(item, heap[p]!)) break;
+        heap[i] = heap[p]!;
+        heap[p] = item;
+        i = p;
+      }
+    };
+    const popHeap = (): FrontierState | undefined => {
+      if (!heap.length) return undefined;
+      const top = heap[0]!;
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        const n = heap.length;
+        while (true) {
+          let best = i;
+          const l = (i << 1) + 1;
+          const r = l + 1;
+          if (l < n && better(heap[l]!, heap[best]!)) best = l;
+          if (r < n && better(heap[r]!, heap[best]!)) best = r;
+          if (best === i) break;
+          const tmp = heap[i]!;
+          heap[i] = heap[best]!;
+          heap[best] = tmp;
+          i = best;
+        }
+      }
+      return top;
+    };
 
-          SELECT
-              CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END,
-              t.path_score * e.current_weight * ? AS path_score,
-              t.depth + 1,
-              t.visited_path || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|',
-              CASE WHEN t.edge_path = '' THEN e.edge_id ELSE t.edge_path || ',' || e.edge_id END
-          FROM traversal t
-          JOIN edges e ON (e.source_id = t.node_id OR e.target_id = t.node_id)
-          WHERE t.depth < ?
-            AND e.current_weight >= ?
-            AND instr(t.visited_path, '|' || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|') = 0
-      ),
-      ranked AS (
-          SELECT
-              node_id,
-              path_score,
-              depth,
-              edge_path,
-              ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
-          FROM traversal
-          WHERE depth >= ?
-      )
-      SELECT
-          n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
-          n.content_preview, n.start_line, n.end_line,
-          r.path_score AS relevance_score, r.depth, r.edge_path
-      FROM ranked r
-      JOIN nodes n ON r.node_id = n.node_id
-      WHERE r.rn = 1
-      ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
-      LIMIT ?;`
-      : `
-      WITH RECURSIVE
-      seed_input(seed_id, seed_score) AS (VALUES ${seedPlaceholders}),
-      traversal(node_id, path_score, depth, visited_path, edge_path) AS (
-          SELECT n.node_id, s.seed_score AS path_score, 0 AS depth, '|' || n.node_id || '|' AS visited_path, '' AS edge_path
-          FROM nodes n
-          JOIN seed_input s ON n.node_id = s.seed_id
+    const outEdgeStmt = conn.prepare(
+      `SELECT edge_id, target_id AS next_id, current_weight
+       FROM edges
+       WHERE source_id = ? AND current_weight >= ?
+       ORDER BY current_weight DESC, edge_id ASC`,
+    );
+    const inEdgeStmt = bidirectional
+      ? conn.prepare(
+          `SELECT edge_id, source_id AS next_id, current_weight
+           FROM edges
+           WHERE target_id = ? AND current_weight >= ?
+           ORDER BY current_weight DESC, edge_id ASC`,
+        )
+      : null;
 
-          UNION ALL
+    for (const s of seeds) {
+      pushHeap({
+        nodeId: s.nodeId,
+        pathScore: s.seedScore,
+        depth: 0,
+        visited: new Set([s.nodeId]),
+        edgePath: [],
+      });
+    }
 
-          SELECT
-              e.target_id,
-              t.path_score * e.current_weight * ? AS path_score,
-              t.depth + 1,
-              t.visited_path || e.target_id || '|',
-              CASE WHEN t.edge_path = '' THEN e.edge_id ELSE t.edge_path || ',' || e.edge_id END
-          FROM traversal t
-          JOIN edges e ON t.node_id = e.source_id
-          WHERE t.depth < ?
-            AND e.current_weight >= ?
-            AND instr(t.visited_path, '|' || e.target_id || '|') = 0
-      ),
-      ranked AS (
-          SELECT
-              node_id,
-              path_score,
-              depth,
-              edge_path,
-              ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
-          FROM traversal
-          WHERE depth >= ?
-      )
-      SELECT
-          n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
-          n.content_preview, n.start_line, n.end_line,
-          r.path_score AS relevance_score, r.depth, r.edge_path
-      FROM ranked r
-      JOIN nodes n ON r.node_id = n.node_id
-      WHERE r.rn = 1
-      ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
-      LIMIT ?;`;
+    const settledOutputs = new Map<string, FrontierState>();
+    const bestExpanded = new Map<string, { score: number; depth: number }>();
+    let kthScore = -1;
 
-    const queryParams: SqlValue[] = [...seedParams, gamma, maxHops, minEdgeWeight, minDepth, topK];
+    while (heap.length) {
+      const cur = popHeap()!;
+      if (settledOutputs.size >= fetchLimit && cur.pathScore < kthScore - 1e-12) {
+        break;
+      }
 
-    const rows = conn.prepare(sql).all(...queryParams);
+      if (cur.depth >= minDepth && !settledOutputs.has(cur.nodeId)) {
+        settledOutputs.set(cur.nodeId, cur);
+        if (settledOutputs.size === fetchLimit) kthScore = cur.pathScore;
+      }
+
+      if (cur.depth >= maxHops) continue;
+      const prevExp = bestExpanded.get(cur.nodeId);
+      if (prevExp && prevExp.score >= cur.pathScore && prevExp.depth <= cur.depth) continue;
+      bestExpanded.set(cur.nodeId, { score: cur.pathScore, depth: cur.depth });
+
+      const neighbors = outEdgeStmt.all(cur.nodeId, minEdgeWeight);
+      if (inEdgeStmt) neighbors.push(...inEdgeStmt.all(cur.nodeId, minEdgeWeight));
+
+      for (const e of neighbors) {
+        const nextId = String(e.next_id);
+        if (cur.visited.has(nextId)) continue;
+        const nextScore = cur.pathScore * Number(e.current_weight) * gamma;
+        const nextDepth = cur.depth + 1;
+        if (settledOutputs.size >= fetchLimit && nextScore < kthScore - 1e-12) continue;
+        const existingOut = settledOutputs.get(nextId);
+        if (existingOut && existingOut.pathScore >= nextScore) continue;
+        const nextVisited = new Set(cur.visited);
+        nextVisited.add(nextId);
+        pushHeap({
+          nodeId: nextId,
+          pathScore: nextScore,
+          depth: nextDepth,
+          visited: nextVisited,
+          edgePath: [...cur.edgePath, String(e.edge_id)],
+        });
+      }
+    }
+
+    const getNodeStmt = conn.prepare(
+      `SELECT node_id, file_path, heading_level, heading_title, section_slug,
+              content_preview, start_line, end_line
+       FROM nodes WHERE node_id = ?`,
+    );
+
     const now = Date.now();
-    const results: RankedSection[] = rows.map((r) => ({
-      nodeId: String(r.node_id),
-      filePath: String(r.file_path),
-      headingLevel: Number(r.heading_level),
-      headingTitle: String(r.heading_title),
-      sectionSlug: String(r.section_slug),
-      contentPreview: String(r.content_preview ?? ''),
-      startLine: Number(r.start_line),
-      endLine: Number(r.end_line),
-      relevanceScore: roundWeight(Number(r.relevance_score)),
-      depth: Number(r.depth),
-      traversedEdgeIds: String(r.edge_path || '').split(',').filter(Boolean),
-    }));
+    let results: RankedSection[] = [];
+    for (const st of settledOutputs.values()) {
+      const r = getNodeStmt.get(st.nodeId);
+      if (!r) continue;
+      results.push({
+        nodeId: String(r.node_id),
+        filePath: String(r.file_path),
+        headingLevel: Number(r.heading_level),
+        headingTitle: String(r.heading_title),
+        sectionSlug: String(r.section_slug),
+        contentPreview: String(r.content_preview ?? ''),
+        startLine: Number(r.start_line),
+        endLine: Number(r.end_line),
+        relevanceScore: roundWeight(st.pathScore),
+        depth: st.depth,
+        traversedEdgeIds: st.edgePath,
+      });
+    }
+
+    // R7 (AC18): For free-text queries, order neighbors that tie on path score by query similarity first,
+    // then documented final tie-break: depth ASC, node_id ASC.
+    if (freeTextQuery && results.length > 1) {
+      const qVec = computeSectionEmbedding(freeTextQuery, freeTextQuery, [], this.config.embeddingDim);
+      const qTerms = tokenizeForEmbedding(freeTextQuery);
+      const nodeMetaStmt = conn.prepare('SELECT body_text, embedding_blob FROM nodes WHERE node_id = ?');
+      const simMap = new Map<string, number>();
+      for (const item of results) {
+        const nr = nodeMetaStmt.get(item.nodeId);
+        const vec = deserializeEmbedding(nr?.embedding_blob as Uint8Array | null);
+        const cos = Math.max(0, cosineSimilarity(qVec, vec));
+        const hay = `${item.headingTitle} ${item.contentPreview} ${String(nr?.body_text ?? '')}`.toLowerCase();
+        let hits = 0;
+        for (const t of qTerms) if (hay.includes(t)) hits++;
+        const lex = qTerms.length ? hits / qTerms.length : 0;
+        simMap.set(item.nodeId, roundWeight(0.6 * cos + 0.4 * lex));
+      }
+      results.sort(
+        (a, b) =>
+          b.relevanceScore - a.relevanceScore ||
+          (simMap.get(b.nodeId) ?? 0) - (simMap.get(a.nodeId) ?? 0) ||
+          a.depth - b.depth ||
+          a.nodeId.localeCompare(b.nodeId),
+      );
+      results = results.slice(0, topK);
+    } else {
+      results.sort(
+        (a, b) =>
+          b.relevanceScore - a.relevanceScore ||
+          a.depth - b.depth ||
+          a.nodeId.localeCompare(b.nodeId),
+      );
+      results = results.slice(0, topK);
+    }
 
     // Stamp last_traversed_at and optionally record evaluation telemetry when sessionId is provided
     const traversedSet = new Set(results.flatMap((r) => r.traversedEdgeIds));
@@ -1243,19 +1749,29 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     this.recordFeedbackSync(sessionId, edgeFeedbackList);
   }
 
-  recordFeedbackSync(sessionId: string, edgeFeedbackList: readonly EdgeSignal[], now = Date.now()): FeedbackEventRecord[] {
+  recordFeedbackSync(
+    sessionId: string,
+    edgeFeedbackList: readonly EdgeSignal[],
+    now = Date.now(),
+    defaultSource: FeedbackSource = 'unknown',
+  ): FeedbackEventRecord[] {
     if (!edgeFeedbackList.length) return [];
     const conn = this.open();
-    const selEdge = conn.prepare('SELECT edge_id, source_id, target_id, current_weight FROM edges WHERE edge_id = ?');
+    this.assertConfigCompatible();
+    const selEdge = conn.prepare('SELECT edge_id, source_id, target_id, base_weight, current_weight FROM edges WHERE edge_id = ?');
+    const hasTrustedStmt = conn.prepare(
+      "SELECT 1 AS ok FROM feedback_events WHERE edge_id = ? AND revoked = 0 AND source IN ('validation', 'review') LIMIT 1",
+    );
     const updPos = conn.prepare(
       'UPDATE edges SET current_weight = ?, reinforcement_count = reinforcement_count + 1, ignore_streak = 0, updated_at = ? WHERE edge_id = ?',
     );
     const updNeg = conn.prepare(
       'UPDATE edges SET current_weight = ?, decay_count = decay_count + 1, ignore_streak = 0, updated_at = ? WHERE edge_id = ?',
     );
+    const resetStreak = conn.prepare('UPDATE edges SET ignore_streak = 0, updated_at = ? WHERE edge_id = ?');
     const insEvent = conn.prepare(
-      `INSERT INTO feedback_events (session_id, edge_id, source_id, target_id, signal, previous_weight, new_weight, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO feedback_events (session_id, edge_id, source_id, target_id, signal, previous_weight, new_weight, source, revoked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     );
 
     const recorded: FeedbackEventRecord[] = [];
@@ -1265,11 +1781,26 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const row = selEdge.get(item.edgeId);
         if (!row) continue;
         const prevW = Number(row.current_weight);
+        const baseW = Number(row.base_weight);
         const signal = Math.max(-1.0, Math.min(1.0, item.signal));
         if (signal === 0) continue;
-        const nextW = computeUpdatedEdgeWeight(prevW, signal, this.weightParams);
-        if (signal > 0) updPos.run(nextW, now, item.edgeId);
-        else updNeg.run(nextW, now, item.edgeId);
+        const source = item.source ? normalizeFeedbackSource(item.source) : defaultSource;
+        const hasTrusted = source === 'validation' || source === 'review' || Boolean(hasTrustedStmt.get(item.edgeId));
+        const { nextWeight: nextW, applied } = computePolicyEdgeWeight(
+          prevW,
+          baseW,
+          signal,
+          source,
+          hasTrusted,
+          this.config.agentSignalPolicy,
+          this.weightParams,
+        );
+        if (applied) {
+          if (signal > 0) updPos.run(nextW, now, item.edgeId);
+          else updNeg.run(nextW, now, item.edgeId);
+        } else {
+          resetStreak.run(now, item.edgeId);
+        }
 
         const res = insEvent.run(
           sessionId,
@@ -1279,6 +1810,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           signal,
           prevW,
           nextW,
+          source,
           now,
         );
         recorded.push({
@@ -1290,6 +1822,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           signal,
           previousWeight: prevW,
           newWeight: nextW,
+          source,
+          revoked: false,
           createdAt: now,
         });
       }
@@ -1299,6 +1833,144 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       throw err;
     }
     return recorded;
+  }
+
+  /**
+   * R6 (AC13): Deterministically recompute every edge's `current_weight`, `reinforcement_count`, `decay_count`,
+   * and `ignore_streak` from `base_weight`, non-revoked `feedback_events`, and reconciled `retrieval_evaluations`.
+   */
+  replayFeedbackSync(): { replayedEvents: number; updatedEdges: number } {
+    const conn = this.open();
+    const edgeRows = conn.prepare('SELECT edge_id, base_weight FROM edges').all();
+    const state = new Map<string, { base: number; weight: number; rc: number; dc: number; streak: number; trusted: boolean }>();
+    for (const r of edgeRows) {
+      const b = Number(r.base_weight);
+      state.set(String(r.edge_id), { base: b, weight: b, rc: 0, dc: 0, streak: 0, trusted: false });
+    }
+
+    const fbRows = conn.prepare(
+      `SELECT event_id, session_id, edge_id, signal, source, created_at
+       FROM feedback_events
+       WHERE revoked = 0
+       ORDER BY event_id ASC`,
+    ).all();
+
+    // Track explicit session edge sets and replay chronological feedback_events + session ignore streaks
+    const evalRows = conn.prepare(
+      `SELECT eval_id, session_id, results_json, created_at
+       FROM retrieval_evaluations
+       WHERE revoked = 0 AND reconciled = 1
+       ORDER BY eval_id ASC`,
+    ).all();
+
+    // Build per-session explicit edge sets (non-implicit)
+    const explicitBySession = new Map<string, Set<string>>();
+    for (const ev of fbRows) {
+      if (String(ev.source) === 'implicit') continue;
+      const sid = String(ev.session_id);
+      let s = explicitBySession.get(sid);
+      if (!s) {
+        s = new Set<string>();
+        explicitBySession.set(sid, s);
+      }
+      s.add(String(ev.edge_id));
+    }
+
+    let replayedEvents = 0;
+    const processedEvalSessions = new Set<string>();
+    const applyEvalSessionStreak = (sid: string) => {
+      if (processedEvalSessions.has(sid)) return;
+      processedEvalSessions.add(sid);
+      const sessEvals = evalRows.filter((er) => String(er.session_id) === sid);
+      if (!sessEvals.length) return;
+      const expl = explicitBySession.get(sid) ?? new Set<string>();
+      const untouched = new Set<string>();
+      for (const er of sessEvals) {
+        try {
+          const parsed = JSON.parse(String(er.results_json || '[]')) as Array<{ edges?: string[] }>;
+          for (const item of parsed) {
+            for (const eid of item.edges ?? []) {
+              if (eid && !expl.has(eid)) untouched.add(eid);
+            }
+          }
+        } catch { /* ignore */ }
+      }
+      for (const eid of untouched) {
+        const st = state.get(eid);
+        if (!st) continue;
+        const nextStreak = st.streak + 1;
+        if (nextStreak >= this.ignoreDecayStreakThreshold) {
+          st.streak = 0;
+        } else {
+          st.streak = nextStreak;
+        }
+      }
+    };
+
+    for (const ev of fbRows) {
+      const eid = String(ev.edge_id);
+      const sid = String(ev.session_id);
+      const st = state.get(eid);
+      if (!st) continue;
+      const source = normalizeFeedbackSource(String(ev.source || 'unknown'));
+      const signal = Number(ev.signal);
+      if (source === 'validation' || source === 'review') st.trusted = true;
+      const { nextWeight, applied } = computePolicyEdgeWeight(
+        st.weight,
+        st.base,
+        signal,
+        source,
+        st.trusted,
+        this.config.agentSignalPolicy,
+        this.weightParams,
+      );
+      if (applied) {
+        st.weight = nextWeight;
+        if (signal > 0) st.rc++;
+        else st.dc++;
+      }
+      st.streak = 0;
+      replayedEvents++;
+      if (source !== 'implicit') applyEvalSessionStreak(sid);
+    }
+
+    // Apply any remaining reconciled eval sessions whose untouched edges didn't trigger implicit decay yet
+    for (const er of evalRows) applyEvalSessionStreak(String(er.session_id));
+
+    const upd = conn.prepare(
+      'UPDATE edges SET current_weight = ?, reinforcement_count = ?, decay_count = ?, ignore_streak = ? WHERE edge_id = ?',
+    );
+    let updatedEdges = 0;
+    conn.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      for (const [edgeId, st] of state) {
+        upd.run(st.weight, st.rc, st.dc, st.streak, edgeId);
+        updatedEdges++;
+      }
+      conn.exec('COMMIT;');
+    } catch (err) {
+      conn.exec('ROLLBACK;');
+      throw err;
+    }
+    return { replayedEvents, updatedEdges };
+  }
+
+  /**
+   * R6 (AC14): Revert a session's feedback & ignore-streak effects and replay remaining sessions.
+   */
+  revertSessionFeedbackSync(sessionId: string): {
+    revokedEvents: number;
+    replayedEvents: number;
+    updatedEdges: number;
+  } {
+    const conn = this.open();
+    const res = conn.prepare('UPDATE feedback_events SET revoked = 1 WHERE session_id = ? AND revoked = 0').run(sessionId);
+    conn.prepare('UPDATE retrieval_evaluations SET revoked = 1 WHERE session_id = ? AND revoked = 0').run(sessionId);
+    const replayed = this.replayFeedbackSync();
+    return {
+      revokedEvents: Number(res.changes),
+      ...replayed,
+    };
   }
 
   /**
@@ -1332,7 +2004,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           const nextStreak = Number(row.ignore_streak ?? 0) + 1;
           if (nextStreak >= this.ignoreDecayStreakThreshold) {
             setStreak.run(0, eid);
-            implicitDecaySignals.push({ edgeId: eid, signal: IMPLICIT_IGNORE_SIGNAL });
+            implicitDecaySignals.push({ edgeId: eid, signal: this.config.implicitIgnoreSignal });
           } else {
             setStreak.run(nextStreak, eid);
           }
@@ -1345,8 +2017,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
 
     return [
-      ...this.recordFeedbackSync(sessionId, positiveSignals, now),
-      ...this.recordFeedbackSync(sessionId, implicitDecaySignals, now),
+      ...this.recordFeedbackSync(sessionId, positiveSignals, now, 'validation'),
+      ...this.recordFeedbackSync(sessionId, implicitDecaySignals, now, 'implicit'),
     ];
   }
 
@@ -1358,10 +2030,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   retrieveContextViewSync(
     queryOrSeedNodes: string | readonly string[],
     options: TraversalOptions & { maxTokens?: number; brief?: boolean; lineRefs?: boolean } = {},
-  ): { sections: RankedSection[]; text: string; tokens: number; candidateEdgeIds: string[] } {
+  ): { sections: RankedSection[]; text: string; tokens: number; candidateEdgeIds: string[]; carriedRules: CarriedRuleRecord[] } {
     const sections = this.retrieveContextSync(queryOrSeedNodes, options);
     const candidateEdgeIds = [...new Set(sections.flatMap((s) => s.traversedEdgeIds))];
-    if (!sections.length) return { sections, text: '', tokens: 0, candidateEdgeIds };
+    if (!sections.length) return { sections, text: '', tokens: 0, candidateEdgeIds, carriedRules: [] };
 
     // Group sections by file in order of highest relevance score
     const fileOrder: string[] = [];
@@ -1380,9 +2052,56 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       try { return fs.realpathSync(this.workspaceRoot); } catch { return this.workspaceRoot; }
     })();
 
+    const readSandboxedDoc = (fromRelFile: string) => (relTarget: string): DocumentRead => {
+      const resolvedRel = resolvePath(fromRelFile, relTarget);
+      const absTarget = path.resolve(this.workspaceRoot, resolvedRel);
+      if (!fs.existsSync(absTarget)) return { status: 'missing' };
+      try {
+        const real = fs.realpathSync(absTarget);
+        const relCheck = path.relative(rootReal, real);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) return { status: 'denied' };
+        return { text: fs.readFileSync(real, 'utf8') };
+      } catch {
+        return { status: 'denied' };
+      }
+    };
+
+    const conn = this.open();
+    const incomingAppliesStmt = conn.prepare(
+      `SELECT e.source_id, e.target_id, n.file_path AS src_file, n.start_line AS src_start, n.end_line AS src_end
+       FROM edges e
+       JOIN nodes n ON e.source_id = n.node_id
+       WHERE e.edge_type = 'APPLIES_TO' AND e.target_id = ?`,
+    );
+    const parentStmt = conn.prepare(
+      `SELECT target_id FROM edges WHERE source_id = ? AND edge_type = 'CHILD_OF'`,
+    );
+
     const blocks: string[] = [];
     let usedTokens = 0;
     const totalBudget = options.maxTokens;
+
+    interface FilePlan {
+      relFile: string;
+      rawText: string;
+      hits: RankedSection[];
+      sectionQueries?: string[];
+      rulesViewText: string;
+      rulesTokens: number;
+      fullViewText: string;
+      fullTokens: number;
+    }
+
+    const plans: FilePlan[] = [];
+    const carriedRules: CarriedRuleRecord[] = [];
+    const seenCarried = new Set<string>();
+    const recordCarriedRule = (rule: CarriedRuleRecord) => {
+      const key = `${rule.file}:${rule.line}:${rule.id}:${rule.reason}`;
+      if (seenCarried.has(key)) return;
+      seenCarried.add(key);
+      carriedRules.push(rule);
+    };
+    const BINDING_KINDS = new Set(['agent', 'constraint', 'danger', 'non-goals']);
 
     for (const relFile of fileOrder) {
       const fullPath = path.resolve(this.workspaceRoot, relFile);
@@ -1401,52 +2120,259 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       const sectionQueries = wantsWhole
         ? undefined
         : [...new Set(hits.map((h) => h.sectionSlug || h.headingTitle).filter(Boolean))];
+      const docReader = readSandboxedDoc(relFile);
 
-      const remaining = totalBudget !== undefined ? Math.max(120, totalBudget - usedTokens) : undefined;
-      if (totalBudget !== undefined && blocks.length > 0 && usedTokens >= totalBudget) {
-        for (const h of hits) {
-          blocks.push(`[graph section omitted (budget): ${h.nodeId} L${h.startLine}-L${h.endLine} (score ${h.relevanceScore.toFixed(4)})]`);
+      // R5: Resolve cross-file `APPLIES_TO` rules naming any hit section (or an ancestor heading / document root).
+      // Independent of --bidirectional, --hops, --top-k, --min-weight, or learned weight (AC8, AC9, AC11).
+      const targetCandidates = new Set<string>();
+      for (const h of hits) {
+        targetCandidates.add(h.nodeId);
+        let cur = h.nodeId;
+        for (let up = 0; up < 6; up++) {
+          const parentRow = parentStmt.get(cur);
+          if (!parentRow?.target_id) break;
+          const pid = String(parentRow.target_id);
+          if (targetCandidates.has(pid)) break;
+          targetCandidates.add(pid);
+          cur = pid;
         }
-        continue;
+        targetCandidates.add(relFile);
       }
 
-      const view = agentView(rawText, {
+      const crossFileRuleSnippets: string[] = [];
+      const seenCrossRuleKeys = new Set<string>();
+      for (const targetNodeId of targetCandidates) {
+        const incomingRows = incomingAppliesStmt.all(targetNodeId);
+        for (const r of incomingRows) {
+          const srcFile = String(r.src_file);
+          if (srcFile === relFile) continue;
+          const srcStart = Number(r.src_start);
+          const srcEnd = Number(r.src_end);
+          const srcAbs = path.resolve(this.workspaceRoot, srcFile);
+          if (!fs.existsSync(srcAbs)) continue;
+          let srcRaw: string;
+          try {
+            const realSrc = fs.realpathSync(srcAbs);
+            const relCheck = path.relative(rootReal, realSrc);
+            if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+            srcRaw = fs.readFileSync(realSrc, 'utf8');
+          } catch {
+            continue;
+          }
+          const srcVisible = agentText(srcRaw);
+          const srcLines = srcVisible.split('\n');
+          for (const blk of documentBlocks(srcVisible)) {
+            const isConstraint = blk.type === 'constraint';
+            const isAcceptedDecision = blk.type === 'decision' && String(blk.attrs.status || '').toLowerCase() === 'accepted';
+            if (!isConstraint && !isAcceptedDecision) continue;
+            const blkLine1 = blk.line + 1;
+            if (blkLine1 < srcStart || blkLine1 > srcEnd) continue;
+            const rawApplies = typeof blk.attrs['applies-to'] === 'string' ? blk.attrs['applies-to'].trim() : '';
+            if (!rawApplies) continue;
+            const appliesTargets = rawApplies.split(',').map((t) => t.trim()).filter(Boolean);
+            const matchesTarget = appliesTargets.some((t) => {
+              const hashIdx = t.indexOf('#');
+              const tf = hashIdx >= 0 ? resolvePath(srcFile, t.slice(0, hashIdx)) : resolvePath(srcFile, t);
+              const frag = hashIdx >= 0 ? t.slice(hashIdx + 1) : '';
+              if (tf !== relFile) return false;
+              if (!frag) return true;
+              const resolvedTargetId = `${tf}#${frag}`;
+              return targetCandidates.has(resolvedTargetId) || resolvedTargetId === targetNodeId;
+            });
+            if (!matchesTarget) continue;
+
+            const ruleId = typeof blk.attrs.id === 'string' && blk.attrs.id.trim() ? blk.attrs.id.trim() : blk.type;
+            const dedupKey = `${srcFile}:${blkLine1}:${ruleId}`;
+            if (seenCrossRuleKeys.has(dedupKey)) continue;
+            seenCrossRuleKeys.add(dedupKey);
+
+            // Extract inner body lines of the fenced block from agent-visible lines
+            const bodyStart = blk.line + 1;
+            const bodyEnd = blk.endLine > blk.line ? blk.endLine : blk.line + 1;
+            const bodyText = srcLines.slice(bodyStart, bodyEnd).join('\n').trim();
+            crossFileRuleSnippets.push(
+              `<constraint id="${ruleId}" file="${srcFile}" line="${blkLine1}" applies-to="${targetNodeId}">\n${bodyText}\n</constraint>`,
+            );
+            recordCarriedRule({
+              id: ruleId,
+              kind: blk.type,
+              file: srcFile,
+              line: blkLine1,
+              reason: `applies-to ${targetNodeId}`,
+              target: targetNodeId,
+            });
+          }
+        }
+      }
+
+      // Collect structured carried-rule metadata (R10 AC25) from agent-visible blocks in this file
+      const visibleText = agentText(rawText);
+      for (const blk of documentBlocks(visibleText)) {
+        const isAcceptedDecision = blk.type === 'decision' && String(blk.attrs.status || '').toLowerCase() === 'accepted';
+        if (!BINDING_KINDS.has(blk.type) && !isAcceptedDecision) continue;
+        const id = typeof blk.attrs.id === 'string' && blk.attrs.id.trim() ? blk.attrs.id.trim() : blk.type;
+        const scope = typeof blk.attrs.scope === 'string' ? blk.attrs.scope.trim().toLowerCase() : '';
+        const appliesTo = typeof blk.attrs['applies-to'] === 'string' ? blk.attrs['applies-to'].trim() : '';
+        // Only record document-scoped or matched-section rules for this file (cross-file applies-to handled above)
+        const inHitSection = hits.some((h) => (blk.line + 1) >= h.startLine && (blk.line + 1) <= h.endLine);
+        if (appliesTo && !inHitSection) continue;
+        if (scope === 'document' || (!appliesTo && !scope && (blk.type === 'agent' || blk.type === 'danger' || blk.type === 'non-goals'))) {
+          recordCarriedRule({
+            id,
+            kind: blk.type,
+            file: relFile,
+            line: blk.line + 1,
+            reason: `document scope in ${relFile}`,
+          });
+        } else if (inHitSection) {
+          recordCarriedRule({
+            id,
+            kind: blk.type,
+            file: relFile,
+            line: blk.line + 1,
+            reason: appliesTo ? `applies-to ${appliesTo}` : `section scope in ${relFile}`,
+            ...(appliesTo ? { target: appliesTo } : {}),
+          });
+        }
+      }
+
+      const fullView = agentView(rawText, {
         ...(sectionQueries ? { sections: sectionQueries, exactSections: true } : {}),
         brief: options.brief,
         lineRefs: options.lineRefs ?? true,
         file: relFile,
-        ...(remaining !== undefined ? { maxTokens: remaining } : {}),
+        readDocument: docReader,
       });
 
-      const topScore = hits[0]!.relevanceScore.toFixed(4);
-      const edgeMeta = [...new Set(hits.flatMap((h) => h.traversedEdgeIds))];
-      const edgeSuffix = edgeMeta.length ? ` · edges=${edgeMeta.join(',')}` : '';
-      blocks.push(`=== ${relFile} (score ${topScore}, min-hop ${Math.min(...hits.map((h) => h.depth))}${edgeSuffix}) ===\n${view.text.trimEnd()}`);
-      usedTokens += view.tokens;
+      const crossRulesBlock = crossFileRuleSnippets.join('\n');
+      const combinedFullText = crossRulesBlock
+        ? `${crossRulesBlock}\n${fullView.text.trimEnd()}`
+        : fullView.text.trimEnd();
+      const combinedFullTokens = fullView.tokens + (crossRulesBlock ? estimateTokens(crossRulesBlock) : 0);
+
+      // Extract binding rules only (document-level + cross-file applies-to) for R4 Pass 1 budgeting
+      let rulesViewText = crossRulesBlock;
+      let rulesTokens = crossRulesBlock ? estimateTokens(crossRulesBlock) : 0;
+      if (totalBudget !== undefined) {
+        const rulesOnly = agentView(rawText, {
+          sections: ['__smd_rules_only_sentinel__'],
+          exactSections: true,
+          brief: true,
+          lineRefs: options.lineRefs ?? true,
+          file: relFile,
+          readDocument: docReader,
+        });
+        const cleanedLines = rulesOnly.text
+          .split('\n')
+          .filter((l) => !/__smd_rules_only_sentinel__/.test(l) && !/^\[missing section/i.test(l.trim()));
+        const cleaned = cleanedLines.join('\n').trim();
+        const hasBindingBlock = /<(?:agent-instructions|constraint|danger|non-goals|decision)\b/i.test(cleaned);
+        if (hasBindingBlock) {
+          rulesViewText = crossRulesBlock ? `${crossRulesBlock}\n${cleaned}` : cleaned;
+          rulesTokens = estimateTokens(rulesViewText);
+        }
+      }
+
+      plans.push({
+        relFile,
+        rawText,
+        hits,
+        sectionQueries,
+        rulesViewText,
+        rulesTokens,
+        fullViewText: combinedFullText,
+        fullTokens: combinedFullTokens,
+      });
     }
 
-    const text = blocks.length ? `${blocks.join('\n\n')}\n` : '';
-    return { sections, text, tokens: usedTokens, candidateEdgeIds };
+    if (totalBudget === undefined) {
+      for (const p of plans) {
+        const topScore = p.hits[0]!.relevanceScore.toFixed(4);
+        const edgeMeta = [...new Set(p.hits.flatMap((h) => h.traversedEdgeIds))];
+        const edgeSuffix = edgeMeta.length ? ` · edges=${edgeMeta.join(',')}` : '';
+        blocks.push(`=== ${p.relFile} (score ${topScore}, min-hop ${Math.min(...p.hits.map((h) => h.depth))}${edgeSuffix}) ===\n${p.fullViewText}`);
+        usedTokens += p.fullTokens;
+      }
+      const text = blocks.length ? `${blocks.join('\n\n')}\n` : '';
+      return { sections, text, tokens: usedTokens, candidateEdgeIds, carriedRules };
+    }
+
+    // R4 two-pass cross-file budgeting:
+    // Pass 1: Reserve all binding rules across every retrieved file first.
+    const totalRuleTokens = plans.reduce((acc, p) => acc + p.rulesTokens, 0);
+    let bodyBudgetRemaining = Math.max(0, totalBudget - totalRuleTokens);
+
+    // Pass 2: Spend remaining body budget in score order; if a file's body does not fit, keep its rules and emit receipts.
+    for (const p of plans) {
+      const topScore = p.hits[0]!.relevanceScore.toFixed(4);
+      const edgeMeta = [...new Set(p.hits.flatMap((h) => h.traversedEdgeIds))];
+      const edgeSuffix = edgeMeta.length ? ` · edges=${edgeMeta.join(',')}` : '';
+      const header = `=== ${p.relFile} (score ${topScore}, min-hop ${Math.min(...p.hits.map((h) => h.depth))}${edgeSuffix}) ===`;
+      const bodyCost = Math.max(0, p.fullTokens - p.rulesTokens);
+
+      if (bodyCost <= bodyBudgetRemaining) {
+        blocks.push(`${header}\n${p.fullViewText}`);
+        usedTokens += p.fullTokens;
+        bodyBudgetRemaining = Math.max(0, bodyBudgetRemaining - bodyCost);
+      } else {
+        const receipts = p.hits.map(
+          (h) => `[graph section omitted (budget): ${h.nodeId} L${h.startLine}-L${h.endLine} (score ${h.relevanceScore.toFixed(4)})]`,
+        );
+        if (p.rulesViewText) {
+          blocks.push(`${header}\n${p.rulesViewText}\n${receipts.join('\n')}`);
+          usedTokens += p.rulesTokens + estimateTokens(receipts.join('\n'));
+        } else {
+          blocks.push(receipts.join('\n'));
+          usedTokens += estimateTokens(receipts.join('\n'));
+        }
+      }
+    }
+
+    let text = blocks.length ? `${blocks.join('\n\n')}\n` : '';
+    const finalTokens = estimateTokens(text);
+    // AC6 / Q4: When binding rules alone exceed maxTokens, print all rules and end with the overflow line.
+    if (totalRuleTokens > totalBudget || (finalTokens > totalBudget && totalRuleTokens > 0)) {
+      let overflowTokens = finalTokens;
+      for (let pass = 0; pass < 4; pass++) {
+        const candidate = `${text}[budget: ≈${overflowTokens} of ${totalBudget} tokens, required content does not fit]\n`;
+        const counted = estimateTokens(candidate);
+        if (counted === overflowTokens) break;
+        overflowTokens = counted;
+      }
+      text = `${text}[budget: ≈${overflowTokens} of ${totalBudget} tokens, required content does not fit]\n`;
+      usedTokens = overflowTokens;
+    } else {
+      usedTokens = finalTokens;
+    }
+    return { sections, text, tokens: usedTokens, candidateEdgeIds, carriedRules };
   }
 
   /**
-   * Record explicit feedback signals AND reconcile against any `retrieval_evaluations` candidate edges logged for
-   * `sessionId`: candidate edges retrieved in `sessionId` that were not explicitly scored increment `ignore_streak`
-   * (triggering implicit `-0.05` decay once `ignore_streak >= ignoreDecayStreakThreshold`).
+   * Record explicit feedback signals AND reconcile against any unreconciled `retrieval_evaluations` candidate edges
+   * logged for `sessionId` (R2: each session's ignored candidates are counted at most once, and edges explicitly
+   * scored in the session are never counted as ignored).
    */
   recordSessionFeedbackSync(
     sessionId: string,
     edgeFeedbackList: readonly EdgeSignal[],
     now = Date.now(),
+    defaultSource: FeedbackSource = 'unknown',
   ): { explicit: FeedbackEventRecord[]; implicitDecay: FeedbackEventRecord[] } {
-    const explicit = this.recordFeedbackSync(sessionId, edgeFeedbackList, now);
     const conn = this.open();
+    const explicit = this.recordFeedbackSync(sessionId, edgeFeedbackList, now, defaultSource);
     const evalRows = conn
-      .prepare('SELECT results_json FROM retrieval_evaluations WHERE session_id = ?')
+      .prepare('SELECT eval_id, results_json FROM retrieval_evaluations WHERE session_id = ? AND reconciled = 0 AND revoked = 0')
       .all(sessionId);
     if (!evalRows.length) return { explicit, implicitDecay: [] };
 
-    const explicitIds = new Set(edgeFeedbackList.map((e) => e.edgeId));
+    // Exclude all edges explicitly scored in this session (across this and any earlier calls)
+    const scoredRows = conn
+      .prepare('SELECT DISTINCT edge_id FROM feedback_events WHERE session_id = ? AND revoked = 0')
+      .all(sessionId);
+    const explicitIds = new Set<string>([
+      ...scoredRows.map((r) => String(r.edge_id)),
+      ...edgeFeedbackList.map((e) => e.edgeId),
+    ]);
     const candidateSet = new Set<string>();
     for (const r of evalRows) {
       try {
@@ -1458,6 +2384,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         }
       } catch { /* ignore malformed historical telemetry */ }
     }
+
+    // Mark these evaluation rows reconciled so repeated feedback calls in the same session never recount them
+    conn.prepare('UPDATE retrieval_evaluations SET reconciled = 1 WHERE session_id = ? AND reconciled = 0').run(sessionId);
+
     if (!candidateSet.size) return { explicit, implicitDecay: [] };
 
     // Pass empty `citedEdgeIds` for the untouched candidate subset so each untouched edge increments `ignore_streak`

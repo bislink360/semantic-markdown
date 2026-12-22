@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { agentView, outline, parseSelector, SelectorError, type Diagnostic, type Selector } from './core';
-import { parseFeedbackSignal } from './core/adaptiveGraphModel';
+import { normalizeFeedbackSource, parseFeedbackSignal } from './core/adaptiveGraphModel';
 import { adaptiveFollowAppendix } from './cli/graphCommand';
 import { AdaptiveGraphEngine, isSqliteAvailable, resolveGraphDbPath } from './services/adaptiveGraphStore';
 import { loadRuleConfig, type LoadedConfig } from './config';
@@ -208,6 +208,7 @@ export function smdTools(box: Sandbox, options: SmdToolOptions = {}): McpTool[] 
         session: { type: 'string' },
         edge: { type: 'string', description: 'Edge ID(s), comma-separated.' },
         signal: { type: 'string', description: 'accepted|edited|rejected or [-1,1].' },
+        source: { type: 'string', description: 'validation|review|agent|unknown.' },
         force: { type: 'boolean' },
       }, ['action']),
       annotations: READ_ONLY,
@@ -410,12 +411,14 @@ function graphTool(box: Sandbox, args: Args): string {
       if (!rawEdge || !rawSig) throw new ToolError('"edge" and "signal" are required when action is "feedback".');
       const sig = parseFeedbackSignal(rawSig);
       if (sig === undefined) throw new ToolError(`Invalid signal "${rawSig}". Expected accepted, edited, rejected, or [-1, 1].`);
-      const edges = rawEdge.split(',').map((e) => e.trim()).filter(Boolean).map((edgeId) => ({ edgeId, signal: sig }));
+      const rawSource = text(args, 'source')?.trim();
+      const source = rawSource ? normalizeFeedbackSource(rawSource) : 'unknown';
+      const edges = rawEdge.split(',').map((e) => e.trim()).filter(Boolean).map((edgeId) => ({ edgeId, signal: sig, source }));
       const explicitSession = text(args, 'session')?.trim();
       const sid = explicitSession || `mcp-${Date.now()}`;
       const res = explicitSession
-        ? engine.recordSessionFeedbackSync(sid, edges)
-        : { explicit: engine.recordFeedbackSync(sid, edges), implicitDecay: [] };
+        ? engine.recordSessionFeedbackSync(sid, edges, Date.now(), source)
+        : { explicit: engine.recordFeedbackSync(sid, edges, Date.now(), source), implicitDecay: [] };
       if (!res.explicit.length) throw new ToolError(`No matching edge found for "${rawEdge}".`);
       return res.explicit.map((e) => `${e.edgeId}: ${e.previousWeight.toFixed(4)} -> ${e.newWeight.toFixed(4)}`).join('\n') + '\n';
     }

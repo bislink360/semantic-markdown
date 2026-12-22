@@ -19,10 +19,51 @@ export type AdaptiveEdgeType =
   | 'PARENT_OF'
   | 'CHILD_OF'
   | 'NEXT_SECTION'
+  | 'APPLIES_TO'
+  | 'DEPENDS_ON'
+  | 'INCLUDES'
+  | 'VERIFIES'
+  | 'SUPPORTS'
+  | 'CONTRADICTS'
+  | 'SUPERSEDES'
   | 'REFERENCES'
   | 'SHARES_CONCEPT'
   | 'SEMANTIC';
 
+export type ExplicitEdgeType =
+  | 'APPLIES_TO'
+  | 'DEPENDS_ON'
+  | 'INCLUDES'
+  | 'VERIFIES'
+  | 'SUPPORTS'
+  | 'CONTRADICTS'
+  | 'SUPERSEDES'
+  | 'REFERENCES';
+
+export const GOVERNANCE_EDGE_TYPES: ReadonlySet<AdaptiveEdgeType> = new Set<AdaptiveEdgeType>([
+  'APPLIES_TO',
+  'DEPENDS_ON',
+  'INCLUDES',
+]);
+
+export function isGovernanceEdge(edgeType: string): boolean {
+  return GOVERNANCE_EDGE_TYPES.has(edgeType as AdaptiveEdgeType);
+}
+
+export function mapDocumentGraphEdgeType(rawType: string): ExplicitEdgeType {
+  switch (rawType) {
+    case 'applies-to': return 'APPLIES_TO';
+    case 'depends-on': return 'DEPENDS_ON';
+    case 'include': return 'INCLUDES';
+    case 'verifies': return 'VERIFIES';
+    case 'supports': return 'SUPPORTS';
+    case 'contradicts': return 'CONTRADICTS';
+    case 'supersedes': return 'SUPERSEDES';
+    default: return 'REFERENCES';
+  }
+}
+
+export const GRAPH_SCHEMA_VERSION = 2;
 export const STRUCTURAL_BASE_WEIGHT = 0.85;
 export const DEFAULT_SEMANTIC_THRESHOLD = 0.65;
 export const DEFAULT_HOP_DECAY = 0.85;
@@ -30,8 +71,104 @@ export const WEIGHT_MIN = 0.05;
 export const WEIGHT_MAX = 1.0;
 export const DEFAULT_ALPHA = 0.15;
 export const DEFAULT_BETA = 0.20;
+export const DEFAULT_IGNORE_STREAK_THRESHOLD = 3;
 export const IMPLICIT_IGNORE_SIGNAL = -0.05;
 export const EMBEDDING_DIM = 128;
+
+export type AgentSignalPolicy = 'cap-at-base' | 'full' | 'block';
+
+export interface AdaptiveGraphConfig {
+  structuralBaseWeight: number;
+  semanticThreshold: number;
+  hopDecay: number;
+  weightMin: number;
+  weightMax: number;
+  alpha: number;
+  beta: number;
+  ignoreStreakThreshold: number;
+  implicitIgnoreSignal: number;
+  embeddingDim: number;
+  maxInferredEdgesPerNode: number;
+  conceptMinShared: number;
+  conceptMaxWeight: number;
+  agentSignalPolicy: AgentSignalPolicy;
+}
+
+export const DEFAULT_GRAPH_CONFIG: Readonly<AdaptiveGraphConfig> = Object.freeze({
+  structuralBaseWeight: STRUCTURAL_BASE_WEIGHT,
+  semanticThreshold: DEFAULT_SEMANTIC_THRESHOLD,
+  hopDecay: DEFAULT_HOP_DECAY,
+  weightMin: WEIGHT_MIN,
+  weightMax: WEIGHT_MAX,
+  alpha: DEFAULT_ALPHA,
+  beta: DEFAULT_BETA,
+  ignoreStreakThreshold: DEFAULT_IGNORE_STREAK_THRESHOLD,
+  implicitIgnoreSignal: IMPLICIT_IGNORE_SIGNAL,
+  embeddingDim: EMBEDDING_DIM,
+  maxInferredEdgesPerNode: 24,
+  conceptMinShared: 3,
+  conceptMaxWeight: 0.80,
+  agentSignalPolicy: 'cap-at-base',
+});
+
+/** Parameters that affect indexed nodes, embeddings, edges, or base weights and require `--force` rebuild on change. */
+export const INDEX_AFFECTING_CONFIG_KEYS: readonly (keyof AdaptiveGraphConfig)[] = [
+  'structuralBaseWeight',
+  'semanticThreshold',
+  'embeddingDim',
+  'maxInferredEdgesPerNode',
+  'conceptMinShared',
+  'conceptMaxWeight',
+];
+
+export function resolveGraphConfig(overrides: Partial<AdaptiveGraphConfig> = {}): AdaptiveGraphConfig {
+  const num = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+  const int = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+  const policy = overrides.agentSignalPolicy === 'cap-at-base' || overrides.agentSignalPolicy === 'full' || overrides.agentSignalPolicy === 'block'
+    ? overrides.agentSignalPolicy
+    : DEFAULT_GRAPH_CONFIG.agentSignalPolicy;
+
+  return {
+    structuralBaseWeight: num(overrides.structuralBaseWeight, DEFAULT_GRAPH_CONFIG.structuralBaseWeight, 0.05, 1.0),
+    semanticThreshold: num(overrides.semanticThreshold, DEFAULT_GRAPH_CONFIG.semanticThreshold, 0.05, 1.0),
+    hopDecay: num(overrides.hopDecay, DEFAULT_GRAPH_CONFIG.hopDecay, 0.05, 1.0),
+    weightMin: num(overrides.weightMin, DEFAULT_GRAPH_CONFIG.weightMin, 0.001, 0.99),
+    weightMax: num(overrides.weightMax, DEFAULT_GRAPH_CONFIG.weightMax, 0.1, 1.0),
+    alpha: num(overrides.alpha, DEFAULT_GRAPH_CONFIG.alpha, 0.001, 1.0),
+    beta: num(overrides.beta, DEFAULT_GRAPH_CONFIG.beta, 0.001, 1.0),
+    ignoreStreakThreshold: int(overrides.ignoreStreakThreshold, DEFAULT_GRAPH_CONFIG.ignoreStreakThreshold, 1, 100),
+    implicitIgnoreSignal: num(overrides.implicitIgnoreSignal, DEFAULT_GRAPH_CONFIG.implicitIgnoreSignal, -1.0, -0.001),
+    embeddingDim: int(overrides.embeddingDim, DEFAULT_GRAPH_CONFIG.embeddingDim, 16, 1024),
+    maxInferredEdgesPerNode: int(overrides.maxInferredEdgesPerNode, DEFAULT_GRAPH_CONFIG.maxInferredEdgesPerNode, 0, 10000),
+    conceptMinShared: int(overrides.conceptMinShared, DEFAULT_GRAPH_CONFIG.conceptMinShared, 1, 50),
+    conceptMaxWeight: num(overrides.conceptMaxWeight, DEFAULT_GRAPH_CONFIG.conceptMaxWeight, 0.1, 1.0),
+    agentSignalPolicy: policy,
+  };
+}
+
+export function diffIndexAffectingConfig(
+  stored: Partial<AdaptiveGraphConfig>,
+  current: AdaptiveGraphConfig,
+): Array<{ key: keyof AdaptiveGraphConfig; stored: unknown; current: unknown }> {
+  const diffs: Array<{ key: keyof AdaptiveGraphConfig; stored: unknown; current: unknown }> = [];
+  for (const key of INDEX_AFFECTING_CONFIG_KEYS) {
+    if (stored[key] !== undefined && stored[key] !== current[key]) {
+      diffs.push({ key, stored: stored[key], current: current[key] });
+    }
+  }
+  return diffs;
+}
+
+export interface CarriedRuleRecord {
+  id: string;
+  kind: string;
+  file: string;
+  line: number;
+  reason: string;
+  target?: string;
+}
 
 export interface AdaptiveNodeRecord {
   nodeId: string;
@@ -41,6 +178,7 @@ export interface AdaptiveNodeRecord {
   sectionSlug: string;
   contentHash: string;
   contentPreview: string;
+  bodyText?: string;
   embedding: Float32Array;
   concepts: string[];
   startLine: number;
@@ -57,8 +195,28 @@ export interface AdaptiveEdgeRecord {
   currentWeight: number;
   reinforcementCount: number;
   decayCount: number;
+  ignoreStreak?: number;
   lastTraversedAt: number | null;
   updatedAt: number;
+}
+
+export type FeedbackSource = 'validation' | 'review' | 'agent' | 'implicit' | 'unknown';
+
+export const VALID_FEEDBACK_SOURCES: ReadonlySet<FeedbackSource> = new Set<FeedbackSource>([
+  'validation',
+  'review',
+  'agent',
+  'implicit',
+  'unknown',
+]);
+
+export function normalizeFeedbackSource(raw?: string): FeedbackSource {
+  const k = (raw ?? '').trim().toLowerCase();
+  if (k === 'validation' || k === 'ci' || k === 'test' || k === 'tests') return 'validation';
+  if (k === 'review' || k === 'reviewer' || k === 'human' || k === 'user') return 'review';
+  if (k === 'agent') return 'agent';
+  if (k === 'implicit') return 'implicit';
+  return 'unknown';
 }
 
 export interface FeedbackEventRecord {
@@ -70,6 +228,8 @@ export interface FeedbackEventRecord {
   signal: number;
   previousWeight: number;
   newWeight: number;
+  source: FeedbackSource;
+  revoked?: boolean;
   createdAt: number;
 }
 
@@ -77,6 +237,7 @@ export interface ReferenceCandidate {
   sourceNodeId: string;
   targetFile: string;
   targetFragment: string;
+  edgeType?: ExplicitEdgeType;
 }
 
 export interface ParsedAdaptiveDocument {
@@ -87,6 +248,8 @@ export interface ParsedAdaptiveDocument {
   references: ReferenceCandidate[];
   /** Maps block `{#id}` or heading slug inside this document to its enclosing section `nodeId`. */
   anchorToNodeId: Map<string, string>;
+  /** Non-fatal warnings encountered while parsing (e.g., disambiguated duplicate heading ids). */
+  warnings: string[];
 }
 
 export interface DiffSummary {
@@ -96,6 +259,7 @@ export interface DiffSummary {
   upsertedEdges: number;
   prunedEdges: number;
   preservedWeightedEdges: number;
+  warnings?: string[];
 }
 
 export interface TraversalOptions {
@@ -126,6 +290,7 @@ export interface RankedSection {
 export interface EdgeSignal {
   edgeId: string;
   signal: number;
+  source?: FeedbackSource;
 }
 
 export interface WeightUpdateParams {
@@ -233,11 +398,16 @@ function fnv1a32(str: string): number {
  * Compute a pure, deterministic L2-normalized 128-D float32 semantic vector from heading + section body + tags.
  * Depends strictly on the section's own text so incremental single-file updates match full crawls (NFR-4).
  */
-export function computeSectionEmbedding(headingTitle: string, bodyText: string, extraTags: readonly string[] = []): Float32Array {
-  const vec = new Float32Array(EMBEDDING_DIM);
+export function computeSectionEmbedding(
+  headingTitle: string,
+  bodyText: string,
+  extraTags: readonly string[] = [],
+  dim = EMBEDDING_DIM,
+): Float32Array {
+  const vec = new Float32Array(dim);
   const addWeighted = (feature: string, weight: number) => {
     const h = fnv1a32(feature);
-    const idx = h % EMBEDDING_DIM;
+    const idx = h % dim;
     const sign = (h & 0x10000) !== 0 ? -1 : 1;
     vec[idx] = (vec[idx] ?? 0) + sign * weight;
   };
@@ -264,10 +434,10 @@ export function computeSectionEmbedding(headingTitle: string, bodyText: string, 
   }
 
   let normSq = 0;
-  for (let i = 0; i < EMBEDDING_DIM; i++) normSq += (vec[i] ?? 0) * (vec[i] ?? 0);
+  for (let i = 0; i < dim; i++) normSq += (vec[i] ?? 0) * (vec[i] ?? 0);
   if (normSq > 0) {
     const inv = 1 / Math.sqrt(normSq);
-    for (let i = 0; i < EMBEDDING_DIM; i++) vec[i] = (vec[i] ?? 0) * inv;
+    for (let i = 0; i < dim; i++) vec[i] = (vec[i] ?? 0) * inv;
   }
   return vec;
 }
@@ -354,15 +524,19 @@ export function parseAdaptiveDocument(
   rawFilePath: string,
   content: string,
   updatedAt = Date.now(),
+  options: { embeddingDim?: number; structuralBaseWeight?: number } = {},
 ): ParsedAdaptiveDocument {
+  const embeddingDim = options.embeddingDim ?? EMBEDDING_DIM;
+  const structuralWeight = options.structuralBaseWeight ?? STRUCTURAL_BASE_WEIGHT;
   const filePath = normalizePath(rawFilePath);
   const rawLf = content.replace(/\r\n/g, '\n');
-  const fileHash = sha256Hex(rawLf);
-  // Enforce Semantic Markdown's audience-isolation law: blank out `{agent=skip}` subtrees and `:::human` blocks
-  // line-for-line so people-only content never enters the agent retrieval graph while preserving exact 1-based line numbers.
+  // R9: Enforce audience-isolation non-interference: blank `{agent=skip}` subtrees and `:::human` blocks
+  // line-for-line BEFORE hashing so people-only edits with unchanged line count leave `file_hash` identical.
   const lfContent = agentText(rawLf);
+  const fileHash = sha256Hex(lfContent);
   const lines = lfContent.split('\n');
   const totalLines = Math.max(1, lines.length);
+  const warnings: string[] = [];
 
   const fmParsed = parseFrontMatter(lfContent);
   const fm = fmParsed.data;
@@ -391,7 +565,8 @@ export function parseAdaptiveDocument(
       sectionSlug: '',
       contentHash: sha256Hex(rootOwnBody),
       contentPreview: rootPreview,
-      embedding: computeSectionEmbedding(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags),
+      bodyText: rootOwnBody,
+      embedding: computeSectionEmbedding(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, embeddingDim),
       concepts: extractSectionConcepts(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, true),
       startLine: 1,
       endLine: totalLines,
@@ -401,19 +576,41 @@ export function parseAdaptiveDocument(
 
   const anchorToNodeId = new Map<string, string>();
   anchorToNodeId.set('', rootNodeId);
+  const usedNodeIds = new Set<string>([rootNodeId]);
+  const headingNodeIds: string[] = [];
+  const headingSlugs: string[] = [];
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i]!;
+    let slug = h.slug;
+    let candidateId = computeNodeId(filePath, slug, h.level);
+    if (usedNodeIds.has(candidateId)) {
+      let suffix = 2;
+      while (usedNodeIds.has(computeNodeId(filePath, `${slug}-${suffix}`, h.level))) suffix++;
+      const uniqueSlug = `${slug}-${suffix}`;
+      warnings.push(
+        `Duplicate heading id "${slug}" in ${filePath} (line ${h.line + 1}); indexed as "${uniqueSlug}".`,
+      );
+      slug = uniqueSlug;
+      candidateId = computeNodeId(filePath, slug, h.level);
+    }
+    usedNodeIds.add(candidateId);
+    headingNodeIds.push(candidateId);
+    headingSlugs.push(slug);
+  }
+
   const lineToSectionNodeId = (zeroLine: number): string => {
     let current = rootNodeId;
     for (let i = 0; i < headings.length; i++) {
       const h = headings[i]!;
       if (h.line > zeroLine) break;
-      current = computeNodeId(filePath, h.slug, h.level);
+      current = headingNodeIds[i]!;
     }
     return current;
   };
 
   const localEdges: AdaptiveEdgeRecord[] = [];
   const seenLocal = new Set<string>();
-  const addLocalEdge = (src: string, dst: string, type: AdaptiveEdgeType, weight = STRUCTURAL_BASE_WEIGHT) => {
+  const addLocalEdge = (src: string, dst: string, type: AdaptiveEdgeType, weight = structuralWeight) => {
     if (!src || !dst || src === dst) return;
     const key = `${src}\0${dst}\0${type}`;
     if (seenLocal.has(key)) return;
@@ -438,17 +635,19 @@ export function parseAdaptiveDocument(
     const ownLines = lines.slice(h.line + 1, nextAnyLine);
     const ownNormalized = normalizeSectionText(ownLines);
     const ownRawText = ownLines.join('\n');
-    const nodeId = computeNodeId(filePath, h.slug, h.level);
+    const nodeId = headingNodeIds[i]!;
+    const uniqueSlug = headingSlugs[i]!;
 
     nodes.push({
       nodeId,
       filePath,
       headingLevel: h.level,
       headingTitle: h.text,
-      sectionSlug: h.slug,
+      sectionSlug: uniqueSlug,
       contentHash: sha256Hex(`${h.level}:${h.text}\n${ownNormalized}`),
       contentPreview: makePreview(ownRawText) || h.text,
-      embedding: computeSectionEmbedding(h.text, ownRawText),
+      bodyText: ownNormalized,
+      embedding: computeSectionEmbedding(h.text, ownRawText, [], embeddingDim),
       concepts: extractSectionConcepts(h.text, ownRawText, docTags, false),
       startLine: h.line + 1,
       endLine: Math.max(h.line + 1, subtreeEndExclusive),
@@ -456,14 +655,15 @@ export function parseAdaptiveDocument(
     });
 
     if (!anchorToNodeId.has(h.slug)) anchorToNodeId.set(h.slug, nodeId);
+    if (!anchorToNodeId.has(uniqueSlug)) anchorToNodeId.set(uniqueSlug, nodeId);
 
     while (stack.length && stack[stack.length - 1]!.level >= h.level) stack.pop();
     const parentId = stack.length ? stack[stack.length - 1]!.nodeId : rootNodeId;
-    addLocalEdge(parentId, nodeId, 'PARENT_OF', STRUCTURAL_BASE_WEIGHT);
-    addLocalEdge(nodeId, parentId, 'CHILD_OF', STRUCTURAL_BASE_WEIGHT);
+    addLocalEdge(parentId, nodeId, 'PARENT_OF', structuralWeight);
+    addLocalEdge(nodeId, parentId, 'CHILD_OF', structuralWeight);
 
     const prevSibling = lastSiblingByParent.get(parentId);
-    if (prevSibling) addLocalEdge(prevSibling, nodeId, 'NEXT_SECTION', STRUCTURAL_BASE_WEIGHT);
+    if (prevSibling) addLocalEdge(prevSibling, nodeId, 'NEXT_SECTION', structuralWeight);
     lastSiblingByParent.set(parentId, nodeId);
 
     stack.push({ level: h.level, nodeId });
@@ -478,25 +678,26 @@ export function parseAdaptiveDocument(
     }
   }
 
-  // Extract explicit references via DocumentGraph + standard Markdown links (for .md files too)
+  // Extract typed explicit references via DocumentGraph + standard Markdown links (for .md files too)
   const references: ReferenceCandidate[] = [];
   const docGraph = new DocumentGraph([{ path: filePath, text: lfContent }]);
   for (const e of docGraph.edgesOf(filePath)) {
     const sourceNodeId = lineToSectionNodeId(e.line);
     const rawTarget = e.target.trim();
     if (!rawTarget || /^(?:https?|mailto|tel|data|javascript):/i.test(rawTarget)) continue;
+    const edgeType = mapDocumentGraphEdgeType(e.type);
 
     if (e.type === 'include') {
       // `other.smd § Section` or `other.smd`
       const parts = rawTarget.split('§').map((s) => s.trim());
       const targetPath = resolvePath(filePath, parts[0] ?? '');
       const frag = (parts[1] ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-      if (targetPath) references.push({ sourceNodeId, targetFile: targetPath, targetFragment: frag });
+      if (targetPath) references.push({ sourceNodeId, targetFile: targetPath, targetFragment: frag, edgeType });
       continue;
     }
 
     if (rawTarget.startsWith('#')) {
-      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget.slice(1) });
+      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget.slice(1), edgeType });
       continue;
     }
 
@@ -505,12 +706,12 @@ export function parseAdaptiveDocument(
       const relPart = rawTarget.slice(0, hashIdx);
       const fragPart = rawTarget.slice(hashIdx + 1);
       const targetFile = relPart ? resolvePath(filePath, relPart) : filePath;
-      references.push({ sourceNodeId, targetFile, targetFragment: fragPart });
+      references.push({ sourceNodeId, targetFile, targetFragment: fragPart, edgeType });
     } else if (rawTarget.endsWith('.smd') || rawTarget.endsWith('.md') || rawTarget.includes('/')) {
-      references.push({ sourceNodeId, targetFile: resolvePath(filePath, rawTarget), targetFragment: '' });
+      references.push({ sourceNodeId, targetFile: resolvePath(filePath, rawTarget), targetFragment: '', edgeType });
     } else {
-      // Same-document block ID (`verifies=FR-1.1`, `:ref[M1]`, etc.)
-      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget });
+      // Same-document block ID (`verifies=FR-1.1`, `applies-to=R1`, `:ref[M1]`, etc.)
+      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget, edgeType });
     }
   }
 
@@ -524,25 +725,27 @@ export function parseAdaptiveDocument(
       if (!href || /^(?:https?|mailto|tel|data|javascript):/i.test(href)) continue;
       const sourceNodeId = lineToSectionNodeId(lineIdx);
       if (href.startsWith('#')) {
-        references.push({ sourceNodeId, targetFile: filePath, targetFragment: href.slice(1) });
+        references.push({ sourceNodeId, targetFile: filePath, targetFragment: href.slice(1), edgeType: 'REFERENCES' });
       } else {
         const hashIdx = href.indexOf('#');
         const relFile = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
         const frag = hashIdx >= 0 ? href.slice(hashIdx + 1) : '';
         if (/\.(?:smd|md)$/i.test(relFile)) {
-          references.push({ sourceNodeId, targetFile: resolvePath(filePath, relFile), targetFragment: frag });
+          references.push({ sourceNodeId, targetFile: resolvePath(filePath, relFile), targetFragment: frag, edgeType: 'REFERENCES' });
         }
       }
     }
   }
 
-  return { filePath, fileHash, nodes, localEdges, references, anchorToNodeId };
+  return { filePath, fileHash, nodes, localEdges, references, anchorToNodeId, warnings };
 }
 
 /** Resolve explicit `REFERENCES` edges across a set of parsed documents (intra- and cross-document). */
+/** Resolve typed explicit edges across a set of parsed documents (intra- and cross-document). */
 export function resolveExplicitReferenceEdges(
   docs: readonly ParsedAdaptiveDocument[],
   updatedAt = Date.now(),
+  structuralBaseWeight = STRUCTURAL_BASE_WEIGHT,
 ): AdaptiveEdgeRecord[] {
   const docByPath = new Map<string, ParsedAdaptiveDocument>(docs.map((d) => [d.filePath, d]));
   const edges: AdaptiveEdgeRecord[] = [];
@@ -555,10 +758,11 @@ export function resolveExplicitReferenceEdges(
       const targetNodeId = targetDoc.anchorToNodeId.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : computeNodeId(targetDoc.filePath, '', 0));
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
-      const key = `${ref.sourceNodeId}\0${targetNodeId}\0REFERENCES`;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
+      const key = `${ref.sourceNodeId}\0${targetNodeId}\0${edgeType}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, 'REFERENCES', STRUCTURAL_BASE_WEIGHT, updatedAt));
+      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, edgeType, structuralBaseWeight, updatedAt));
     }
   }
   return edges;
@@ -567,6 +771,10 @@ export function resolveExplicitReferenceEdges(
 export interface CrossDocSemanticOptions {
   /** Minimum cosine similarity threshold theta (default 0.65). */
   similarityThreshold?: number;
+  /** Minimum shared non-tag concepts for SHARES_CONCEPT (default 3). */
+  conceptMinShared?: number;
+  /** Maximum base weight for inferred SHARES_CONCEPT / SEMANTIC edges (default 0.80, strictly below written links at 0.85). */
+  inferredMaxWeight?: number;
   /** Timestamp for created edges. */
   updatedAt?: number;
 }
@@ -582,10 +790,13 @@ export function computePairwiseCrossDocEdges(
 ): AdaptiveEdgeRecord[] {
   if (nodeA.filePath === nodeB.filePath) return [];
   const threshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+  const minShared = options.conceptMinShared ?? DEFAULT_GRAPH_CONFIG.conceptMinShared;
+  const maxInferred = options.inferredMaxWeight ?? DEFAULT_GRAPH_CONFIG.conceptMaxWeight;
   const updatedAt = options.updatedAt ?? Date.now();
   const out: AdaptiveEdgeRecord[] = [];
 
-  // 1. SHARES_CONCEPT: shared frontmatter tags (`tag:*`, >= 1) or shared code/term/head concepts (>= 2)
+  // 1. SHARES_CONCEPT: shared frontmatter tags (`tag:*`, >= 1) or shared code/term/head concepts (>= minShared)
+  // Capped at maxInferred (default 0.80) so inferred edges never outrank author-written links (0.85) at the same hop (R7).
   if (nodeA.concepts.length && nodeB.concepts.length) {
     const setB = new Set(nodeB.concepts);
     let sharedTags = 0;
@@ -596,23 +807,66 @@ export function computePairwiseCrossDocEdges(
       else sharedOther++;
     }
     const totalShared = sharedTags + sharedOther;
-    if (sharedTags >= 1 || sharedOther >= 2) {
-      const weight = roundWeight(Math.min(0.90, 0.68 + 0.05 * totalShared));
+    if (sharedTags >= 1 || sharedOther >= minShared) {
+      const weight = roundWeight(Math.min(maxInferred, 0.58 + 0.04 * totalShared));
       out.push(makeEdge(nodeA.nodeId, nodeB.nodeId, 'SHARES_CONCEPT', weight, updatedAt));
       out.push(makeEdge(nodeB.nodeId, nodeA.nodeId, 'SHARES_CONCEPT', weight, updatedAt));
     }
   }
 
-  // 2. SEMANTIC: cosine similarity over L2-normalized 128-D embeddings >= theta
-  // Compare content-bearing sections (or root nodes when a document has no headings)
+  // 2. SEMANTIC: cosine similarity over L2-normalized embeddings >= theta, capped at maxInferred (R7)
   const sim = cosineSimilarity(nodeA.embedding, nodeB.embedding);
   if (sim >= threshold) {
-    const weight = roundWeight(Math.min(WEIGHT_MAX, sim));
+    const weight = roundWeight(Math.min(maxInferred, sim));
     out.push(makeEdge(nodeA.nodeId, nodeB.nodeId, 'SEMANTIC', weight, updatedAt));
     out.push(makeEdge(nodeB.nodeId, nodeA.nodeId, 'SEMANTIC', weight, updatedAt));
   }
 
   return out;
+}
+
+export function isInferredEdge(edgeType: string): boolean {
+  return edgeType === 'SHARES_CONCEPT' || edgeType === 'SEMANTIC';
+}
+
+/**
+ * R8 / Q3: Deterministic per-node Top-M cap on outgoing inferred edges (`SHARES_CONCEPT`, `SEMANTIC`).
+ * Retains every non-inferred edge untouched and keeps at most `maxPerNode` outgoing inferred edges per
+ * `sourceId`, ordered by `(baseWeight DESC, edgeType ASC, targetId ASC)`.
+ */
+export function boundInferredEdgesPerSource(
+  edges: readonly AdaptiveEdgeRecord[],
+  maxPerNode: number,
+): AdaptiveEdgeRecord[] {
+  const kept: AdaptiveEdgeRecord[] = [];
+  const inferredBySource = new Map<string, AdaptiveEdgeRecord[]>();
+
+  for (const e of edges) {
+    if (!isInferredEdge(e.edgeType)) {
+      kept.push(e);
+      continue;
+    }
+    if (maxPerNode <= 0) continue;
+    let arr = inferredBySource.get(e.sourceId);
+    if (!arr) {
+      arr = [];
+      inferredBySource.set(e.sourceId, arr);
+    }
+    arr.push(e);
+  }
+
+  for (const arr of inferredBySource.values()) {
+    arr.sort(
+      (a, b) =>
+        b.baseWeight - a.baseWeight ||
+        a.edgeType.localeCompare(b.edgeType) ||
+        a.targetId.localeCompare(b.targetId),
+    );
+    const limit = Math.min(maxPerNode, arr.length);
+    for (let i = 0; i < limit; i++) kept.push(arr[i]!);
+  }
+
+  return kept;
 }
 
 /** Compute all cross-document `SHARES_CONCEPT` and `SEMANTIC` edges across a collection of nodes. */
@@ -670,6 +924,53 @@ const NAMED_FEEDBACK_SIGNALS: Readonly<Record<string, number>> = {
   reject: -1.0,
   negative: -1.0,
 };
+
+/**
+ * R3: Edit-aware learned weight preservation. Keeps 100% of the learned delta when both endpoint content hashes
+ * match (`retention = 1.0`), and scales the learned delta by the minimum endpoint cosine similarity when content
+ * changes, applied identically by incremental sync and `--force` rebuilds.
+ */
+export function computeEditAwarePreservedWeight(
+  oldBaseWeight: number,
+  oldCurrentWeight: number,
+  newBaseWeight: number,
+  retention: number,
+  params: WeightUpdateParams = {},
+): number {
+  const wMin = params.wMin ?? WEIGHT_MIN;
+  const wMax = params.wMax ?? WEIGHT_MAX;
+  const r = Math.max(0, Math.min(1, retention));
+  const delta = oldCurrentWeight - oldBaseWeight;
+  return roundWeight(Math.max(wMin, Math.min(wMax, newBaseWeight + r * delta)));
+}
+
+/**
+ * R6 / Q1: Compute next edge weight honoring `agentSignalPolicy`.
+ * Under default `'cap-at-base'`, a positive signal from an `'agent'` source never raises an edge
+ * above its `baseWeight` until a `'validation'` or `'review'` signal has been recorded for that edge.
+ */
+export function computePolicyEdgeWeight(
+  currentWeight: number,
+  baseWeight: number,
+  rawSignal: number,
+  source: FeedbackSource,
+  hasTrustedSignal: boolean,
+  policy: AgentSignalPolicy = 'cap-at-base',
+  params: WeightUpdateParams = {},
+): { nextWeight: number; applied: boolean } {
+  const r = Math.max(-1.0, Math.min(1.0, rawSignal));
+  if (r === 0) return { nextWeight: roundWeight(currentWeight), applied: false };
+  if (source === 'agent' && r > 0 && !hasTrustedSignal) {
+    if (policy === 'block') return { nextWeight: roundWeight(currentWeight), applied: false };
+    if (policy === 'cap-at-base') {
+      const candidate = computeUpdatedEdgeWeight(currentWeight, r, params);
+      const capped = roundWeight(Math.min(baseWeight, candidate));
+      return { nextWeight: capped, applied: capped !== roundWeight(currentWeight) };
+    }
+  }
+  const next = computeUpdatedEdgeWeight(currentWeight, r, params);
+  return { nextWeight: next, applied: true };
+}
 
 /** Parse a named outcome (`accepted`, `edited`, `rejected`, `ignored`) or a non-zero number in `[-1.0, +1.0]`. */
 export function parseFeedbackSignal(raw: string): number | undefined {

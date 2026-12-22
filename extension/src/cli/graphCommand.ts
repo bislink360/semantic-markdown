@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Args } from '../cliOptions';
-import { parseFeedbackSignal } from '../core/adaptiveGraphModel';
+import { normalizeFeedbackSource, parseFeedbackSignal, type FeedbackSource } from '../core/adaptiveGraphModel';
 import { normalizePath } from '../core/paths';
 import {
   AdaptiveGraphEngine,
@@ -17,10 +17,16 @@ export const GRAPH_HELP = `Adaptive Semantic Graph (SQLite WAL knowledge graph i
       Incremental hash-based sync, or zero-downtime shadow-table atomic rebuild (--force).
   smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--bidirectional] [--context] [--max-tokens 2000] [--brief] [--session <id>] [--json]
       Retrieve top-K ranked sections via Recursive CTE weighted traversal (--context projects rule-carrying agent views).
-  smd graph feedback --edge <id[,id...]> --signal <accepted|edited|rejected|+1|-1> [--session <id>] [--json]
-      Record bounded reinforcement/decay feedback (and increment ignore_streak on untouched session candidates).
+  smd graph feedback --edge <id[,id...]> --signal <accepted|edited|rejected|+1|-1> [--source validation|review|agent|unknown] [--session <id>] [--json]
+      Record feedback with provenance (default agent-source policy: positive agent signals do not raise an edge above base_weight until a validation or review signal arrives).
+  smd graph replay [--dir <root>] [--json]
+      Recompute all edge weights deterministically from base_weight and non-revoked feedback_events.
+  smd graph revert --session <id> [--dir <root>] [--json]
+      Revoke a session's feedback and ignore-streak effects and replay remaining valid sessions.
   smd graph inspect <file_path> [--top-k 15] [--json]
       Output intra-document heading hierarchy and top cross-document weighted links.
+  smd graph info [--dir <root>] [--json]
+      Print the stored smd version, schema version, graph parameters, and table counts in graph.db.
 `;
 
 export interface GraphCommandIo {
@@ -72,6 +78,7 @@ export function runGraphInit(args: Args, io: GraphCommandIo = defaultIo): number
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
     const summary = engine.reindexWorkspace({ force: true, resetWeights: false });
+    for (const w of summary.warnings ?? []) io.err(`[smd graph] warning: ${w}\n`);
     if (args.flags.has('--json')) {
       io.out(JSON.stringify(summary, null, 2) + '\n');
     } else {
@@ -98,6 +105,7 @@ export function runGraphIndex(args: Args, io: GraphCommandIo = defaultIo): numbe
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
     const summary = engine.reindexWorkspace({ force, resetWeights });
+    for (const w of summary.warnings ?? []) io.err(`[smd graph] warning: ${w}\n`);
     if (args.flags.has('--json')) {
       io.out(JSON.stringify(summary, null, 2) + '\n');
     } else {
@@ -211,12 +219,14 @@ export function runGraphFeedback(args: Args, io: GraphCommandIo = defaultIo): nu
 
   const explicitSession = args.values.get('--session')?.[0]?.trim();
   const sessionId = explicitSession || `cli-${Date.now()}`;
+  const rawSource = args.values.get('--source')?.[0]?.trim();
+  const source: FeedbackSource = rawSource ? normalizeFeedbackSource(rawSource) : 'unknown';
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
-    const signals = rawEdges.map((edgeId) => ({ edgeId, signal }));
+    const signals = rawEdges.map((edgeId) => ({ edgeId, signal, source }));
     const outcome = explicitSession
-      ? engine.recordSessionFeedbackSync(sessionId, signals)
-      : { explicit: engine.recordFeedbackSync(sessionId, signals), implicitDecay: [] };
+      ? engine.recordSessionFeedbackSync(sessionId, signals, Date.now(), source)
+      : { explicit: engine.recordFeedbackSync(sessionId, signals, Date.now(), source), implicitDecay: [] };
 
     if (!outcome.explicit.length) {
       io.err(`Edge "${rawEdges.join(',')}" not found in ${resolved.dbPath}.`);
@@ -359,6 +369,71 @@ export function adaptiveFollowAppendix(
   }
 }
 
+export function runGraphInfo(args: Args, io: GraphCommandIo = defaultIo): number {
+  const startDir = args.values.get('--dir')?.[0] ?? args.positional[0] ?? process.cwd();
+  const resolved = resolveWorkspaceOrFail(startDir, false);
+  if (typeof resolved === 'string') { io.err(resolved); return 1; }
+  const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
+  try {
+    const info = engine.getGraphInfo();
+    if (args.flags.has('--json')) {
+      io.out(JSON.stringify(info, null, 2) + '\n');
+    } else {
+      io.out(`Graph DB: ${info.dbPath}\n`);
+      io.out(`smd version: ${info.smdVersion} · schema version: ${info.schemaVersion}\n`);
+      io.out(`Counts: ${info.counts.files} files, ${info.counts.nodes} nodes, ${info.counts.edges} edges, ${info.counts.feedbackEvents} feedback events\n`);
+      io.out(`Parameters: ${JSON.stringify(info.config)}\n`);
+    }
+    return 0;
+  } catch (e) {
+    io.err((e as Error).message);
+    return 1;
+  } finally {
+    engine.close();
+  }
+}
+
+export function runGraphReplay(args: Args, io: GraphCommandIo = defaultIo): number {
+  const startDir = args.values.get('--dir')?.[0] ?? args.positional[0] ?? process.cwd();
+  const resolved = resolveWorkspaceOrFail(startDir, false);
+  if (typeof resolved === 'string') { io.err(resolved); return 1; }
+  const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
+  try {
+    const res = engine.replayFeedbackSync();
+    if (args.flags.has('--json')) io.out(JSON.stringify(res, null, 2) + '\n');
+    else io.out(`Replayed ${res.replayedEvents} feedback event(s) across ${res.updatedEdges} edge(s).\n`);
+    return 0;
+  } catch (e) {
+    io.err((e as Error).message);
+    return 1;
+  } finally {
+    engine.close();
+  }
+}
+
+export function runGraphRevert(args: Args, io: GraphCommandIo = defaultIo): number {
+  const sessionId = args.values.get('--session')?.[0]?.trim() || args.positional[0]?.trim();
+  if (!sessionId) {
+    io.err('Usage: smd graph revert --session <id> [--dir <root>] [--json]');
+    return 1;
+  }
+  const startDir = args.values.get('--dir')?.[0] ?? process.cwd();
+  const resolved = resolveWorkspaceOrFail(startDir, false);
+  if (typeof resolved === 'string') { io.err(resolved); return 1; }
+  const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
+  try {
+    const res = engine.revertSessionFeedbackSync(sessionId);
+    if (args.flags.has('--json')) io.out(JSON.stringify({ sessionId, ...res }, null, 2) + '\n');
+    else io.out(`Reverted session "${sessionId}": revoked ${res.revokedEvents} event(s), replayed ${res.replayedEvents} event(s) across ${res.updatedEdges} edge(s).\n`);
+    return 0;
+  } catch (e) {
+    io.err((e as Error).message);
+    return 1;
+  } finally {
+    engine.close();
+  }
+}
+
 export function runGraphSubcommand(args: Args, io: GraphCommandIo = defaultIo): number {
   const [sub, ...rest] = args.positional;
   const subArgs: Args = { ...args, positional: rest };
@@ -371,14 +446,20 @@ export function runGraphSubcommand(args: Args, io: GraphCommandIo = defaultIo): 
       return runGraphQuery(rest[0], subArgs, io);
     case 'feedback':
       return runGraphFeedback(subArgs, io);
+    case 'replay':
+      return runGraphReplay(subArgs, io);
+    case 'revert':
+      return runGraphRevert(subArgs, io);
     case 'inspect':
       return runGraphInspect(rest[0], subArgs, io);
+    case 'info':
+      return runGraphInfo(subArgs, io);
     case undefined:
     case 'help':
       io.out(GRAPH_HELP);
       return 0;
     default:
-      io.err(`Unknown graph subcommand "${sub}". Expected: init, index, query, feedback, inspect.\n\n${GRAPH_HELP}`);
+      io.err(`Unknown graph subcommand "${sub}". Expected: init, index, query, feedback, replay, revert, inspect, info.\n\n${GRAPH_HELP}`);
       return 1;
   }
 }
