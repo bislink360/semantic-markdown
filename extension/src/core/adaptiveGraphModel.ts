@@ -199,6 +199,25 @@ export interface AdaptiveEdgeRecord {
   updatedAt: number;
 }
 
+export type FeedbackSource = 'validation' | 'review' | 'agent' | 'implicit' | 'unknown';
+
+export const VALID_FEEDBACK_SOURCES: ReadonlySet<FeedbackSource> = new Set<FeedbackSource>([
+  'validation',
+  'review',
+  'agent',
+  'implicit',
+  'unknown',
+]);
+
+export function normalizeFeedbackSource(raw?: string): FeedbackSource {
+  const k = (raw ?? '').trim().toLowerCase();
+  if (k === 'validation' || k === 'ci' || k === 'test' || k === 'tests') return 'validation';
+  if (k === 'review' || k === 'reviewer' || k === 'human' || k === 'user') return 'review';
+  if (k === 'agent') return 'agent';
+  if (k === 'implicit') return 'implicit';
+  return 'unknown';
+}
+
 export interface FeedbackEventRecord {
   eventId?: number;
   sessionId: string;
@@ -208,6 +227,8 @@ export interface FeedbackEventRecord {
   signal: number;
   previousWeight: number;
   newWeight: number;
+  source: FeedbackSource;
+  revoked?: boolean;
   createdAt: number;
 }
 
@@ -268,6 +289,7 @@ export interface RankedSection {
 export interface EdgeSignal {
   edgeId: string;
   signal: number;
+  source?: FeedbackSource;
 }
 
 export interface WeightUpdateParams {
@@ -867,6 +889,34 @@ export function computeEditAwarePreservedWeight(
   const r = Math.max(0, Math.min(1, retention));
   const delta = oldCurrentWeight - oldBaseWeight;
   return roundWeight(Math.max(wMin, Math.min(wMax, newBaseWeight + r * delta)));
+}
+
+/**
+ * R6 / Q1: Compute next edge weight honoring `agentSignalPolicy`.
+ * Under default `'cap-at-base'`, a positive signal from an `'agent'` source never raises an edge
+ * above its `baseWeight` until a `'validation'` or `'review'` signal has been recorded for that edge.
+ */
+export function computePolicyEdgeWeight(
+  currentWeight: number,
+  baseWeight: number,
+  rawSignal: number,
+  source: FeedbackSource,
+  hasTrustedSignal: boolean,
+  policy: AgentSignalPolicy = 'cap-at-base',
+  params: WeightUpdateParams = {},
+): { nextWeight: number; applied: boolean } {
+  const r = Math.max(-1.0, Math.min(1.0, rawSignal));
+  if (r === 0) return { nextWeight: roundWeight(currentWeight), applied: false };
+  if (source === 'agent' && r > 0 && !hasTrustedSignal) {
+    if (policy === 'block') return { nextWeight: roundWeight(currentWeight), applied: false };
+    if (policy === 'cap-at-base') {
+      const candidate = computeUpdatedEdgeWeight(currentWeight, r, params);
+      const capped = roundWeight(Math.min(baseWeight, candidate));
+      return { nextWeight: capped, applied: capped !== roundWeight(currentWeight) };
+    }
+  }
+  const next = computeUpdatedEdgeWeight(currentWeight, r, params);
+  return { nextWeight: next, applied: true };
 }
 
 /** Parse a named outcome (`accepted`, `edited`, `rejected`, `ignored`) or a non-zero number in `[-1.0, +1.0]`. */

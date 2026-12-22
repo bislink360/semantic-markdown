@@ -5,13 +5,14 @@ import {
   computeEditAwarePreservedWeight,
   computeEdgeId,
   computePairwiseCrossDocEdges,
+  computePolicyEdgeWeight,
   computeSectionEmbedding,
-  computeUpdatedEdgeWeight,
   cosineSimilarity,
   DEFAULT_GRAPH_CONFIG,
   deserializeEmbedding,
   diffIndexAffectingConfig,
   GRAPH_SCHEMA_VERSION,
+  normalizeFeedbackSource,
   parseAdaptiveDocument,
   resolveExplicitReferenceEdges,
   resolveGraphConfig,
@@ -26,6 +27,7 @@ import {
   type EdgeSignal,
   type ExplicitEdgeType,
   type FeedbackEventRecord,
+  type FeedbackSource,
   type ParsedAdaptiveDocument,
   type RankedSection,
   type ReferenceCandidate,
@@ -295,10 +297,13 @@ CREATE TABLE IF NOT EXISTS feedback_events (
     signal          REAL NOT NULL,
     previous_weight REAL NOT NULL,
     new_weight      REAL NOT NULL,
+    source          TEXT NOT NULL DEFAULT 'unknown',
+    revoked         INTEGER NOT NULL DEFAULT 0,
     created_at      INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_events_edge ON feedback_events(edge_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_feedback_events_session ON feedback_events(session_id, revoked);
 
 CREATE TABLE IF NOT EXISTS graph_meta (
     key   TEXT PRIMARY KEY,
@@ -314,6 +319,7 @@ CREATE TABLE IF NOT EXISTS retrieval_evaluations (
     latency_ms   REAL NOT NULL,
     results_json TEXT NOT NULL,
     reconciled   INTEGER NOT NULL DEFAULT 0,
+    revoked      INTEGER NOT NULL DEFAULT 0,
     created_at   INTEGER NOT NULL
 );
 `;
@@ -475,9 +481,20 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     conn.exec(schemaTablesSql(''));
     conn.exec(LIVE_INDEXES_SQL);
     conn.exec(AUDIT_TABLES_SQL);
+    const fbCols = new Set(conn.prepare('PRAGMA table_info(feedback_events)').all().map((r) => String(r.name)));
+    if (!fbCols.has('source')) {
+      conn.exec("ALTER TABLE feedback_events ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown';");
+    }
+    if (!fbCols.has('revoked')) {
+      conn.exec('ALTER TABLE feedback_events ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;');
+    }
+    conn.exec('CREATE INDEX IF NOT EXISTS idx_feedback_events_session ON feedback_events(session_id, revoked);');
     const evalCols = new Set(conn.prepare('PRAGMA table_info(retrieval_evaluations)').all().map((r) => String(r.name)));
     if (!evalCols.has('reconciled')) {
       conn.exec('ALTER TABLE retrieval_evaluations ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0;');
+    }
+    if (!evalCols.has('revoked')) {
+      conn.exec('ALTER TABLE retrieval_evaluations ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;');
     }
     this.db = conn;
     return conn;
@@ -1453,19 +1470,29 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     this.recordFeedbackSync(sessionId, edgeFeedbackList);
   }
 
-  recordFeedbackSync(sessionId: string, edgeFeedbackList: readonly EdgeSignal[], now = Date.now()): FeedbackEventRecord[] {
+  recordFeedbackSync(
+    sessionId: string,
+    edgeFeedbackList: readonly EdgeSignal[],
+    now = Date.now(),
+    defaultSource: FeedbackSource = 'unknown',
+  ): FeedbackEventRecord[] {
     if (!edgeFeedbackList.length) return [];
     const conn = this.open();
-    const selEdge = conn.prepare('SELECT edge_id, source_id, target_id, current_weight FROM edges WHERE edge_id = ?');
+    this.assertConfigCompatible();
+    const selEdge = conn.prepare('SELECT edge_id, source_id, target_id, base_weight, current_weight FROM edges WHERE edge_id = ?');
+    const hasTrustedStmt = conn.prepare(
+      "SELECT 1 AS ok FROM feedback_events WHERE edge_id = ? AND revoked = 0 AND source IN ('validation', 'review') LIMIT 1",
+    );
     const updPos = conn.prepare(
       'UPDATE edges SET current_weight = ?, reinforcement_count = reinforcement_count + 1, ignore_streak = 0, updated_at = ? WHERE edge_id = ?',
     );
     const updNeg = conn.prepare(
       'UPDATE edges SET current_weight = ?, decay_count = decay_count + 1, ignore_streak = 0, updated_at = ? WHERE edge_id = ?',
     );
+    const resetStreak = conn.prepare('UPDATE edges SET ignore_streak = 0, updated_at = ? WHERE edge_id = ?');
     const insEvent = conn.prepare(
-      `INSERT INTO feedback_events (session_id, edge_id, source_id, target_id, signal, previous_weight, new_weight, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO feedback_events (session_id, edge_id, source_id, target_id, signal, previous_weight, new_weight, source, revoked, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     );
 
     const recorded: FeedbackEventRecord[] = [];
@@ -1475,11 +1502,26 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const row = selEdge.get(item.edgeId);
         if (!row) continue;
         const prevW = Number(row.current_weight);
+        const baseW = Number(row.base_weight);
         const signal = Math.max(-1.0, Math.min(1.0, item.signal));
         if (signal === 0) continue;
-        const nextW = computeUpdatedEdgeWeight(prevW, signal, this.weightParams);
-        if (signal > 0) updPos.run(nextW, now, item.edgeId);
-        else updNeg.run(nextW, now, item.edgeId);
+        const source = item.source ? normalizeFeedbackSource(item.source) : defaultSource;
+        const hasTrusted = source === 'validation' || source === 'review' || Boolean(hasTrustedStmt.get(item.edgeId));
+        const { nextWeight: nextW, applied } = computePolicyEdgeWeight(
+          prevW,
+          baseW,
+          signal,
+          source,
+          hasTrusted,
+          this.config.agentSignalPolicy,
+          this.weightParams,
+        );
+        if (applied) {
+          if (signal > 0) updPos.run(nextW, now, item.edgeId);
+          else updNeg.run(nextW, now, item.edgeId);
+        } else {
+          resetStreak.run(now, item.edgeId);
+        }
 
         const res = insEvent.run(
           sessionId,
@@ -1489,6 +1531,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           signal,
           prevW,
           nextW,
+          source,
           now,
         );
         recorded.push({
@@ -1500,6 +1543,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           signal,
           previousWeight: prevW,
           newWeight: nextW,
+          source,
+          revoked: false,
           createdAt: now,
         });
       }
@@ -1509,6 +1554,144 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       throw err;
     }
     return recorded;
+  }
+
+  /**
+   * R6 (AC13): Deterministically recompute every edge's `current_weight`, `reinforcement_count`, `decay_count`,
+   * and `ignore_streak` from `base_weight`, non-revoked `feedback_events`, and reconciled `retrieval_evaluations`.
+   */
+  replayFeedbackSync(): { replayedEvents: number; updatedEdges: number } {
+    const conn = this.open();
+    const edgeRows = conn.prepare('SELECT edge_id, base_weight FROM edges').all();
+    const state = new Map<string, { base: number; weight: number; rc: number; dc: number; streak: number; trusted: boolean }>();
+    for (const r of edgeRows) {
+      const b = Number(r.base_weight);
+      state.set(String(r.edge_id), { base: b, weight: b, rc: 0, dc: 0, streak: 0, trusted: false });
+    }
+
+    const fbRows = conn.prepare(
+      `SELECT event_id, session_id, edge_id, signal, source, created_at
+       FROM feedback_events
+       WHERE revoked = 0
+       ORDER BY event_id ASC`,
+    ).all();
+
+    // Track explicit session edge sets and replay chronological feedback_events + session ignore streaks
+    const evalRows = conn.prepare(
+      `SELECT eval_id, session_id, results_json, created_at
+       FROM retrieval_evaluations
+       WHERE revoked = 0 AND reconciled = 1
+       ORDER BY eval_id ASC`,
+    ).all();
+
+    // Build per-session explicit edge sets (non-implicit)
+    const explicitBySession = new Map<string, Set<string>>();
+    for (const ev of fbRows) {
+      if (String(ev.source) === 'implicit') continue;
+      const sid = String(ev.session_id);
+      let s = explicitBySession.get(sid);
+      if (!s) {
+        s = new Set<string>();
+        explicitBySession.set(sid, s);
+      }
+      s.add(String(ev.edge_id));
+    }
+
+    let replayedEvents = 0;
+    const processedEvalSessions = new Set<string>();
+    const applyEvalSessionStreak = (sid: string) => {
+      if (processedEvalSessions.has(sid)) return;
+      processedEvalSessions.add(sid);
+      const sessEvals = evalRows.filter((er) => String(er.session_id) === sid);
+      if (!sessEvals.length) return;
+      const expl = explicitBySession.get(sid) ?? new Set<string>();
+      const untouched = new Set<string>();
+      for (const er of sessEvals) {
+        try {
+          const parsed = JSON.parse(String(er.results_json || '[]')) as Array<{ edges?: string[] }>;
+          for (const item of parsed) {
+            for (const eid of item.edges ?? []) {
+              if (eid && !expl.has(eid)) untouched.add(eid);
+            }
+          }
+        } catch { /* ignore */ }
+      }
+      for (const eid of untouched) {
+        const st = state.get(eid);
+        if (!st) continue;
+        const nextStreak = st.streak + 1;
+        if (nextStreak >= this.ignoreDecayStreakThreshold) {
+          st.streak = 0;
+        } else {
+          st.streak = nextStreak;
+        }
+      }
+    };
+
+    for (const ev of fbRows) {
+      const eid = String(ev.edge_id);
+      const sid = String(ev.session_id);
+      const st = state.get(eid);
+      if (!st) continue;
+      const source = normalizeFeedbackSource(String(ev.source || 'unknown'));
+      const signal = Number(ev.signal);
+      if (source === 'validation' || source === 'review') st.trusted = true;
+      const { nextWeight, applied } = computePolicyEdgeWeight(
+        st.weight,
+        st.base,
+        signal,
+        source,
+        st.trusted,
+        this.config.agentSignalPolicy,
+        this.weightParams,
+      );
+      if (applied) {
+        st.weight = nextWeight;
+        if (signal > 0) st.rc++;
+        else st.dc++;
+      }
+      st.streak = 0;
+      replayedEvents++;
+      if (source !== 'implicit') applyEvalSessionStreak(sid);
+    }
+
+    // Apply any remaining reconciled eval sessions whose untouched edges didn't trigger implicit decay yet
+    for (const er of evalRows) applyEvalSessionStreak(String(er.session_id));
+
+    const upd = conn.prepare(
+      'UPDATE edges SET current_weight = ?, reinforcement_count = ?, decay_count = ?, ignore_streak = ? WHERE edge_id = ?',
+    );
+    let updatedEdges = 0;
+    conn.exec('BEGIN IMMEDIATE TRANSACTION;');
+    try {
+      for (const [edgeId, st] of state) {
+        upd.run(st.weight, st.rc, st.dc, st.streak, edgeId);
+        updatedEdges++;
+      }
+      conn.exec('COMMIT;');
+    } catch (err) {
+      conn.exec('ROLLBACK;');
+      throw err;
+    }
+    return { replayedEvents, updatedEdges };
+  }
+
+  /**
+   * R6 (AC14): Revert a session's feedback & ignore-streak effects and replay remaining sessions.
+   */
+  revertSessionFeedbackSync(sessionId: string): {
+    revokedEvents: number;
+    replayedEvents: number;
+    updatedEdges: number;
+  } {
+    const conn = this.open();
+    const res = conn.prepare('UPDATE feedback_events SET revoked = 1 WHERE session_id = ? AND revoked = 0').run(sessionId);
+    conn.prepare('UPDATE retrieval_evaluations SET revoked = 1 WHERE session_id = ? AND revoked = 0').run(sessionId);
+    const replayed = this.replayFeedbackSync();
+    return {
+      revokedEvents: Number(res.changes),
+      ...replayed,
+    };
   }
 
   /**
@@ -1555,8 +1738,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
 
     return [
-      ...this.recordFeedbackSync(sessionId, positiveSignals, now),
-      ...this.recordFeedbackSync(sessionId, implicitDecaySignals, now),
+      ...this.recordFeedbackSync(sessionId, positiveSignals, now, 'validation'),
+      ...this.recordFeedbackSync(sessionId, implicitDecaySignals, now, 'implicit'),
     ];
   }
 
@@ -1894,17 +2077,18 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     sessionId: string,
     edgeFeedbackList: readonly EdgeSignal[],
     now = Date.now(),
+    defaultSource: FeedbackSource = 'unknown',
   ): { explicit: FeedbackEventRecord[]; implicitDecay: FeedbackEventRecord[] } {
     const conn = this.open();
-    const explicit = this.recordFeedbackSync(sessionId, edgeFeedbackList, now);
+    const explicit = this.recordFeedbackSync(sessionId, edgeFeedbackList, now, defaultSource);
     const evalRows = conn
-      .prepare('SELECT eval_id, results_json FROM retrieval_evaluations WHERE session_id = ? AND reconciled = 0')
+      .prepare('SELECT eval_id, results_json FROM retrieval_evaluations WHERE session_id = ? AND reconciled = 0 AND revoked = 0')
       .all(sessionId);
     if (!evalRows.length) return { explicit, implicitDecay: [] };
 
     // Exclude all edges explicitly scored in this session (across this and any earlier calls)
     const scoredRows = conn
-      .prepare('SELECT DISTINCT edge_id FROM feedback_events WHERE session_id = ?')
+      .prepare('SELECT DISTINCT edge_id FROM feedback_events WHERE session_id = ? AND revoked = 0')
       .all(sessionId);
     const explicitIds = new Set<string>([
       ...scoredRows.map((r) => String(r.edge_id)),
