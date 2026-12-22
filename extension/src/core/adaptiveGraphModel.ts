@@ -19,9 +19,49 @@ export type AdaptiveEdgeType =
   | 'PARENT_OF'
   | 'CHILD_OF'
   | 'NEXT_SECTION'
+  | 'APPLIES_TO'
+  | 'DEPENDS_ON'
+  | 'INCLUDES'
+  | 'VERIFIES'
+  | 'SUPPORTS'
+  | 'CONTRADICTS'
+  | 'SUPERSEDES'
   | 'REFERENCES'
   | 'SHARES_CONCEPT'
   | 'SEMANTIC';
+
+export type ExplicitEdgeType =
+  | 'APPLIES_TO'
+  | 'DEPENDS_ON'
+  | 'INCLUDES'
+  | 'VERIFIES'
+  | 'SUPPORTS'
+  | 'CONTRADICTS'
+  | 'SUPERSEDES'
+  | 'REFERENCES';
+
+export const GOVERNANCE_EDGE_TYPES: ReadonlySet<AdaptiveEdgeType> = new Set<AdaptiveEdgeType>([
+  'APPLIES_TO',
+  'DEPENDS_ON',
+  'INCLUDES',
+]);
+
+export function isGovernanceEdge(edgeType: string): boolean {
+  return GOVERNANCE_EDGE_TYPES.has(edgeType as AdaptiveEdgeType);
+}
+
+export function mapDocumentGraphEdgeType(rawType: string): ExplicitEdgeType {
+  switch (rawType) {
+    case 'applies-to': return 'APPLIES_TO';
+    case 'depends-on': return 'DEPENDS_ON';
+    case 'include': return 'INCLUDES';
+    case 'verifies': return 'VERIFIES';
+    case 'supports': return 'SUPPORTS';
+    case 'contradicts': return 'CONTRADICTS';
+    case 'supersedes': return 'SUPERSEDES';
+    default: return 'REFERENCES';
+  }
+}
 
 export const GRAPH_SCHEMA_VERSION = 2;
 export const STRUCTURAL_BASE_WEIGHT = 0.85;
@@ -175,6 +215,7 @@ export interface ReferenceCandidate {
   sourceNodeId: string;
   targetFile: string;
   targetFragment: string;
+  edgeType?: ExplicitEdgeType;
 }
 
 export interface ParsedAdaptiveDocument {
@@ -612,25 +653,26 @@ export function parseAdaptiveDocument(
     }
   }
 
-  // Extract explicit references via DocumentGraph + standard Markdown links (for .md files too)
+  // Extract typed explicit references via DocumentGraph + standard Markdown links (for .md files too)
   const references: ReferenceCandidate[] = [];
   const docGraph = new DocumentGraph([{ path: filePath, text: lfContent }]);
   for (const e of docGraph.edgesOf(filePath)) {
     const sourceNodeId = lineToSectionNodeId(e.line);
     const rawTarget = e.target.trim();
     if (!rawTarget || /^(?:https?|mailto|tel|data|javascript):/i.test(rawTarget)) continue;
+    const edgeType = mapDocumentGraphEdgeType(e.type);
 
     if (e.type === 'include') {
       // `other.smd § Section` or `other.smd`
       const parts = rawTarget.split('§').map((s) => s.trim());
       const targetPath = resolvePath(filePath, parts[0] ?? '');
       const frag = (parts[1] ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-      if (targetPath) references.push({ sourceNodeId, targetFile: targetPath, targetFragment: frag });
+      if (targetPath) references.push({ sourceNodeId, targetFile: targetPath, targetFragment: frag, edgeType });
       continue;
     }
 
     if (rawTarget.startsWith('#')) {
-      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget.slice(1) });
+      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget.slice(1), edgeType });
       continue;
     }
 
@@ -639,12 +681,12 @@ export function parseAdaptiveDocument(
       const relPart = rawTarget.slice(0, hashIdx);
       const fragPart = rawTarget.slice(hashIdx + 1);
       const targetFile = relPart ? resolvePath(filePath, relPart) : filePath;
-      references.push({ sourceNodeId, targetFile, targetFragment: fragPart });
+      references.push({ sourceNodeId, targetFile, targetFragment: fragPart, edgeType });
     } else if (rawTarget.endsWith('.smd') || rawTarget.endsWith('.md') || rawTarget.includes('/')) {
-      references.push({ sourceNodeId, targetFile: resolvePath(filePath, rawTarget), targetFragment: '' });
+      references.push({ sourceNodeId, targetFile: resolvePath(filePath, rawTarget), targetFragment: '', edgeType });
     } else {
-      // Same-document block ID (`verifies=FR-1.1`, `:ref[M1]`, etc.)
-      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget });
+      // Same-document block ID (`verifies=FR-1.1`, `applies-to=R1`, `:ref[M1]`, etc.)
+      references.push({ sourceNodeId, targetFile: filePath, targetFragment: rawTarget, edgeType });
     }
   }
 
@@ -658,13 +700,13 @@ export function parseAdaptiveDocument(
       if (!href || /^(?:https?|mailto|tel|data|javascript):/i.test(href)) continue;
       const sourceNodeId = lineToSectionNodeId(lineIdx);
       if (href.startsWith('#')) {
-        references.push({ sourceNodeId, targetFile: filePath, targetFragment: href.slice(1) });
+        references.push({ sourceNodeId, targetFile: filePath, targetFragment: href.slice(1), edgeType: 'REFERENCES' });
       } else {
         const hashIdx = href.indexOf('#');
         const relFile = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
         const frag = hashIdx >= 0 ? href.slice(hashIdx + 1) : '';
         if (/\.(?:smd|md)$/i.test(relFile)) {
-          references.push({ sourceNodeId, targetFile: resolvePath(filePath, relFile), targetFragment: frag });
+          references.push({ sourceNodeId, targetFile: resolvePath(filePath, relFile), targetFragment: frag, edgeType: 'REFERENCES' });
         }
       }
     }
@@ -674,6 +716,7 @@ export function parseAdaptiveDocument(
 }
 
 /** Resolve explicit `REFERENCES` edges across a set of parsed documents (intra- and cross-document). */
+/** Resolve typed explicit edges across a set of parsed documents (intra- and cross-document). */
 export function resolveExplicitReferenceEdges(
   docs: readonly ParsedAdaptiveDocument[],
   updatedAt = Date.now(),
@@ -690,10 +733,11 @@ export function resolveExplicitReferenceEdges(
       const targetNodeId = targetDoc.anchorToNodeId.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : computeNodeId(targetDoc.filePath, '', 0));
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
-      const key = `${ref.sourceNodeId}\0${targetNodeId}\0REFERENCES`;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
+      const key = `${ref.sourceNodeId}\0${targetNodeId}\0${edgeType}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, 'REFERENCES', structuralBaseWeight, updatedAt));
+      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, edgeType, structuralBaseWeight, updatedAt));
     }
   }
   return edges;

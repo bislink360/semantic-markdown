@@ -24,6 +24,7 @@ import {
   type CarriedRuleRecord,
   type DiffSummary,
   type EdgeSignal,
+  type ExplicitEdgeType,
   type FeedbackEventRecord,
   type ParsedAdaptiveDocument,
   type RankedSection,
@@ -36,7 +37,8 @@ import {
 import { agentText } from '../core/audience';
 import { agentView, estimateTokens } from '../core/agentView';
 import { documentBlocks } from '../core/documentBlocks';
-import { normalizePath } from '../core/paths';
+import type { DocumentRead } from '../core/graph';
+import { normalizePath, resolvePath } from '../core/paths';
 import { CONFIG_FILES } from '../config';
 
 declare const __SMD_PKG_VERSION__: string | undefined;
@@ -926,18 +928,19 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
     for (const e of parsed.localEdges) putEdge(e);
 
-    // Outgoing & intra-file explicit REFERENCES from `parsed`
+    // Outgoing & intra-file typed explicit edges from `parsed`
     for (const ref of parsed.references) {
       const targetAnchors = anchorsByFile.get(ref.targetFile);
       if (!targetAnchors) continue;
       const targetNodeId = targetAnchors.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : ref.targetFile);
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
       putEdge({
-        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, 'REFERENCES'),
+        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, edgeType),
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
-        edgeType: 'REFERENCES',
+        edgeType,
         baseWeight: this.config.structuralBaseWeight,
         currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
@@ -947,18 +950,19 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       });
     }
 
-    // Incoming explicit REFERENCES from other files pointing into `relPath`
+    // Incoming typed explicit edges from other files pointing into `relPath`
     for (const ref of incomingRefCandidates) {
       const targetNodeId = parsed.anchorToNodeId.get(ref.targetFragment)
         ?? (ref.targetFragment ? undefined : relPath);
       if (!targetNodeId || targetNodeId === ref.sourceNodeId) continue;
       // Ensure source node still exists in otherNodes
       if (!otherNodes.some((n) => n.nodeId === ref.sourceNodeId)) continue;
+      const edgeType: ExplicitEdgeType = ref.edgeType ?? 'REFERENCES';
       putEdge({
-        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, 'REFERENCES'),
+        edgeId: computeEdgeId(ref.sourceNodeId, targetNodeId, edgeType),
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
-        edgeType: 'REFERENCES',
+        edgeType,
         baseWeight: this.config.structuralBaseWeight,
         currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
@@ -1586,6 +1590,31 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       try { return fs.realpathSync(this.workspaceRoot); } catch { return this.workspaceRoot; }
     })();
 
+    const readSandboxedDoc = (fromRelFile: string) => (relTarget: string): DocumentRead => {
+      const resolvedRel = resolvePath(fromRelFile, relTarget);
+      const absTarget = path.resolve(this.workspaceRoot, resolvedRel);
+      if (!fs.existsSync(absTarget)) return { status: 'missing' };
+      try {
+        const real = fs.realpathSync(absTarget);
+        const relCheck = path.relative(rootReal, real);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) return { status: 'denied' };
+        return { text: fs.readFileSync(real, 'utf8') };
+      } catch {
+        return { status: 'denied' };
+      }
+    };
+
+    const conn = this.open();
+    const incomingAppliesStmt = conn.prepare(
+      `SELECT e.source_id, e.target_id, n.file_path AS src_file, n.start_line AS src_start, n.end_line AS src_end
+       FROM edges e
+       JOIN nodes n ON e.source_id = n.node_id
+       WHERE e.edge_type = 'APPLIES_TO' AND e.target_id = ?`,
+    );
+    const parentStmt = conn.prepare(
+      `SELECT target_id FROM edges WHERE source_id = ? AND edge_type = 'CHILD_OF'`,
+    );
+
     const blocks: string[] = [];
     let usedTokens = 0;
     const totalBudget = options.maxTokens;
@@ -1629,6 +1658,90 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       const sectionQueries = wantsWhole
         ? undefined
         : [...new Set(hits.map((h) => h.sectionSlug || h.headingTitle).filter(Boolean))];
+      const docReader = readSandboxedDoc(relFile);
+
+      // R5: Resolve cross-file `APPLIES_TO` rules naming any hit section (or an ancestor heading / document root).
+      // Independent of --bidirectional, --hops, --top-k, --min-weight, or learned weight (AC8, AC9, AC11).
+      const targetCandidates = new Set<string>();
+      for (const h of hits) {
+        targetCandidates.add(h.nodeId);
+        let cur = h.nodeId;
+        for (let up = 0; up < 6; up++) {
+          const parentRow = parentStmt.get(cur);
+          if (!parentRow?.target_id) break;
+          const pid = String(parentRow.target_id);
+          if (targetCandidates.has(pid)) break;
+          targetCandidates.add(pid);
+          cur = pid;
+        }
+        targetCandidates.add(relFile);
+      }
+
+      const crossFileRuleSnippets: string[] = [];
+      const seenCrossRuleKeys = new Set<string>();
+      for (const targetNodeId of targetCandidates) {
+        const incomingRows = incomingAppliesStmt.all(targetNodeId);
+        for (const r of incomingRows) {
+          const srcFile = String(r.src_file);
+          if (srcFile === relFile) continue;
+          const srcStart = Number(r.src_start);
+          const srcEnd = Number(r.src_end);
+          const srcAbs = path.resolve(this.workspaceRoot, srcFile);
+          if (!fs.existsSync(srcAbs)) continue;
+          let srcRaw: string;
+          try {
+            const realSrc = fs.realpathSync(srcAbs);
+            const relCheck = path.relative(rootReal, realSrc);
+            if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) continue;
+            srcRaw = fs.readFileSync(realSrc, 'utf8');
+          } catch {
+            continue;
+          }
+          const srcVisible = agentText(srcRaw);
+          const srcLines = srcVisible.split('\n');
+          for (const blk of documentBlocks(srcVisible)) {
+            const isConstraint = blk.type === 'constraint';
+            const isAcceptedDecision = blk.type === 'decision' && String(blk.attrs.status || '').toLowerCase() === 'accepted';
+            if (!isConstraint && !isAcceptedDecision) continue;
+            const blkLine1 = blk.line + 1;
+            if (blkLine1 < srcStart || blkLine1 > srcEnd) continue;
+            const rawApplies = typeof blk.attrs['applies-to'] === 'string' ? blk.attrs['applies-to'].trim() : '';
+            if (!rawApplies) continue;
+            const appliesTargets = rawApplies.split(',').map((t) => t.trim()).filter(Boolean);
+            const matchesTarget = appliesTargets.some((t) => {
+              const hashIdx = t.indexOf('#');
+              const tf = hashIdx >= 0 ? resolvePath(srcFile, t.slice(0, hashIdx)) : resolvePath(srcFile, t);
+              const frag = hashIdx >= 0 ? t.slice(hashIdx + 1) : '';
+              if (tf !== relFile) return false;
+              if (!frag) return true;
+              const resolvedTargetId = `${tf}#${frag}`;
+              return targetCandidates.has(resolvedTargetId) || resolvedTargetId === targetNodeId;
+            });
+            if (!matchesTarget) continue;
+
+            const ruleId = typeof blk.attrs.id === 'string' && blk.attrs.id.trim() ? blk.attrs.id.trim() : blk.type;
+            const dedupKey = `${srcFile}:${blkLine1}:${ruleId}`;
+            if (seenCrossRuleKeys.has(dedupKey)) continue;
+            seenCrossRuleKeys.add(dedupKey);
+
+            // Extract inner body lines of the fenced block from agent-visible lines
+            const bodyStart = blk.line + 1;
+            const bodyEnd = blk.endLine > blk.line ? blk.endLine : blk.line + 1;
+            const bodyText = srcLines.slice(bodyStart, bodyEnd).join('\n').trim();
+            crossFileRuleSnippets.push(
+              `<constraint id="${ruleId}" file="${srcFile}" line="${blkLine1}" applies-to="${targetNodeId}">\n${bodyText}\n</constraint>`,
+            );
+            recordCarriedRule({
+              id: ruleId,
+              kind: blk.type,
+              file: srcFile,
+              line: blkLine1,
+              reason: `applies-to ${targetNodeId}`,
+              target: targetNodeId,
+            });
+          }
+        }
+      }
 
       // Collect structured carried-rule metadata (R10 AC25) from agent-visible blocks in this file
       const visibleText = agentText(rawText);
@@ -1638,7 +1751,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const id = typeof blk.attrs.id === 'string' && blk.attrs.id.trim() ? blk.attrs.id.trim() : blk.type;
         const scope = typeof blk.attrs.scope === 'string' ? blk.attrs.scope.trim().toLowerCase() : '';
         const appliesTo = typeof blk.attrs['applies-to'] === 'string' ? blk.attrs['applies-to'].trim() : '';
-        // Only record document-scoped or matched-section rules for this file (cross-file applies-to handled in R5)
+        // Only record document-scoped or matched-section rules for this file (cross-file applies-to handled above)
         const inHitSection = hits.some((h) => (blk.line + 1) >= h.startLine && (blk.line + 1) <= h.endLine);
         if (appliesTo && !inHitSection) continue;
         if (scope === 'document' || (!appliesTo && !scope && (blk.type === 'agent' || blk.type === 'danger' || blk.type === 'non-goals'))) {
@@ -1666,12 +1779,18 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         brief: options.brief,
         lineRefs: options.lineRefs ?? true,
         file: relFile,
+        readDocument: docReader,
       });
 
-      // Extract binding rules only (document-level :::agent, :::constraint, :::danger, :::non-goals, accepted decisions)
-      // by selecting a sentinel section name so agentView carries mandatory rules without body prose.
-      let rulesViewText = '';
-      let rulesTokens = 0;
+      const crossRulesBlock = crossFileRuleSnippets.join('\n');
+      const combinedFullText = crossRulesBlock
+        ? `${crossRulesBlock}\n${fullView.text.trimEnd()}`
+        : fullView.text.trimEnd();
+      const combinedFullTokens = fullView.tokens + (crossRulesBlock ? estimateTokens(crossRulesBlock) : 0);
+
+      // Extract binding rules only (document-level + cross-file applies-to) for R4 Pass 1 budgeting
+      let rulesViewText = crossRulesBlock;
+      let rulesTokens = crossRulesBlock ? estimateTokens(crossRulesBlock) : 0;
       if (totalBudget !== undefined) {
         const rulesOnly = agentView(rawText, {
           sections: ['__smd_rules_only_sentinel__'],
@@ -1679,16 +1798,16 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           brief: true,
           lineRefs: options.lineRefs ?? true,
           file: relFile,
+          readDocument: docReader,
         });
-        // Strip the "missing section" notice line if present, keeping header + binding rule blocks
         const cleanedLines = rulesOnly.text
           .split('\n')
           .filter((l) => !/__smd_rules_only_sentinel__/.test(l) && !/^\[missing section/i.test(l.trim()));
         const cleaned = cleanedLines.join('\n').trim();
         const hasBindingBlock = /<(?:agent-instructions|constraint|danger|non-goals|decision)\b/i.test(cleaned);
         if (hasBindingBlock) {
-          rulesViewText = cleaned;
-          rulesTokens = estimateTokens(cleaned);
+          rulesViewText = crossRulesBlock ? `${crossRulesBlock}\n${cleaned}` : cleaned;
+          rulesTokens = estimateTokens(rulesViewText);
         }
       }
 
@@ -1699,8 +1818,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         sectionQueries,
         rulesViewText,
         rulesTokens,
-        fullViewText: fullView.text.trimEnd(),
-        fullTokens: fullView.tokens,
+        fullViewText: combinedFullText,
+        fullTokens: combinedFullTokens,
       });
     }
 
