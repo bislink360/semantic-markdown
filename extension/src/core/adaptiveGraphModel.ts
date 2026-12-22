@@ -825,6 +825,50 @@ export function computePairwiseCrossDocEdges(
   return out;
 }
 
+export function isInferredEdge(edgeType: string): boolean {
+  return edgeType === 'SHARES_CONCEPT' || edgeType === 'SEMANTIC';
+}
+
+/**
+ * R8 / Q3: Deterministic per-node Top-M cap on outgoing inferred edges (`SHARES_CONCEPT`, `SEMANTIC`).
+ * Retains every non-inferred edge untouched and keeps at most `maxPerNode` outgoing inferred edges per
+ * `sourceId`, ordered by `(baseWeight DESC, edgeType ASC, targetId ASC)`.
+ */
+export function boundInferredEdgesPerSource(
+  edges: readonly AdaptiveEdgeRecord[],
+  maxPerNode: number,
+): AdaptiveEdgeRecord[] {
+  const kept: AdaptiveEdgeRecord[] = [];
+  const inferredBySource = new Map<string, AdaptiveEdgeRecord[]>();
+
+  for (const e of edges) {
+    if (!isInferredEdge(e.edgeType)) {
+      kept.push(e);
+      continue;
+    }
+    if (maxPerNode <= 0) continue;
+    let arr = inferredBySource.get(e.sourceId);
+    if (!arr) {
+      arr = [];
+      inferredBySource.set(e.sourceId, arr);
+    }
+    arr.push(e);
+  }
+
+  for (const arr of inferredBySource.values()) {
+    arr.sort(
+      (a, b) =>
+        b.baseWeight - a.baseWeight ||
+        a.edgeType.localeCompare(b.edgeType) ||
+        a.targetId.localeCompare(b.targetId),
+    );
+    const limit = Math.min(maxPerNode, arr.length);
+    for (let i = 0; i < limit; i++) kept.push(arr[i]!);
+  }
+
+  return kept;
+}
+
 /** Compute all cross-document `SHARES_CONCEPT` and `SEMANTIC` edges across a collection of nodes. */
 export function buildAllCrossDocumentEdges(
   allNodes: readonly AdaptiveNodeRecord[],

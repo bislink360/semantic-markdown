@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import {
+  boundInferredEdgesPerSource,
   computeEditAwarePreservedWeight,
   computeEdgeId,
   computePairwiseCrossDocEdges,
@@ -716,9 +717,12 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       }
     }
 
+    // R8: Apply deterministic per-node Top-M cap to inferred edges (`SHARES_CONCEPT`, `SEMANTIC`)
+    const boundedCrossEdges = boundInferredEdgesPerSource(crossEdges, this.config.maxInferredEdgesPerNode);
+
     // Deduplicate all edges by `(sourceId, targetId, edgeType)` keeping highest baseWeight on collision
     const edgeMap = new Map<string, AdaptiveEdgeRecord>();
-    for (const e of [...localEdges, ...refEdges, ...crossEdges]) {
+    for (const e of [...localEdges, ...refEdges, ...boundedCrossEdges]) {
       const key = `${e.sourceId}\0${e.targetId}\0${e.edgeType}`;
       const prev = edgeMap.get(key);
       if (!prev || e.baseWeight > prev.baseWeight) edgeMap.set(key, e);
@@ -1002,18 +1006,58 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       });
     }
 
-    // Cross-document SHARES_CONCEPT and SEMANTIC edges between `parsed.nodes` and `otherNodes`
+    // Cross-document SHARES_CONCEPT and SEMANTIC edges between `parsed.nodes` and `otherNodes` (R8 Top-M bounded)
     const inferredMaxWeight = Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01));
+    const maxPerNode = this.config.maxInferredEdgesPerNode;
+    const pairwiseOpts = {
+      similarityThreshold: threshold,
+      conceptMinShared: this.config.conceptMinShared,
+      inferredMaxWeight,
+      updatedAt: now,
+    };
+
+    // 1. Outgoing inferred edges from `parsed.nodes` -> `otherNodes`, capped to Top-M per source node in `relPath`
+    const outgoingFromFile: AdaptiveEdgeRecord[] = [];
+    const newlyAffectedPeers = new Set<string>();
     for (const myNode of parsed.nodes) {
       for (const peer of otherNodes) {
-        for (const ce of computePairwiseCrossDocEdges(myNode, peer, {
-          similarityThreshold: threshold,
-          conceptMinShared: this.config.conceptMinShared,
-          inferredMaxWeight,
-          updatedAt: now,
-        })) {
-          putEdge(ce);
+        const pairEdges = computePairwiseCrossDocEdges(myNode, peer, pairwiseOpts);
+        for (const ce of pairEdges) {
+          if (ce.sourceId === myNode.nodeId) outgoingFromFile.push(ce);
+          else newlyAffectedPeers.add(ce.sourceId);
         }
+      }
+    }
+    for (const ce of boundInferredEdgesPerSource(outgoingFromFile, maxPerNode)) {
+      putEdge(ce);
+    }
+
+    // 2. Identify every peer node outside `relPath` whose Top-M outgoing inferred set may have changed:
+    //    either it previously had an outgoing inferred edge into `relPath`, or it now qualifies for one.
+    const prevIncomingInferredRows = conn.prepare(
+      `SELECT DISTINCT source_id FROM edges
+       WHERE edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')
+         AND target_id IN (SELECT node_id FROM nodes WHERE file_path = ?)`,
+    ).all(relPath);
+    const affectedPeerIds = new Set<string>(newlyAffectedPeers);
+    for (const r of prevIncomingInferredRows) affectedPeerIds.add(String(r.source_id));
+
+    // Recompute exact Top-M outgoing inferred edges for every affected peer (guarantees AC21 parity)
+    const allCurrentNodes = [...otherNodes, ...parsed.nodes];
+    const otherNodeById = new Map(otherNodes.map((n) => [n.nodeId, n]));
+    const affectedPeerDesiredInferred = new Map<string, AdaptiveEdgeRecord>();
+    for (const peerId of affectedPeerIds) {
+      const peerNode = otherNodeById.get(peerId);
+      if (!peerNode) continue;
+      const peerCandidates: AdaptiveEdgeRecord[] = [];
+      for (const other of allCurrentNodes) {
+        if (other.filePath === peerNode.filePath) continue;
+        for (const ce of computePairwiseCrossDocEdges(peerNode, other, pairwiseOpts)) {
+          if (ce.sourceId === peerId) peerCandidates.push(ce);
+        }
+      }
+      for (const ce of boundInferredEdgesPerSource(peerCandidates, maxPerNode)) {
+        affectedPeerDesiredInferred.set(`${ce.sourceId}\0${ce.targetId}\0${ce.edgeType}`, ce);
       }
     }
 
@@ -1219,6 +1263,77 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         );
       }
 
+      // Reconcile affected peer nodes' outgoing inferred edges (R8 AC21 exact Top-M parity)
+      if (affectedPeerIds.size > 0) {
+        const peerSavedWeights = new Map<string, StoredEdgeWeightState & { baseWeight: number }>();
+        const selPeerEdges = conn.prepare(
+          `SELECT edge_id, source_id, target_id, edge_type, base_weight, current_weight,
+                  reinforcement_count, decay_count, ignore_streak, last_traversed_at
+           FROM edges
+           WHERE source_id = ? AND edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')`,
+        );
+        for (const peerId of affectedPeerIds) {
+          for (const r of selPeerEdges.all(peerId)) {
+            const k = `${String(r.source_id)}\0${String(r.target_id)}\0${String(r.edge_type)}`;
+            peerSavedWeights.set(k, {
+              baseWeight: Number(r.base_weight),
+              currentWeight: Number(r.current_weight),
+              reinforcementCount: Number(r.reinforcement_count ?? 0),
+              decayCount: Number(r.decay_count ?? 0),
+              ignoreStreak: Number(r.ignore_streak ?? 0),
+              lastTraversedAt: r.last_traversed_at != null ? Number(r.last_traversed_at) : null,
+            });
+            if (!affectedPeerDesiredInferred.has(k)) {
+              delEdgeStmt.run(String(r.edge_id));
+              prunedEdges++;
+            }
+          }
+        }
+        for (const [k, edge] of affectedPeerDesiredInferred) {
+          const saved = peerSavedWeights.get(k) ?? savedEdgeWeights.get(k);
+          let cw = edge.baseWeight;
+          let rc = 0;
+          let dc = 0;
+          let streak = 0;
+          let lastTrav: number | null = null;
+          if (saved) {
+            const hadFeedback = saved.reinforcementCount > 0 || saved.decayCount > 0 || Math.abs(saved.currentWeight - saved.baseWeight) > 1e-6;
+            if (hadFeedback) {
+              const targetNew = newNodeById.get(edge.targetId);
+              let retention = 1.0;
+              if (targetNew) {
+                const oldHash = oldNodeHashes.get(edge.targetId);
+                if (oldHash && oldHash !== targetNew.contentHash) {
+                  const oldEmb = oldNodeEmbeddings.get(edge.targetId);
+                  retention = oldEmb ? Math.max(0, cosineSimilarity(oldEmb, targetNew.embedding)) : 0;
+                }
+              }
+              cw = computeEditAwarePreservedWeight(saved.baseWeight, saved.currentWeight, edge.baseWeight, retention, this.weightParams);
+              if (Math.abs(cw - edge.baseWeight) > 1e-6) preservedWeightedEdges++;
+            }
+            rc = saved.reinforcementCount;
+            dc = saved.decayCount;
+            streak = saved.ignoreStreak;
+            lastTrav = saved.lastTraversedAt;
+          } else {
+            upsertedEdges++;
+          }
+          upsertEdgeStmt.run(
+            edge.edgeId,
+            edge.sourceId,
+            edge.targetId,
+            edge.edgeType,
+            edge.baseWeight,
+            cw,
+            rc,
+            dc,
+            streak,
+            lastTrav,
+            now,
+          );
+        }
+      }
+
       conn.exec('COMMIT;');
     } catch (err) {
       conn.exec('ROLLBACK;');
@@ -1242,7 +1357,64 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   deleteTrackedFileSync(filePath: string): void {
     const conn = this.open();
     const relPath = this.normalizeWorkspaceFile(filePath);
+    const affectedPeerRows = conn.prepare(
+      `SELECT DISTINCT source_id FROM edges
+       WHERE edge_type IN ('SHARES_CONCEPT', 'SEMANTIC')
+         AND target_id IN (SELECT node_id FROM nodes WHERE file_path = ?)`,
+    ).all(relPath);
+    const affectedPeerIds = new Set<string>(affectedPeerRows.map((r) => String(r.source_id)));
+
     conn.prepare('DELETE FROM files WHERE file_path = ?').run(relPath);
+
+    // R8 AC21: Re-fill Top-M outgoing inferred edges for peers that lost an edge to the deleted file
+    if (affectedPeerIds.size > 0 && this.config.maxInferredEdgesPerNode > 0) {
+      const now = Date.now();
+      const allNodeRows = conn.prepare(
+        'SELECT node_id, file_path, heading_level, embedding_blob, concepts_json FROM nodes',
+      ).all();
+      const allNodes = allNodeRows.map((r) => ({
+        nodeId: String(r.node_id),
+        filePath: String(r.file_path),
+        headingLevel: Number(r.heading_level),
+        embedding: deserializeEmbedding(r.embedding_blob as Uint8Array | null),
+        concepts: JSON.parse(String(r.concepts_json || '[]')) as string[],
+      }));
+      const nodeById = new Map(allNodes.map((n) => [n.nodeId, n]));
+      const inferredMaxWeight = Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01));
+      const pairwiseOpts = {
+        similarityThreshold: this.similarityThreshold,
+        conceptMinShared: this.config.conceptMinShared,
+        inferredMaxWeight,
+        updatedAt: now,
+      };
+      const upsertEdgeStmt = conn.prepare(
+        `INSERT OR IGNORE INTO edges (
+          edge_id, source_id, target_id, edge_type, base_weight, current_weight,
+          reinforcement_count, decay_count, ignore_streak, last_traversed_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, NULL, ?)`,
+      );
+      conn.exec('BEGIN IMMEDIATE TRANSACTION;');
+      try {
+        for (const peerId of affectedPeerIds) {
+          const peer = nodeById.get(peerId);
+          if (!peer) continue;
+          const cands: AdaptiveEdgeRecord[] = [];
+          for (const other of allNodes) {
+            if (other.filePath === peer.filePath) continue;
+            for (const ce of computePairwiseCrossDocEdges(peer, other, pairwiseOpts)) {
+              if (ce.sourceId === peerId) cands.push(ce);
+            }
+          }
+          for (const ce of boundInferredEdgesPerSource(cands, this.config.maxInferredEdgesPerNode)) {
+            upsertEdgeStmt.run(ce.edgeId, ce.sourceId, ce.targetId, ce.edgeType, ce.baseWeight, ce.baseWeight, now);
+          }
+        }
+        conn.exec('COMMIT;');
+      } catch (err) {
+        conn.exec('ROLLBACK;');
+        throw err;
+      }
+    }
   }
 
   /**
@@ -1350,117 +1522,156 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const includeSeeds = options.includeSeeds ?? !allExplicit;
     const minDepth = includeSeeds ? 0 : 1;
 
-    const seedPlaceholders = seeds.map(() => '(?, ?)').join(', ');
-    const seedParams: SqlValue[] = [];
-    for (const s of seeds) seedParams.push(s.nodeId, s.seedScore);
-
-    const sql = bidirectional
-      ? `
-      WITH RECURSIVE
-      seed_input(seed_id, seed_score) AS (VALUES ${seedPlaceholders}),
-      traversal(node_id, path_score, depth, visited_path, edge_path) AS (
-          SELECT n.node_id, s.seed_score AS path_score, 0 AS depth, '|' || n.node_id || '|' AS visited_path, '' AS edge_path
-          FROM nodes n
-          JOIN seed_input s ON n.node_id = s.seed_id
-
-          UNION ALL
-
-          SELECT
-              CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END,
-              t.path_score * e.current_weight * ? AS path_score,
-              t.depth + 1,
-              t.visited_path || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|',
-              CASE WHEN t.edge_path = '' THEN e.edge_id ELSE t.edge_path || ',' || e.edge_id END
-          FROM traversal t
-          JOIN edges e ON (e.source_id = t.node_id OR e.target_id = t.node_id)
-          WHERE t.depth < ?
-            AND e.current_weight >= ?
-            AND instr(t.visited_path, '|' || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|') = 0
-      ),
-      ranked AS (
-          SELECT
-              node_id,
-              path_score,
-              depth,
-              edge_path,
-              ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
-          FROM traversal
-          WHERE depth >= ?
-      )
-      SELECT
-          n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
-          n.content_preview, n.start_line, n.end_line,
-          r.path_score AS relevance_score, r.depth, r.edge_path
-      FROM ranked r
-      JOIN nodes n ON r.node_id = n.node_id
-      WHERE r.rn = 1
-      ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
-      LIMIT ?;`
-      : `
-      WITH RECURSIVE
-      seed_input(seed_id, seed_score) AS (VALUES ${seedPlaceholders}),
-      traversal(node_id, path_score, depth, visited_path, edge_path) AS (
-          SELECT n.node_id, s.seed_score AS path_score, 0 AS depth, '|' || n.node_id || '|' AS visited_path, '' AS edge_path
-          FROM nodes n
-          JOIN seed_input s ON n.node_id = s.seed_id
-
-          UNION ALL
-
-          SELECT
-              e.target_id,
-              t.path_score * e.current_weight * ? AS path_score,
-              t.depth + 1,
-              t.visited_path || e.target_id || '|',
-              CASE WHEN t.edge_path = '' THEN e.edge_id ELSE t.edge_path || ',' || e.edge_id END
-          FROM traversal t
-          JOIN edges e ON t.node_id = e.source_id
-          WHERE t.depth < ?
-            AND e.current_weight >= ?
-            AND instr(t.visited_path, '|' || e.target_id || '|') = 0
-      ),
-      ranked AS (
-          SELECT
-              node_id,
-              path_score,
-              depth,
-              edge_path,
-              ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
-          FROM traversal
-          WHERE depth >= ?
-      )
-      SELECT
-          n.node_id, n.file_path, n.heading_level, n.heading_title, n.section_slug,
-          n.content_preview, n.start_line, n.end_line,
-          r.path_score AS relevance_score, r.depth, r.edge_path
-      FROM ranked r
-      JOIN nodes n ON r.node_id = n.node_id
-      WHERE r.rn = 1
-      ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
-      LIMIT ?;`;
-
     // For free-text queries, fetch a wider candidate pool so query-similarity tie-breaking (R7 AC18)
     // can break equal path scores before applying topK.
     const freeTextQuery = !allExplicit
       ? (typeof queryOrSeedNodes === 'string' ? queryOrSeedNodes : queryOrSeedNodes.join(' ')).trim()
       : '';
     const fetchLimit = freeTextQuery ? Math.max(topK * 4, 40) : topK;
-    const queryParams: SqlValue[] = [...seedParams, gamma, maxHops, minEdgeWeight, minDepth, fetchLimit];
 
-    const rows = conn.prepare(sql).all(...queryParams);
+    // R8 (AC19, AC20): Exact max-heap best-first traversal over indexed edge queries.
+    // Because edge weights w <= 1 and gamma <= 1, path scores are monotonically non-increasing, so the first
+    // pop of any node at depth >= minDepth is globally optimal and matches v8.0.0's exhaustive simple-path CTE.
+    interface FrontierState {
+      nodeId: string;
+      pathScore: number;
+      depth: number;
+      visited: Set<string>;
+      edgePath: string[];
+    }
+    const heap: FrontierState[] = [];
+    const better = (a: FrontierState, b: FrontierState): boolean =>
+      a.pathScore > b.pathScore ||
+      (a.pathScore === b.pathScore && (a.depth < b.depth || (a.depth === b.depth && a.nodeId.localeCompare(b.nodeId) < 0)));
+
+    const pushHeap = (item: FrontierState) => {
+      heap.push(item);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (!better(item, heap[p]!)) break;
+        heap[i] = heap[p]!;
+        heap[p] = item;
+        i = p;
+      }
+    };
+    const popHeap = (): FrontierState | undefined => {
+      if (!heap.length) return undefined;
+      const top = heap[0]!;
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        const n = heap.length;
+        while (true) {
+          let best = i;
+          const l = (i << 1) + 1;
+          const r = l + 1;
+          if (l < n && better(heap[l]!, heap[best]!)) best = l;
+          if (r < n && better(heap[r]!, heap[best]!)) best = r;
+          if (best === i) break;
+          const tmp = heap[i]!;
+          heap[i] = heap[best]!;
+          heap[best] = tmp;
+          i = best;
+        }
+      }
+      return top;
+    };
+
+    const outEdgeStmt = conn.prepare(
+      `SELECT edge_id, target_id AS next_id, current_weight
+       FROM edges
+       WHERE source_id = ? AND current_weight >= ?
+       ORDER BY current_weight DESC, edge_id ASC`,
+    );
+    const inEdgeStmt = bidirectional
+      ? conn.prepare(
+          `SELECT edge_id, source_id AS next_id, current_weight
+           FROM edges
+           WHERE target_id = ? AND current_weight >= ?
+           ORDER BY current_weight DESC, edge_id ASC`,
+        )
+      : null;
+
+    for (const s of seeds) {
+      pushHeap({
+        nodeId: s.nodeId,
+        pathScore: s.seedScore,
+        depth: 0,
+        visited: new Set([s.nodeId]),
+        edgePath: [],
+      });
+    }
+
+    const settledOutputs = new Map<string, FrontierState>();
+    const bestExpanded = new Map<string, { score: number; depth: number }>();
+    let kthScore = -1;
+
+    while (heap.length) {
+      const cur = popHeap()!;
+      if (settledOutputs.size >= fetchLimit && cur.pathScore < kthScore - 1e-12) {
+        break;
+      }
+
+      if (cur.depth >= minDepth && !settledOutputs.has(cur.nodeId)) {
+        settledOutputs.set(cur.nodeId, cur);
+        if (settledOutputs.size === fetchLimit) kthScore = cur.pathScore;
+      }
+
+      if (cur.depth >= maxHops) continue;
+      const prevExp = bestExpanded.get(cur.nodeId);
+      if (prevExp && prevExp.score >= cur.pathScore && prevExp.depth <= cur.depth) continue;
+      bestExpanded.set(cur.nodeId, { score: cur.pathScore, depth: cur.depth });
+
+      const neighbors = outEdgeStmt.all(cur.nodeId, minEdgeWeight);
+      if (inEdgeStmt) neighbors.push(...inEdgeStmt.all(cur.nodeId, minEdgeWeight));
+
+      for (const e of neighbors) {
+        const nextId = String(e.next_id);
+        if (cur.visited.has(nextId)) continue;
+        const nextScore = cur.pathScore * Number(e.current_weight) * gamma;
+        const nextDepth = cur.depth + 1;
+        if (settledOutputs.size >= fetchLimit && nextScore < kthScore - 1e-12) continue;
+        const existingOut = settledOutputs.get(nextId);
+        if (existingOut && existingOut.pathScore >= nextScore) continue;
+        const nextVisited = new Set(cur.visited);
+        nextVisited.add(nextId);
+        pushHeap({
+          nodeId: nextId,
+          pathScore: nextScore,
+          depth: nextDepth,
+          visited: nextVisited,
+          edgePath: [...cur.edgePath, String(e.edge_id)],
+        });
+      }
+    }
+
+    const getNodeStmt = conn.prepare(
+      `SELECT node_id, file_path, heading_level, heading_title, section_slug,
+              content_preview, start_line, end_line
+       FROM nodes WHERE node_id = ?`,
+    );
+
     const now = Date.now();
-    let results: RankedSection[] = rows.map((r) => ({
-      nodeId: String(r.node_id),
-      filePath: String(r.file_path),
-      headingLevel: Number(r.heading_level),
-      headingTitle: String(r.heading_title),
-      sectionSlug: String(r.section_slug),
-      contentPreview: String(r.content_preview ?? ''),
-      startLine: Number(r.start_line),
-      endLine: Number(r.end_line),
-      relevanceScore: roundWeight(Number(r.relevance_score)),
-      depth: Number(r.depth),
-      traversedEdgeIds: String(r.edge_path || '').split(',').filter(Boolean),
-    }));
+    let results: RankedSection[] = [];
+    for (const st of settledOutputs.values()) {
+      const r = getNodeStmt.get(st.nodeId);
+      if (!r) continue;
+      results.push({
+        nodeId: String(r.node_id),
+        filePath: String(r.file_path),
+        headingLevel: Number(r.heading_level),
+        headingTitle: String(r.heading_title),
+        sectionSlug: String(r.section_slug),
+        contentPreview: String(r.content_preview ?? ''),
+        startLine: Number(r.start_line),
+        endLine: Number(r.end_line),
+        relevanceScore: roundWeight(st.pathScore),
+        depth: st.depth,
+        traversedEdgeIds: st.edgePath,
+      });
+    }
 
     // R7 (AC18): For free-text queries, order neighbors that tie on path score by query similarity first,
     // then documented final tie-break: depth ASC, node_id ASC.
@@ -1483,6 +1694,14 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         (a, b) =>
           b.relevanceScore - a.relevanceScore ||
           (simMap.get(b.nodeId) ?? 0) - (simMap.get(a.nodeId) ?? 0) ||
+          a.depth - b.depth ||
+          a.nodeId.localeCompare(b.nodeId),
+      );
+      results = results.slice(0, topK);
+    } else {
+      results.sort(
+        (a, b) =>
+          b.relevanceScore - a.relevanceScore ||
           a.depth - b.depth ||
           a.nodeId.localeCompare(b.nodeId),
       );
