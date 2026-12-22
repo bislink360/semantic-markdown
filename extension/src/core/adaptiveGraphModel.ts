@@ -178,6 +178,7 @@ export interface AdaptiveNodeRecord {
   sectionSlug: string;
   contentHash: string;
   contentPreview: string;
+  bodyText?: string;
   embedding: Float32Array;
   concepts: string[];
   startLine: number;
@@ -564,6 +565,7 @@ export function parseAdaptiveDocument(
       sectionSlug: '',
       contentHash: sha256Hex(rootOwnBody),
       contentPreview: rootPreview,
+      bodyText: rootOwnBody,
       embedding: computeSectionEmbedding(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, embeddingDim),
       concepts: extractSectionConcepts(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, true),
       startLine: 1,
@@ -644,6 +646,7 @@ export function parseAdaptiveDocument(
       sectionSlug: uniqueSlug,
       contentHash: sha256Hex(`${h.level}:${h.text}\n${ownNormalized}`),
       contentPreview: makePreview(ownRawText) || h.text,
+      bodyText: ownNormalized,
       embedding: computeSectionEmbedding(h.text, ownRawText, [], embeddingDim),
       concepts: extractSectionConcepts(h.text, ownRawText, docTags, false),
       startLine: h.line + 1,
@@ -768,6 +771,10 @@ export function resolveExplicitReferenceEdges(
 export interface CrossDocSemanticOptions {
   /** Minimum cosine similarity threshold theta (default 0.65). */
   similarityThreshold?: number;
+  /** Minimum shared non-tag concepts for SHARES_CONCEPT (default 3). */
+  conceptMinShared?: number;
+  /** Maximum base weight for inferred SHARES_CONCEPT / SEMANTIC edges (default 0.80, strictly below written links at 0.85). */
+  inferredMaxWeight?: number;
   /** Timestamp for created edges. */
   updatedAt?: number;
 }
@@ -783,10 +790,13 @@ export function computePairwiseCrossDocEdges(
 ): AdaptiveEdgeRecord[] {
   if (nodeA.filePath === nodeB.filePath) return [];
   const threshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+  const minShared = options.conceptMinShared ?? DEFAULT_GRAPH_CONFIG.conceptMinShared;
+  const maxInferred = options.inferredMaxWeight ?? DEFAULT_GRAPH_CONFIG.conceptMaxWeight;
   const updatedAt = options.updatedAt ?? Date.now();
   const out: AdaptiveEdgeRecord[] = [];
 
-  // 1. SHARES_CONCEPT: shared frontmatter tags (`tag:*`, >= 1) or shared code/term/head concepts (>= 2)
+  // 1. SHARES_CONCEPT: shared frontmatter tags (`tag:*`, >= 1) or shared code/term/head concepts (>= minShared)
+  // Capped at maxInferred (default 0.80) so inferred edges never outrank author-written links (0.85) at the same hop (R7).
   if (nodeA.concepts.length && nodeB.concepts.length) {
     const setB = new Set(nodeB.concepts);
     let sharedTags = 0;
@@ -797,18 +807,17 @@ export function computePairwiseCrossDocEdges(
       else sharedOther++;
     }
     const totalShared = sharedTags + sharedOther;
-    if (sharedTags >= 1 || sharedOther >= 2) {
-      const weight = roundWeight(Math.min(0.90, 0.68 + 0.05 * totalShared));
+    if (sharedTags >= 1 || sharedOther >= minShared) {
+      const weight = roundWeight(Math.min(maxInferred, 0.58 + 0.04 * totalShared));
       out.push(makeEdge(nodeA.nodeId, nodeB.nodeId, 'SHARES_CONCEPT', weight, updatedAt));
       out.push(makeEdge(nodeB.nodeId, nodeA.nodeId, 'SHARES_CONCEPT', weight, updatedAt));
     }
   }
 
-  // 2. SEMANTIC: cosine similarity over L2-normalized 128-D embeddings >= theta
-  // Compare content-bearing sections (or root nodes when a document has no headings)
+  // 2. SEMANTIC: cosine similarity over L2-normalized embeddings >= theta, capped at maxInferred (R7)
   const sim = cosineSimilarity(nodeA.embedding, nodeB.embedding);
   if (sim >= threshold) {
-    const weight = roundWeight(Math.min(WEIGHT_MAX, sim));
+    const weight = roundWeight(Math.min(maxInferred, sim));
     out.push(makeEdge(nodeA.nodeId, nodeB.nodeId, 'SEMANTIC', weight, updatedAt));
     out.push(makeEdge(nodeB.nodeId, nodeA.nodeId, 'SEMANTIC', weight, updatedAt));
   }

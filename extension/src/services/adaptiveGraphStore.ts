@@ -253,6 +253,7 @@ CREATE TABLE IF NOT EXISTS ${nodesT} (
     section_slug    TEXT NOT NULL,
     content_hash    TEXT NOT NULL,
     content_preview TEXT,
+    body_text       TEXT NOT NULL DEFAULT '',
     embedding_blob  BLOB,
     concepts_json   TEXT NOT NULL DEFAULT '[]',
     start_line      INTEGER NOT NULL,
@@ -481,6 +482,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     conn.exec(schemaTablesSql(''));
     conn.exec(LIVE_INDEXES_SQL);
     conn.exec(AUDIT_TABLES_SQL);
+    const nodeCols = new Set(conn.prepare('PRAGMA table_info(nodes)').all().map((r) => String(r.name)));
+    if (!nodeCols.has('body_text')) {
+      conn.exec("ALTER TABLE nodes ADD COLUMN body_text TEXT NOT NULL DEFAULT '';");
+    }
     const fbCols = new Set(conn.prepare('PRAGMA table_info(feedback_events)').all().map((r) => String(r.name)));
     if (!fbCols.has('source')) {
       conn.exec("ALTER TABLE feedback_events ADD COLUMN source TEXT NOT NULL DEFAULT 'unknown';");
@@ -700,7 +705,14 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       for (let j = i + 1; j < sortedNodes.length; j++) {
         const b = sortedNodes[j]!;
         if (a.filePath === b.filePath) continue;
-        crossEdges.push(...computePairwiseCrossDocEdges(a, b, { similarityThreshold: threshold, updatedAt: now }));
+        crossEdges.push(
+          ...computePairwiseCrossDocEdges(a, b, {
+            similarityThreshold: threshold,
+            conceptMinShared: this.config.conceptMinShared,
+            inferredMaxWeight: Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01)),
+            updatedAt: now,
+          }),
+        );
       }
     }
 
@@ -788,9 +800,9 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         const insNode = conn.prepare(
           `INSERT INTO nodes_new (
             node_id, file_path, heading_level, heading_title, section_slug,
-            content_hash, content_preview, embedding_blob, concepts_json,
+            content_hash, content_preview, body_text, embedding_blob, concepts_json,
             start_line, end_line, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         for (const n of allNodes) {
           insNode.run(
@@ -801,6 +813,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
             n.sectionSlug,
             n.contentHash,
             n.contentPreview,
+            n.bodyText ?? '',
             serializeEmbedding(n.embedding),
             JSON.stringify(n.concepts),
             n.startLine,
@@ -990,9 +1003,15 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
 
     // Cross-document SHARES_CONCEPT and SEMANTIC edges between `parsed.nodes` and `otherNodes`
+    const inferredMaxWeight = Math.min(this.config.conceptMaxWeight, roundWeight(this.config.structuralBaseWeight - 0.01));
     for (const myNode of parsed.nodes) {
       for (const peer of otherNodes) {
-        for (const ce of computePairwiseCrossDocEdges(myNode, peer, { similarityThreshold: threshold, updatedAt: now })) {
+        for (const ce of computePairwiseCrossDocEdges(myNode, peer, {
+          similarityThreshold: threshold,
+          conceptMinShared: this.config.conceptMinShared,
+          inferredMaxWeight,
+          updatedAt: now,
+        })) {
           putEdge(ce);
         }
       }
@@ -1090,15 +1109,16 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       const upsertNodeStmt = conn.prepare(
         `INSERT INTO nodes (
           node_id, file_path, heading_level, heading_title, section_slug,
-          content_hash, content_preview, embedding_blob, concepts_json,
+          content_hash, content_preview, body_text, embedding_blob, concepts_json,
           start_line, end_line, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(node_id) DO UPDATE SET
           heading_level = excluded.heading_level,
           heading_title = excluded.heading_title,
           section_slug = excluded.section_slug,
           content_hash = excluded.content_hash,
           content_preview = excluded.content_preview,
+          body_text = excluded.body_text,
           embedding_blob = excluded.embedding_blob,
           concepts_json = excluded.concepts_json,
           start_line = excluded.start_line,
@@ -1114,6 +1134,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           n.sectionSlug,
           n.contentHash,
           n.contentPreview,
+          n.bodyText ?? '',
           serializeEmbedding(n.embedding),
           JSON.stringify(n.concepts),
           n.startLine,
@@ -1265,27 +1286,33 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
     if (direct.length) return direct;
 
-    // 2. Free-text hybrid lexical + semantic cosine seed resolution
+    // 2. Free-text hybrid lexical (title + preview + full body_text + concepts + nodeId) + semantic cosine seed resolution (R7 AC17)
     const queryText = inputs.join(' ');
     const queryVec = computeSectionEmbedding(queryText, queryText, [], this.config.embeddingDim);
     const queryTerms = tokenizeForEmbedding(queryText);
-    const rows = conn.prepare('SELECT node_id, heading_title, content_preview, embedding_blob FROM nodes').all();
+    const rawQueryWords = queryText.toLowerCase().match(/[a-z0-9_-]{2,}/g) ?? [];
+    const rows = conn.prepare('SELECT node_id, heading_title, content_preview, body_text, concepts_json, embedding_blob FROM nodes').all();
 
     const scored: Array<{ nodeId: string; seedScore: number; isExplicitSeed: boolean }> = [];
     for (const r of rows) {
       const nodeId = String(r.node_id);
       const title = String(r.heading_title || '');
       const preview = String(r.content_preview || '');
+      const body = String(r.body_text || '');
+      const concepts = String(r.concepts_json || '');
       const vec = deserializeEmbedding(r.embedding_blob as Uint8Array | null);
       const cos = Math.max(0, cosineSimilarity(queryVec, vec));
-      const hay = `${title} ${preview} ${nodeId}`.toLowerCase();
+      const hay = `${title} ${preview} ${body} ${concepts} ${nodeId}`.toLowerCase();
       let termHits = 0;
-      for (const term of queryTerms) {
+      const termsToCheck = queryTerms.length ? queryTerms : rawQueryWords;
+      for (const term of termsToCheck) {
         if (hay.includes(term)) termHits++;
       }
-      const lex = queryTerms.length ? termHits / queryTerms.length : 0;
+      const lex = termsToCheck.length ? termHits / termsToCheck.length : 0;
       const combined = roundWeight(0.6 * cos + 0.4 * lex);
-      if (combined >= 0.18) scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)), isExplicitSeed: false });
+      if (combined >= 0.18 || lex >= 0.5) {
+        scored.push({ nodeId, seedScore: Math.min(1.0, Math.max(0.25, combined)), isExplicitSeed: false });
+      }
     }
 
     scored.sort((a, b) => b.seedScore - a.seedScore || a.nodeId.localeCompare(b.nodeId));
@@ -1411,11 +1438,17 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       ORDER BY relevance_score DESC, r.depth ASC, n.node_id ASC
       LIMIT ?;`;
 
-    const queryParams: SqlValue[] = [...seedParams, gamma, maxHops, minEdgeWeight, minDepth, topK];
+    // For free-text queries, fetch a wider candidate pool so query-similarity tie-breaking (R7 AC18)
+    // can break equal path scores before applying topK.
+    const freeTextQuery = !allExplicit
+      ? (typeof queryOrSeedNodes === 'string' ? queryOrSeedNodes : queryOrSeedNodes.join(' ')).trim()
+      : '';
+    const fetchLimit = freeTextQuery ? Math.max(topK * 4, 40) : topK;
+    const queryParams: SqlValue[] = [...seedParams, gamma, maxHops, minEdgeWeight, minDepth, fetchLimit];
 
     const rows = conn.prepare(sql).all(...queryParams);
     const now = Date.now();
-    const results: RankedSection[] = rows.map((r) => ({
+    let results: RankedSection[] = rows.map((r) => ({
       nodeId: String(r.node_id),
       filePath: String(r.file_path),
       headingLevel: Number(r.heading_level),
@@ -1428,6 +1461,33 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       depth: Number(r.depth),
       traversedEdgeIds: String(r.edge_path || '').split(',').filter(Boolean),
     }));
+
+    // R7 (AC18): For free-text queries, order neighbors that tie on path score by query similarity first,
+    // then documented final tie-break: depth ASC, node_id ASC.
+    if (freeTextQuery && results.length > 1) {
+      const qVec = computeSectionEmbedding(freeTextQuery, freeTextQuery, [], this.config.embeddingDim);
+      const qTerms = tokenizeForEmbedding(freeTextQuery);
+      const nodeMetaStmt = conn.prepare('SELECT body_text, embedding_blob FROM nodes WHERE node_id = ?');
+      const simMap = new Map<string, number>();
+      for (const item of results) {
+        const nr = nodeMetaStmt.get(item.nodeId);
+        const vec = deserializeEmbedding(nr?.embedding_blob as Uint8Array | null);
+        const cos = Math.max(0, cosineSimilarity(qVec, vec));
+        const hay = `${item.headingTitle} ${item.contentPreview} ${String(nr?.body_text ?? '')}`.toLowerCase();
+        let hits = 0;
+        for (const t of qTerms) if (hay.includes(t)) hits++;
+        const lex = qTerms.length ? hits / qTerms.length : 0;
+        simMap.set(item.nodeId, roundWeight(0.6 * cos + 0.4 * lex));
+      }
+      results.sort(
+        (a, b) =>
+          b.relevanceScore - a.relevanceScore ||
+          (simMap.get(b.nodeId) ?? 0) - (simMap.get(a.nodeId) ?? 0) ||
+          a.depth - b.depth ||
+          a.nodeId.localeCompare(b.nodeId),
+      );
+      results = results.slice(0, topK);
+    }
 
     // Stamp last_traversed_at and optionally record evaluation telemetry when sessionId is provided
     const traversedSet = new Set(results.flatMap((r) => r.traversedEdgeIds));
