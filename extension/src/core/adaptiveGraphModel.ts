@@ -23,6 +23,7 @@ export type AdaptiveEdgeType =
   | 'SHARES_CONCEPT'
   | 'SEMANTIC';
 
+export const GRAPH_SCHEMA_VERSION = 2;
 export const STRUCTURAL_BASE_WEIGHT = 0.85;
 export const DEFAULT_SEMANTIC_THRESHOLD = 0.65;
 export const DEFAULT_HOP_DECAY = 0.85;
@@ -30,8 +31,104 @@ export const WEIGHT_MIN = 0.05;
 export const WEIGHT_MAX = 1.0;
 export const DEFAULT_ALPHA = 0.15;
 export const DEFAULT_BETA = 0.20;
+export const DEFAULT_IGNORE_STREAK_THRESHOLD = 3;
 export const IMPLICIT_IGNORE_SIGNAL = -0.05;
 export const EMBEDDING_DIM = 128;
+
+export type AgentSignalPolicy = 'cap-at-base' | 'full' | 'block';
+
+export interface AdaptiveGraphConfig {
+  structuralBaseWeight: number;
+  semanticThreshold: number;
+  hopDecay: number;
+  weightMin: number;
+  weightMax: number;
+  alpha: number;
+  beta: number;
+  ignoreStreakThreshold: number;
+  implicitIgnoreSignal: number;
+  embeddingDim: number;
+  maxInferredEdgesPerNode: number;
+  conceptMinShared: number;
+  conceptMaxWeight: number;
+  agentSignalPolicy: AgentSignalPolicy;
+}
+
+export const DEFAULT_GRAPH_CONFIG: Readonly<AdaptiveGraphConfig> = Object.freeze({
+  structuralBaseWeight: STRUCTURAL_BASE_WEIGHT,
+  semanticThreshold: DEFAULT_SEMANTIC_THRESHOLD,
+  hopDecay: DEFAULT_HOP_DECAY,
+  weightMin: WEIGHT_MIN,
+  weightMax: WEIGHT_MAX,
+  alpha: DEFAULT_ALPHA,
+  beta: DEFAULT_BETA,
+  ignoreStreakThreshold: DEFAULT_IGNORE_STREAK_THRESHOLD,
+  implicitIgnoreSignal: IMPLICIT_IGNORE_SIGNAL,
+  embeddingDim: EMBEDDING_DIM,
+  maxInferredEdgesPerNode: 24,
+  conceptMinShared: 3,
+  conceptMaxWeight: 0.80,
+  agentSignalPolicy: 'cap-at-base',
+});
+
+/** Parameters that affect indexed nodes, embeddings, edges, or base weights and require `--force` rebuild on change. */
+export const INDEX_AFFECTING_CONFIG_KEYS: readonly (keyof AdaptiveGraphConfig)[] = [
+  'structuralBaseWeight',
+  'semanticThreshold',
+  'embeddingDim',
+  'maxInferredEdgesPerNode',
+  'conceptMinShared',
+  'conceptMaxWeight',
+];
+
+export function resolveGraphConfig(overrides: Partial<AdaptiveGraphConfig> = {}): AdaptiveGraphConfig {
+  const num = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+  const int = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : fallback;
+  const policy = overrides.agentSignalPolicy === 'cap-at-base' || overrides.agentSignalPolicy === 'full' || overrides.agentSignalPolicy === 'block'
+    ? overrides.agentSignalPolicy
+    : DEFAULT_GRAPH_CONFIG.agentSignalPolicy;
+
+  return {
+    structuralBaseWeight: num(overrides.structuralBaseWeight, DEFAULT_GRAPH_CONFIG.structuralBaseWeight, 0.05, 1.0),
+    semanticThreshold: num(overrides.semanticThreshold, DEFAULT_GRAPH_CONFIG.semanticThreshold, 0.05, 1.0),
+    hopDecay: num(overrides.hopDecay, DEFAULT_GRAPH_CONFIG.hopDecay, 0.05, 1.0),
+    weightMin: num(overrides.weightMin, DEFAULT_GRAPH_CONFIG.weightMin, 0.001, 0.99),
+    weightMax: num(overrides.weightMax, DEFAULT_GRAPH_CONFIG.weightMax, 0.1, 1.0),
+    alpha: num(overrides.alpha, DEFAULT_GRAPH_CONFIG.alpha, 0.001, 1.0),
+    beta: num(overrides.beta, DEFAULT_GRAPH_CONFIG.beta, 0.001, 1.0),
+    ignoreStreakThreshold: int(overrides.ignoreStreakThreshold, DEFAULT_GRAPH_CONFIG.ignoreStreakThreshold, 1, 100),
+    implicitIgnoreSignal: num(overrides.implicitIgnoreSignal, DEFAULT_GRAPH_CONFIG.implicitIgnoreSignal, -1.0, -0.001),
+    embeddingDim: int(overrides.embeddingDim, DEFAULT_GRAPH_CONFIG.embeddingDim, 16, 1024),
+    maxInferredEdgesPerNode: int(overrides.maxInferredEdgesPerNode, DEFAULT_GRAPH_CONFIG.maxInferredEdgesPerNode, 0, 10000),
+    conceptMinShared: int(overrides.conceptMinShared, DEFAULT_GRAPH_CONFIG.conceptMinShared, 1, 50),
+    conceptMaxWeight: num(overrides.conceptMaxWeight, DEFAULT_GRAPH_CONFIG.conceptMaxWeight, 0.1, 1.0),
+    agentSignalPolicy: policy,
+  };
+}
+
+export function diffIndexAffectingConfig(
+  stored: Partial<AdaptiveGraphConfig>,
+  current: AdaptiveGraphConfig,
+): Array<{ key: keyof AdaptiveGraphConfig; stored: unknown; current: unknown }> {
+  const diffs: Array<{ key: keyof AdaptiveGraphConfig; stored: unknown; current: unknown }> = [];
+  for (const key of INDEX_AFFECTING_CONFIG_KEYS) {
+    if (stored[key] !== undefined && stored[key] !== current[key]) {
+      diffs.push({ key, stored: stored[key], current: current[key] });
+    }
+  }
+  return diffs;
+}
+
+export interface CarriedRuleRecord {
+  id: string;
+  kind: string;
+  file: string;
+  line: number;
+  reason: string;
+  target?: string;
+}
 
 export interface AdaptiveNodeRecord {
   nodeId: string;
@@ -237,11 +334,16 @@ function fnv1a32(str: string): number {
  * Compute a pure, deterministic L2-normalized 128-D float32 semantic vector from heading + section body + tags.
  * Depends strictly on the section's own text so incremental single-file updates match full crawls (NFR-4).
  */
-export function computeSectionEmbedding(headingTitle: string, bodyText: string, extraTags: readonly string[] = []): Float32Array {
-  const vec = new Float32Array(EMBEDDING_DIM);
+export function computeSectionEmbedding(
+  headingTitle: string,
+  bodyText: string,
+  extraTags: readonly string[] = [],
+  dim = EMBEDDING_DIM,
+): Float32Array {
+  const vec = new Float32Array(dim);
   const addWeighted = (feature: string, weight: number) => {
     const h = fnv1a32(feature);
-    const idx = h % EMBEDDING_DIM;
+    const idx = h % dim;
     const sign = (h & 0x10000) !== 0 ? -1 : 1;
     vec[idx] = (vec[idx] ?? 0) + sign * weight;
   };
@@ -268,10 +370,10 @@ export function computeSectionEmbedding(headingTitle: string, bodyText: string, 
   }
 
   let normSq = 0;
-  for (let i = 0; i < EMBEDDING_DIM; i++) normSq += (vec[i] ?? 0) * (vec[i] ?? 0);
+  for (let i = 0; i < dim; i++) normSq += (vec[i] ?? 0) * (vec[i] ?? 0);
   if (normSq > 0) {
     const inv = 1 / Math.sqrt(normSq);
-    for (let i = 0; i < EMBEDDING_DIM; i++) vec[i] = (vec[i] ?? 0) * inv;
+    for (let i = 0; i < dim; i++) vec[i] = (vec[i] ?? 0) * inv;
   }
   return vec;
 }
@@ -358,7 +460,10 @@ export function parseAdaptiveDocument(
   rawFilePath: string,
   content: string,
   updatedAt = Date.now(),
+  options: { embeddingDim?: number; structuralBaseWeight?: number } = {},
 ): ParsedAdaptiveDocument {
+  const embeddingDim = options.embeddingDim ?? EMBEDDING_DIM;
+  const structuralWeight = options.structuralBaseWeight ?? STRUCTURAL_BASE_WEIGHT;
   const filePath = normalizePath(rawFilePath);
   const rawLf = content.replace(/\r\n/g, '\n');
   // R9: Enforce audience-isolation non-interference: blank `{agent=skip}` subtrees and `:::human` blocks
@@ -396,7 +501,7 @@ export function parseAdaptiveDocument(
       sectionSlug: '',
       contentHash: sha256Hex(rootOwnBody),
       contentPreview: rootPreview,
-      embedding: computeSectionEmbedding(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags),
+      embedding: computeSectionEmbedding(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, embeddingDim),
       concepts: extractSectionConcepts(docTitle, `${docSummary}\n${lines.slice(fmParsed.bodyStartLine, firstHeadingLine).join('\n')}`, docTags, true),
       startLine: 1,
       endLine: totalLines,
@@ -440,7 +545,7 @@ export function parseAdaptiveDocument(
 
   const localEdges: AdaptiveEdgeRecord[] = [];
   const seenLocal = new Set<string>();
-  const addLocalEdge = (src: string, dst: string, type: AdaptiveEdgeType, weight = STRUCTURAL_BASE_WEIGHT) => {
+  const addLocalEdge = (src: string, dst: string, type: AdaptiveEdgeType, weight = structuralWeight) => {
     if (!src || !dst || src === dst) return;
     const key = `${src}\0${dst}\0${type}`;
     if (seenLocal.has(key)) return;
@@ -476,7 +581,7 @@ export function parseAdaptiveDocument(
       sectionSlug: uniqueSlug,
       contentHash: sha256Hex(`${h.level}:${h.text}\n${ownNormalized}`),
       contentPreview: makePreview(ownRawText) || h.text,
-      embedding: computeSectionEmbedding(h.text, ownRawText),
+      embedding: computeSectionEmbedding(h.text, ownRawText, [], embeddingDim),
       concepts: extractSectionConcepts(h.text, ownRawText, docTags, false),
       startLine: h.line + 1,
       endLine: Math.max(h.line + 1, subtreeEndExclusive),
@@ -488,11 +593,11 @@ export function parseAdaptiveDocument(
 
     while (stack.length && stack[stack.length - 1]!.level >= h.level) stack.pop();
     const parentId = stack.length ? stack[stack.length - 1]!.nodeId : rootNodeId;
-    addLocalEdge(parentId, nodeId, 'PARENT_OF', STRUCTURAL_BASE_WEIGHT);
-    addLocalEdge(nodeId, parentId, 'CHILD_OF', STRUCTURAL_BASE_WEIGHT);
+    addLocalEdge(parentId, nodeId, 'PARENT_OF', structuralWeight);
+    addLocalEdge(nodeId, parentId, 'CHILD_OF', structuralWeight);
 
     const prevSibling = lastSiblingByParent.get(parentId);
-    if (prevSibling) addLocalEdge(prevSibling, nodeId, 'NEXT_SECTION', STRUCTURAL_BASE_WEIGHT);
+    if (prevSibling) addLocalEdge(prevSibling, nodeId, 'NEXT_SECTION', structuralWeight);
     lastSiblingByParent.set(parentId, nodeId);
 
     stack.push({ level: h.level, nodeId });
@@ -572,6 +677,7 @@ export function parseAdaptiveDocument(
 export function resolveExplicitReferenceEdges(
   docs: readonly ParsedAdaptiveDocument[],
   updatedAt = Date.now(),
+  structuralBaseWeight = STRUCTURAL_BASE_WEIGHT,
 ): AdaptiveEdgeRecord[] {
   const docByPath = new Map<string, ParsedAdaptiveDocument>(docs.map((d) => [d.filePath, d]));
   const edges: AdaptiveEdgeRecord[] = [];
@@ -587,7 +693,7 @@ export function resolveExplicitReferenceEdges(
       const key = `${ref.sourceNodeId}\0${targetNodeId}\0REFERENCES`;
       if (seen.has(key)) continue;
       seen.add(key);
-      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, 'REFERENCES', STRUCTURAL_BASE_WEIGHT, updatedAt));
+      edges.push(makeEdge(ref.sourceNodeId, targetNodeId, 'REFERENCES', structuralBaseWeight, updatedAt));
     }
   }
   return edges;

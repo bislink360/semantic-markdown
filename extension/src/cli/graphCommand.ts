@@ -21,6 +21,8 @@ export const GRAPH_HELP = `Adaptive Semantic Graph (SQLite WAL knowledge graph i
       Record bounded reinforcement/decay feedback (and increment ignore_streak on untouched session candidates).
   smd graph inspect <file_path> [--top-k 15] [--json]
       Output intra-document heading hierarchy and top cross-document weighted links.
+  smd graph info [--dir <root>] [--json]
+      Print the stored smd version, schema version, graph parameters, and table counts in graph.db.
 `;
 
 export interface GraphCommandIo {
@@ -361,6 +363,30 @@ export function adaptiveFollowAppendix(
   }
 }
 
+export function runGraphInfo(args: Args, io: GraphCommandIo = defaultIo): number {
+  const startDir = args.values.get('--dir')?.[0] ?? args.positional[0] ?? process.cwd();
+  const resolved = resolveWorkspaceOrFail(startDir, false);
+  if (typeof resolved === 'string') { io.err(resolved); return 1; }
+  const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
+  try {
+    const info = engine.getGraphInfo();
+    if (args.flags.has('--json')) {
+      io.out(JSON.stringify(info, null, 2) + '\n');
+    } else {
+      io.out(`Graph DB: ${info.dbPath}\n`);
+      io.out(`smd version: ${info.smdVersion} · schema version: ${info.schemaVersion}\n`);
+      io.out(`Counts: ${info.counts.files} files, ${info.counts.nodes} nodes, ${info.counts.edges} edges, ${info.counts.feedbackEvents} feedback events\n`);
+      io.out(`Parameters: ${JSON.stringify(info.config)}\n`);
+    }
+    return 0;
+  } catch (e) {
+    io.err((e as Error).message);
+    return 1;
+  } finally {
+    engine.close();
+  }
+}
+
 export function runGraphSubcommand(args: Args, io: GraphCommandIo = defaultIo): number {
   const [sub, ...rest] = args.positional;
   const subArgs: Args = { ...args, positional: rest };
@@ -375,12 +401,14 @@ export function runGraphSubcommand(args: Args, io: GraphCommandIo = defaultIo): 
       return runGraphFeedback(subArgs, io);
     case 'inspect':
       return runGraphInspect(rest[0], subArgs, io);
+    case 'info':
+      return runGraphInfo(subArgs, io);
     case undefined:
     case 'help':
       io.out(GRAPH_HELP);
       return 0;
     default:
-      io.err(`Unknown graph subcommand "${sub}". Expected: init, index, query, feedback, inspect.\n\n${GRAPH_HELP}`);
+      io.err(`Unknown graph subcommand "${sub}". Expected: init, index, query, feedback, inspect, info.\n\n${GRAPH_HELP}`);
       return 1;
   }
 }

@@ -8,18 +8,20 @@ import {
   computeSectionEmbedding,
   computeUpdatedEdgeWeight,
   cosineSimilarity,
-  DEFAULT_HOP_DECAY,
-  DEFAULT_SEMANTIC_THRESHOLD,
+  DEFAULT_GRAPH_CONFIG,
   deserializeEmbedding,
-  IMPLICIT_IGNORE_SIGNAL,
+  diffIndexAffectingConfig,
+  GRAPH_SCHEMA_VERSION,
   parseAdaptiveDocument,
   resolveExplicitReferenceEdges,
+  resolveGraphConfig,
   roundWeight,
   serializeEmbedding,
-  STRUCTURAL_BASE_WEIGHT,
   tokenizeForEmbedding,
   type AdaptiveEdgeRecord,
+  type AdaptiveGraphConfig,
   type AdaptiveNodeRecord,
+  type CarriedRuleRecord,
   type DiffSummary,
   type EdgeSignal,
   type FeedbackEventRecord,
@@ -31,8 +33,48 @@ import {
   type WeightUpdateParams,
   type WriteCoordinator,
 } from '../core/adaptiveGraphModel';
+import { agentText } from '../core/audience';
 import { agentView, estimateTokens } from '../core/agentView';
+import { documentBlocks } from '../core/documentBlocks';
 import { normalizePath } from '../core/paths';
+import { CONFIG_FILES } from '../config';
+
+declare const __SMD_PKG_VERSION__: string | undefined;
+
+function currentSmdVersion(): string {
+  try {
+    if (typeof __SMD_PKG_VERSION__ === 'string' && __SMD_PKG_VERSION__) return __SMD_PKG_VERSION__;
+  } catch { /* unbundled tsx execution */ }
+  try {
+    const pkgPath = path.resolve(__dirname, '..', '..', 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+      if (parsed.version) return parsed.version;
+    }
+  } catch { /* fallback */ }
+  return '9.0.0';
+}
+
+/** Read optional `"graph"` configuration block from `smd.config.json`, `.smdrc`, or `.smdrc.json` in `workspaceRoot`. */
+export function loadWorkspaceGraphConfig(
+  workspaceRoot: string,
+  overrides: Partial<AdaptiveGraphConfig> = {},
+): AdaptiveGraphConfig {
+  const root = path.resolve(workspaceRoot);
+  let fileOverrides: Partial<AdaptiveGraphConfig> = {};
+  for (const name of CONFIG_FILES) {
+    const full = path.join(root, name);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as { graph?: Partial<AdaptiveGraphConfig> };
+      if (parsed && typeof parsed === 'object' && parsed.graph && typeof parsed.graph === 'object') {
+        fileOverrides = parsed.graph;
+      }
+      break;
+    } catch { /* ignore unreadable/malformed config */ }
+  }
+  return resolveGraphConfig({ ...fileOverrides, ...overrides });
+}
 
 /**
  * Embedded SQLite WAL engine for the Adaptive Semantic Markdown Graph Layer (Phases 1–4 of adaptive-semantic-graph.smd).
@@ -256,6 +298,11 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 
 CREATE INDEX IF NOT EXISTS idx_feedback_events_edge ON feedback_events(edge_id, created_at);
 
+CREATE TABLE IF NOT EXISTS graph_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS retrieval_evaluations (
     eval_id      INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id   TEXT NOT NULL,
@@ -372,6 +419,7 @@ interface StoredEdgeWeightState {
 export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   readonly workspaceRoot: string;
   readonly dbPath: string;
+  readonly config: AdaptiveGraphConfig;
   private readonly similarityThreshold: number;
   private readonly weightParams: WeightUpdateParams;
   private readonly ignoreDecayStreakThreshold: number;
@@ -384,13 +432,29 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       similarityThreshold?: number;
       weightParams?: WeightUpdateParams;
       ignoreDecayStreakThreshold?: number;
+      config?: Partial<AdaptiveGraphConfig>;
     } = {},
   ) {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.dbPath = options.dbPath ? path.resolve(options.dbPath) : resolveGraphDbPath(this.workspaceRoot);
-    this.similarityThreshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
-    this.weightParams = options.weightParams ?? {};
-    this.ignoreDecayStreakThreshold = options.ignoreDecayStreakThreshold ?? 3;
+    const explicitOverrides: Partial<AdaptiveGraphConfig> = {
+      ...(options.config ?? {}),
+      ...(options.similarityThreshold !== undefined ? { semanticThreshold: options.similarityThreshold } : {}),
+      ...(options.weightParams?.alpha !== undefined ? { alpha: options.weightParams.alpha } : {}),
+      ...(options.weightParams?.beta !== undefined ? { beta: options.weightParams.beta } : {}),
+      ...(options.weightParams?.wMin !== undefined ? { weightMin: options.weightParams.wMin } : {}),
+      ...(options.weightParams?.wMax !== undefined ? { weightMax: options.weightParams.wMax } : {}),
+      ...(options.ignoreDecayStreakThreshold !== undefined ? { ignoreStreakThreshold: options.ignoreDecayStreakThreshold } : {}),
+    };
+    this.config = loadWorkspaceGraphConfig(this.workspaceRoot, explicitOverrides);
+    this.similarityThreshold = this.config.semanticThreshold;
+    this.weightParams = {
+      alpha: this.config.alpha,
+      beta: this.config.beta,
+      wMin: this.config.weightMin,
+      wMax: this.config.weightMax,
+    };
+    this.ignoreDecayStreakThreshold = this.config.ignoreStreakThreshold;
   }
 
   /** Ensure `.semantic-md/graph.db` directory exists, open WAL connection, and initialize schema. */
@@ -449,6 +513,65 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     };
   }
 
+  /** Read stored schema version, smd version, config parameters, and counts from `graph.db` (R10). */
+  getGraphInfo(): {
+    workspaceRoot: string;
+    dbPath: string;
+    schemaVersion: number;
+    smdVersion: string;
+    config: AdaptiveGraphConfig;
+    counts: { files: number; nodes: number; edges: number; feedbackEvents: number };
+  } {
+    const conn = this.open();
+    const metaRows = conn.prepare('SELECT key, value FROM graph_meta').all();
+    const meta = new Map<string, string>(metaRows.map((r) => [String(r.key), String(r.value)]));
+    let storedConfig: Partial<AdaptiveGraphConfig> = {};
+    if (meta.has('config_json')) {
+      try {
+        storedConfig = JSON.parse(meta.get('config_json')!) as Partial<AdaptiveGraphConfig>;
+      } catch { /* fallback to resolved config */ }
+    }
+    return {
+      workspaceRoot: this.workspaceRoot,
+      dbPath: this.dbPath,
+      schemaVersion: Number(meta.get('schema_version') ?? GRAPH_SCHEMA_VERSION),
+      smdVersion: meta.get('smd_version') ?? currentSmdVersion(),
+      config: resolveGraphConfig({ ...DEFAULT_GRAPH_CONFIG, ...storedConfig }),
+      counts: this.counts(),
+    };
+  }
+
+  private writeGraphMeta(conn: SqliteDatabase): void {
+    const upsert = conn.prepare(
+      'INSERT INTO graph_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    );
+    upsert.run('schema_version', String(GRAPH_SCHEMA_VERSION));
+    upsert.run('smd_version', currentSmdVersion());
+    upsert.run('config_json', JSON.stringify(this.config));
+  }
+
+  /**
+   * R10 (AC24): Refuse to mix an existing `graph.db` with different index-affecting settings without `--force`.
+   */
+  assertConfigCompatible(): void {
+    const conn = this.open();
+    const row = conn.prepare("SELECT value FROM graph_meta WHERE key = 'config_json'").get();
+    if (!row?.value) return;
+    let stored: Partial<AdaptiveGraphConfig>;
+    try {
+      stored = JSON.parse(String(row.value)) as Partial<AdaptiveGraphConfig>;
+    } catch {
+      return;
+    }
+    const diffs = diffIndexAffectingConfig(stored, this.config);
+    if (diffs.length > 0) {
+      const desc = diffs.map((d) => `${d.key} (db=${String(d.stored)}, config=${String(d.current)})`).join(', ');
+      throw new Error(
+        `Graph configuration mismatch for ${desc}. Run "smd graph index --force" to rebuild ${this.dbPath} with the new settings.`,
+      );
+    }
+  }
+
   /**
    * Bootstrap, incremental sync, or zero-downtime shadow-table atomic full rebuild (`smd index [--force] [--reset-weights]`).
    */
@@ -460,6 +583,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     const existingFilesCount = Number(conn.prepare('SELECT COUNT(*) AS c FROM files').get()?.c ?? 0);
     const isBootstrap = existingFilesCount === 0;
     const useAtomicShadow = Boolean(options.force || isBootstrap);
+
+    if (!useAtomicShadow) {
+      this.assertConfigCompatible();
+    }
 
     const diskRelFiles = crawlMarkdownFiles(this.workspaceRoot);
 
@@ -484,7 +611,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         } catch {
           continue;
         }
-        const parsed = parseAdaptiveDocument(rel, content, now);
+        const parsed = parseAdaptiveDocument(rel, content, now, {
+          embeddingDim: this.config.embeddingDim,
+          structuralBaseWeight: this.config.structuralBaseWeight,
+        });
         if (parsed.warnings.length) warnings.push(...parsed.warnings);
         if (trackedMap.get(rel) === parsed.fileHash) {
           skipped++;
@@ -530,7 +660,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     for (const rel of diskRelFiles) {
       try {
         const content = fs.readFileSync(path.join(this.workspaceRoot, rel), 'utf8');
-        const doc = parseAdaptiveDocument(rel, content, now);
+        const doc = parseAdaptiveDocument(rel, content, now, {
+          embeddingDim: this.config.embeddingDim,
+          structuralBaseWeight: this.config.structuralBaseWeight,
+        });
         if (doc.warnings.length) warnings.push(...doc.warnings);
         parsedDocs.push(doc);
       } catch { /* skip unreadable */ }
@@ -538,7 +671,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
     const allNodes: AdaptiveNodeRecord[] = parsedDocs.flatMap((d) => d.nodes);
     const localEdges: AdaptiveEdgeRecord[] = parsedDocs.flatMap((d) => d.localEdges);
-    const refEdges = resolveExplicitReferenceEdges(parsedDocs, now);
+    const refEdges = resolveExplicitReferenceEdges(parsedDocs, now, this.config.structuralBaseWeight);
 
     // Symmetric cross-document SHARES_CONCEPT and SEMANTIC edges
     const crossEdges: AdaptiveEdgeRecord[] = [];
@@ -696,6 +829,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         ${LIVE_INDEXES_SQL}
         COMMIT;
       `);
+      this.writeGraphMeta(conn);
     } finally {
       conn.exec('PRAGMA foreign_keys = ON;');
     }
@@ -728,7 +862,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
 
   onFileWriteSync(filePath: string, newContent: string, now = Date.now()): DiffSummary {
     const relPath = this.normalizeWorkspaceFile(filePath);
-    const parsed = parseAdaptiveDocument(relPath, newContent, now);
+    const parsed = parseAdaptiveDocument(relPath, newContent, now, {
+      embeddingDim: this.config.embeddingDim,
+      structuralBaseWeight: this.config.structuralBaseWeight,
+    });
     return this.applyParsedFileWrite(parsed, now, this.similarityThreshold);
   }
 
@@ -801,8 +938,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
         edgeType: 'REFERENCES',
-        baseWeight: STRUCTURAL_BASE_WEIGHT,
-        currentWeight: STRUCTURAL_BASE_WEIGHT,
+        baseWeight: this.config.structuralBaseWeight,
+        currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
         decayCount: 0,
         lastTraversedAt: null,
@@ -822,8 +959,8 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         sourceId: ref.sourceNodeId,
         targetId: targetNodeId,
         edgeType: 'REFERENCES',
-        baseWeight: STRUCTURAL_BASE_WEIGHT,
-        currentWeight: STRUCTURAL_BASE_WEIGHT,
+        baseWeight: this.config.structuralBaseWeight,
+        currentWeight: this.config.structuralBaseWeight,
         reinforcementCount: 0,
         decayCount: 0,
         lastTraversedAt: null,
@@ -1107,9 +1244,9 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
     if (direct.length) return direct;
 
-    // 2. Free-text hybrid lexical + 128-D semantic cosine seed resolution
+    // 2. Free-text hybrid lexical + semantic cosine seed resolution
     const queryText = inputs.join(' ');
-    const queryVec = computeSectionEmbedding(queryText, queryText);
+    const queryVec = computeSectionEmbedding(queryText, queryText, [], this.config.embeddingDim);
     const queryTerms = tokenizeForEmbedding(queryText);
     const rows = conn.prepare('SELECT node_id, heading_title, content_preview, embedding_blob FROM nodes').all();
 
@@ -1150,10 +1287,11 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   ): RankedSection[] {
     const started = performance.now();
     const conn = this.open();
+    this.assertConfigCompatible();
     const maxHops = Math.max(1, Math.min(6, options.hops ?? 2));
     const topK = Math.max(1, Math.min(100, options.topK ?? 10));
     const minEdgeWeight = options.minWeight ?? 0.25;
-    const gamma = options.gamma ?? DEFAULT_HOP_DECAY;
+    const gamma = options.gamma ?? this.config.hopDecay;
     const bidirectional = Boolean(options.bidirectional);
 
     const seeds = this.resolveSeedNodes(queryOrSeedNodes);
@@ -1400,7 +1538,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
           const nextStreak = Number(row.ignore_streak ?? 0) + 1;
           if (nextStreak >= this.ignoreDecayStreakThreshold) {
             setStreak.run(0, eid);
-            implicitDecaySignals.push({ edgeId: eid, signal: IMPLICIT_IGNORE_SIGNAL });
+            implicitDecaySignals.push({ edgeId: eid, signal: this.config.implicitIgnoreSignal });
           } else {
             setStreak.run(nextStreak, eid);
           }
@@ -1426,10 +1564,10 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
   retrieveContextViewSync(
     queryOrSeedNodes: string | readonly string[],
     options: TraversalOptions & { maxTokens?: number; brief?: boolean; lineRefs?: boolean } = {},
-  ): { sections: RankedSection[]; text: string; tokens: number; candidateEdgeIds: string[] } {
+  ): { sections: RankedSection[]; text: string; tokens: number; candidateEdgeIds: string[]; carriedRules: CarriedRuleRecord[] } {
     const sections = this.retrieveContextSync(queryOrSeedNodes, options);
     const candidateEdgeIds = [...new Set(sections.flatMap((s) => s.traversedEdgeIds))];
-    if (!sections.length) return { sections, text: '', tokens: 0, candidateEdgeIds };
+    if (!sections.length) return { sections, text: '', tokens: 0, candidateEdgeIds, carriedRules: [] };
 
     // Group sections by file in order of highest relevance score
     const fileOrder: string[] = [];
@@ -1464,6 +1602,16 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     }
 
     const plans: FilePlan[] = [];
+    const carriedRules: CarriedRuleRecord[] = [];
+    const seenCarried = new Set<string>();
+    const recordCarriedRule = (rule: CarriedRuleRecord) => {
+      const key = `${rule.file}:${rule.line}:${rule.id}:${rule.reason}`;
+      if (seenCarried.has(key)) return;
+      seenCarried.add(key);
+      carriedRules.push(rule);
+    };
+    const BINDING_KINDS = new Set(['agent', 'constraint', 'danger', 'non-goals']);
+
     for (const relFile of fileOrder) {
       const fullPath = path.resolve(this.workspaceRoot, relFile);
       if (!fs.existsSync(fullPath)) continue;
@@ -1481,6 +1629,37 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
       const sectionQueries = wantsWhole
         ? undefined
         : [...new Set(hits.map((h) => h.sectionSlug || h.headingTitle).filter(Boolean))];
+
+      // Collect structured carried-rule metadata (R10 AC25) from agent-visible blocks in this file
+      const visibleText = agentText(rawText);
+      for (const blk of documentBlocks(visibleText)) {
+        const isAcceptedDecision = blk.type === 'decision' && String(blk.attrs.status || '').toLowerCase() === 'accepted';
+        if (!BINDING_KINDS.has(blk.type) && !isAcceptedDecision) continue;
+        const id = typeof blk.attrs.id === 'string' && blk.attrs.id.trim() ? blk.attrs.id.trim() : blk.type;
+        const scope = typeof blk.attrs.scope === 'string' ? blk.attrs.scope.trim().toLowerCase() : '';
+        const appliesTo = typeof blk.attrs['applies-to'] === 'string' ? blk.attrs['applies-to'].trim() : '';
+        // Only record document-scoped or matched-section rules for this file (cross-file applies-to handled in R5)
+        const inHitSection = hits.some((h) => (blk.line + 1) >= h.startLine && (blk.line + 1) <= h.endLine);
+        if (appliesTo && !inHitSection) continue;
+        if (scope === 'document' || (!appliesTo && !scope && (blk.type === 'agent' || blk.type === 'danger' || blk.type === 'non-goals'))) {
+          recordCarriedRule({
+            id,
+            kind: blk.type,
+            file: relFile,
+            line: blk.line + 1,
+            reason: `document scope in ${relFile}`,
+          });
+        } else if (inHitSection) {
+          recordCarriedRule({
+            id,
+            kind: blk.type,
+            file: relFile,
+            line: blk.line + 1,
+            reason: appliesTo ? `applies-to ${appliesTo}` : `section scope in ${relFile}`,
+            ...(appliesTo ? { target: appliesTo } : {}),
+          });
+        }
+      }
 
       const fullView = agentView(rawText, {
         ...(sectionQueries ? { sections: sectionQueries, exactSections: true } : {}),
@@ -1534,7 +1713,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
         usedTokens += p.fullTokens;
       }
       const text = blocks.length ? `${blocks.join('\n\n')}\n` : '';
-      return { sections, text, tokens: usedTokens, candidateEdgeIds };
+      return { sections, text, tokens: usedTokens, candidateEdgeIds, carriedRules };
     }
 
     // R4 two-pass cross-file budgeting:
@@ -1584,7 +1763,7 @@ export class AdaptiveGraphEngine implements WriteCoordinator, SemanticGraph {
     } else {
       usedTokens = finalTokens;
     }
-    return { sections, text, tokens: usedTokens, candidateEdgeIds };
+    return { sections, text, tokens: usedTokens, candidateEdgeIds, carriedRules };
   }
 
   /**
