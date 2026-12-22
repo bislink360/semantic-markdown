@@ -1,5 +1,10 @@
 // Block Editor wire protocol: message types, runtime validation (readEditorMessage), and image magic-byte sniffing.
 import { FRONT_MATTER_FIELDS } from './core/frontMatterEdit';
+import {
+  INTERACTIVE_ACTIONS,
+  type InteractiveAction,
+  type InteractiveKind,
+} from './core/interactiveEdit';
 import type { LineRange } from './core/sourceEdit';
 import { TABLE_ALIGNS, type TableAlign, type TableCellRef } from './core/tableEdit';
 
@@ -36,6 +41,7 @@ export type EditorMessage =
   | { type: 'getFixes'; key: string; requestId: number }
   | ApplyFixMessage
   | ReviewMessage
+  | InteractiveMessage
   | { type: 'toggleTask'; line: number }
   | { type: 'openLink'; href: string }
   | { type: 'revealLine'; line: number }
@@ -99,6 +105,23 @@ export interface ReviewMessage {
   editId?: string;
 }
 
+export type { InteractiveAction, InteractiveKind };
+
+export interface InteractiveMessage {
+  type: 'interactive';
+  key: string;
+  action: InteractiveAction;
+  text?: string;
+  editId?: string;
+}
+
+export interface InteractiveView {
+  kind: InteractiveKind;
+  id?: string;
+  status: string;
+  actions: InteractiveAction[];
+}
+
 /** The messages the session itself answers; the provider runs the others (toggleTask, openLink, revealLine). */
 export type SessionMessage = Exclude<EditorMessage, { type: 'toggleTask' | 'openLink' | 'revealLine' }>;
 
@@ -148,6 +171,7 @@ export interface BlockView {
   inline?: InlineView[];
   table?: TableView;
   review?: ReviewView;
+  interactive?: InteractiveView;
 }
 
 export interface ReviewView {
@@ -416,6 +440,13 @@ const READERS: Readonly<Record<string, Reader>> = {
   applyFix: readApplyFix,
   review: (m) => (isKey(m.key) && REVIEW_ACTIONS.includes(m.action as ReviewAction) && optionalId(m.editId)
     ? withId({ type: 'review', key: m.key, action: m.action as ReviewAction }, m.editId) : undefined),
+  interactive: (m) => {
+    if (!isKey(m.key) || !INTERACTIVE_ACTIONS.includes(m.action as InteractiveAction) || !optionalId(m.editId)) return undefined;
+    if (m.text !== undefined && !isText(m.text, 20_000)) return undefined;
+    const msg: InteractiveMessage = { type: 'interactive', key: m.key, action: m.action as InteractiveAction };
+    if (typeof m.text === 'string') msg.text = m.text;
+    return withId(msg, m.editId);
+  },
   toggleTask: (m) => (isCount(m.line) ? { type: 'toggleTask', line: m.line } : undefined),
   openLink: (m) => (isText(m.href, 4096) && m.href !== '' ? { type: 'openLink', href: m.href } : undefined),
   revealLine: (m) => (isCount(m.line) ? { type: 'revealLine', line: m.line } : undefined),

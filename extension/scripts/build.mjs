@@ -61,6 +61,14 @@ const builds = [
     minify: !watch,
     logLevel: 'info',
   }),
+  // Interactive semantic action controls hydrated inside the VS Code Preview webview (after media/runtime.js).
+  browserBundle({
+    entryPoints: [join(root, 'src', 'webview', 'previewActions.ts')],
+    outfile: join(root, 'dist', 'webview', 'preview-actions.js'),
+    format: 'iife',
+    minify: !watch,
+    logLevel: 'info',
+  }),
 ];
 
 if (watch) {

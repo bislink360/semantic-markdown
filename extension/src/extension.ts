@@ -11,6 +11,7 @@ import { readerFor } from './files';
 import { registerAgentView } from './agentViewUi';
 import { registerBlockEditor } from './blockEditor';
 import { registerEditorFeatures } from './editorFeatures';
+import type { ContainerBlockUpdate, InteractiveAction, InteractiveKind } from './core/interactiveEdit';
 import { extendMarkdownIt } from './markdownPreview';
 import { docFile, PreviewManager, renderOptions } from './preview';
 import { registerStatusWorkflow } from './statusWorkflow';
@@ -44,8 +45,19 @@ export function activate(context: vscode.ExtensionContext): SmdExtensionApi {
   context.subscriptions.push(
     previews,
 
-    // Internal (not in the command palette): lets integration tests inspect what a preview rendered.
+    // Internal (not in the command palette): lets integration tests inspect and drive an open preview.
     vscode.commands.registerCommand('smd._previewStatus', (uri: string) => previews.status(uri)),
+    vscode.commands.registerCommand(
+      'smd._previewAction',
+      (
+        uri: string,
+        request: { line: number; kind: InteractiveKind; action: InteractiveAction; text?: string; by?: string; today?: string },
+      ) => previews.runAction(uri, request),
+    ),
+    vscode.commands.registerCommand(
+      'smd._previewEditBlock',
+      (uri: string, request: ContainerBlockUpdate & { today?: string }) => previews.runBlockEdit(uri, request),
+    ),
 
     vscode.commands.registerCommand('smd.openPreview', () => {
       const doc = activeSmd();

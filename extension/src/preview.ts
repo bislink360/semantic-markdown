@@ -1,14 +1,24 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { BlockEditorHost } from './blockEditorHost';
+import { readEditorMessage } from './blockEditorSession';
 import { renderSmd, type RenderOptions } from './core';
 import { renderSemanticGraphView } from './core/graphVisualizer';
 import { blockActiveContent } from './core/activeContent';
 import { escapeHtml } from './core/attrs';
 import { hasIncludes } from './core/include';
+import {
+  editableBlocks,
+  interactiveBlocks,
+  type ContainerBlockUpdate,
+  type InteractiveAction,
+  type InteractiveKind,
+} from './core/interactiveEdit';
 import { readerFor } from './files';
+import { readPreviewEditBlockMessage, readPreviewInteractiveMessage } from './previewActionProtocol';
 import { tryLoadVisualWeights } from './services/adaptiveGraphStore';
 import { PreviewSync, readPosition } from './previewSync';
-import { openLink, revealLine, toggleTask } from './webviewActions';
+import { applyDocumentBlockEdit, applyDocumentInteractiveAction, openLink, revealLine, toggleTask } from './webviewActions';
 import { webviewShell } from './webviewShell';
 
 /** Live preview and companion graph webviews, keyed per .smd document. */
@@ -43,7 +53,7 @@ export class PreviewManager implements vscode.Disposable {
     );
   }
 
-  show(document: vscode.TextDocument, toSide: boolean, initialTab: 'preview' | 'graph' = 'preview'): void {
+  show(document: vscode.TextDocument, toSide: boolean, initialTab: 'preview' | 'edit' | 'graph' = 'preview'): void {
     const key = document.uri.toString();
     const existing = this.previews.get(key);
     const column = toSide ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
@@ -72,6 +82,22 @@ export class PreviewManager implements vscode.Disposable {
   /** What the webview last reported rendering (diagram/math/error counts). Used by tests. */
   status(uri: string): RenderStatus | undefined {
     return this.previews.get(uri)?.lastStatus;
+  }
+
+  /** Run an interactive preview action directly on an open preview's document (used by integration tests). */
+  runAction(
+    uri: string,
+    request: { line: number; kind: InteractiveKind; action: InteractiveAction; text?: string; by?: string; today?: string },
+  ): Promise<{ ok: true; message: string; version: number } | { ok: false; error: string }> | undefined {
+    return this.previews.get(uri)?.runAction(request);
+  }
+
+  /** Run a quick-edit block update directly on an open preview's document (used by integration tests). */
+  runBlockEdit(
+    uri: string,
+    request: ContainerBlockUpdate & { today?: string },
+  ): Promise<{ ok: true; message: string; version: number } | { ok: false; error: string }> | undefined {
+    return this.previews.get(uri)?.runBlockEdit(request);
   }
 
   dispose(): void {
@@ -116,6 +142,10 @@ export interface RenderStatus {
   renders: number;
   /** How the page found its place when it loaded: "state", "host", "none", or "waiting" while it has no layout yet. */
   restore?: string;
+  /** Number of interactive semantic blocks hydrated on the preview page. */
+  interactive?: number;
+  /** Number of quick-editable semantic cards hydrated on the preview page. */
+  editable?: number;
 }
 
 class Preview {
@@ -130,17 +160,24 @@ class Preview {
   private htmlVersion: number;
   /** True when edits arrived while hidden and the panel must re-render when shown again. */
   private dirty = false;
+  /** Lazily instantiated BlockEditorHost backing the embedded `Edit` tab inside the Preview panel. */
+  private editorHost: BlockEditorHost | undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly document: vscode.TextDocument,
     column: vscode.ViewColumn,
     private readonly panelKind: 'preview' | 'graph',
-    private readonly initialTab: 'preview' | 'graph',
+    private readonly initialTab: 'preview' | 'edit' | 'graph',
     onDispose: () => void,
   ) {
     const docDir = vscode.Uri.file(path.dirname(document.uri.fsPath));
-    const roots = [vscode.Uri.joinPath(context.extensionUri, 'media'), docDir, ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri)];
+    const roots = [
+      vscode.Uri.joinPath(context.extensionUri, 'media'),
+      vscode.Uri.joinPath(context.extensionUri, 'dist', 'webview'),
+      docDir,
+      ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri),
+    ];
     const baseName = path.basename(document.fileName);
     this.panel = vscode.window.createWebviewPanel(
       panelKind === 'graph' ? 'smd.graph' : 'smd.preview',
@@ -170,6 +207,7 @@ class Preview {
     });
     this.panel.onDidDispose(() => {
       clearTimeout(this.timer);
+      this.editorHost?.dispose();
       onDispose();
     });
   }
@@ -182,6 +220,7 @@ class Preview {
 
   scheduleUpdate(changes: readonly vscode.TextDocumentContentChangeEvent[] = []): void {
     this.sync.record(this.document.version, changes.map((c) => ({ startLine: c.range.start.line, endLine: c.range.end.line, text: c.text })));
+    if (this.editorHost && changes.length > 0) this.editorHost.recordChange(this.document.version, changes);
     clearTimeout(this.timer);
     if (!this.panel.visible) {
       this.dirty = true;
@@ -191,10 +230,23 @@ class Preview {
     this.timer = setTimeout(() => this.update(), 200);
   }
 
-  selectTab(tab: 'preview' | 'graph'): void {
+  selectTab(tab: 'preview' | 'edit' | 'graph'): void {
     if (this.panelKind === 'preview') {
       this.panel.webview.postMessage({ type: 'selectViewTab', tab });
     }
+  }
+
+  private ensureEditorHost(): BlockEditorHost {
+    if (!this.editorHost) {
+      this.editorHost = new BlockEditorHost(this.document, {
+        renderOptions: () => renderOptions(this.document),
+        themePref: themePreference,
+        post: (message) => void this.panel.webview.postMessage(message),
+        onDiagnosticsChanged: () => this.scheduleUpdate(),
+        isVisible: () => this.panel.visible,
+      });
+    }
+    return this.editorHost;
   }
 
   private renderGraph(text: string) {
@@ -240,6 +292,8 @@ class Preview {
       return;
     }
     const result = renderSmd(text, renderOptions(this.document));
+    const interactive = interactiveBlocks(text, docFile(this.document));
+    const editable = editableBlocks(text);
     // The message is lost if the webview is being torn down or is still loading. The edits stay in `sync`
     // until the page says it has them, and a page that loads from an older `webview.html` asks again ("ready").
     this.panel.webview.postMessage({
@@ -248,10 +302,13 @@ class Preview {
       graphHtml: graph.html,
       graphSummary: `${graph.stats.nodes}·${graph.stats.edges}`,
       themePref: themePreference(result.frontMatter),
+      interactive,
+      editable,
       version,
       since,
       edits,
     });
+    if (this.editorHost) this.editorHost.update();
     if (this.deferredScrollLine !== undefined) {
       const line = this.deferredScrollLine;
       this.deferredScrollLine = undefined;
@@ -279,26 +336,38 @@ class Preview {
     const graph = this.renderGraph(text);
     if (this.panelKind === 'preview') {
       const result = renderSmd(text, renderOptions(this.document));
-      const isGraphStart = this.initialTab === 'graph';
+      const interactive = interactiveBlocks(text, docFile(this.document));
+      const editable = editableBlocks(text);
+      const startTab = this.initialTab;
+      const paCss = media('preview-actions.css');
+      const edCss = media('block-editor.css');
+      const paScript = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'preview-actions.js')).toString();
+      const edScript = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview', 'block-editor.js')).toString();
       const viewBar =
-        `<div class="smd-preview-viewbar smd-u-no-print" role="tablist" aria-label="Preview views">` +
-          `<button type="button" role="tab" id="smd-view-tab-preview" class="smd-preview-viewtab" data-view-tab="preview" aria-controls="smd-root" aria-selected="${String(!isGraphStart)}" tabindex="${isGraphStart ? '-1' : '0'}">Preview</button>` +
-          `<button type="button" role="tab" id="smd-view-tab-graph" class="smd-preview-viewtab" data-view-tab="graph" aria-controls="smd-graph-root" aria-selected="${String(isGraphStart)}" tabindex="${isGraphStart ? '0' : '-1'}">Graph <span id="smd-view-graph-count" class="smd-preview-viewcount">${graph.stats.nodes}·${graph.stats.edges}</span></button>` +
+        `<div class="smd-preview-viewbar smd-u-no-print" role="tablist" aria-label="Preview views" data-smd-bound="1">` +
+          `<button type="button" role="tab" id="smd-view-tab-preview" class="smd-preview-viewtab" data-view-tab="preview" aria-controls="smd-root" aria-selected="${String(startTab === 'preview')}" tabindex="${startTab === 'preview' ? '0' : '-1'}">Preview</button>` +
+          `<button type="button" role="tab" id="smd-view-tab-edit" class="smd-preview-viewtab" data-view-tab="edit" aria-controls="smd-edit-root" aria-selected="${String(startTab === 'edit')}" tabindex="${startTab === 'edit' ? '0' : '-1'}">Edit</button>` +
+          `<button type="button" role="tab" id="smd-view-tab-graph" class="smd-preview-viewtab" data-view-tab="graph" aria-controls="smd-graph-root" aria-selected="${String(startTab === 'graph')}" tabindex="${startTab === 'graph' ? '0' : '-1'}">Graph <span id="smd-view-graph-count" class="smd-preview-viewcount">${graph.stats.nodes}·${graph.stats.edges}</span></button>` +
         `</div>`;
       const body =
         `${viewBar}` +
-        `<main id="smd-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-preview"${isGraphStart ? ' hidden' : ''} data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}">${blockActiveContent(result.html)}</main>` +
-        `<section id="smd-graph-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-graph"${isGraphStart ? '' : ' hidden'}>${graph.html}</section>`;
+        `<main id="smd-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-preview"${startTab === 'preview' ? '' : ' hidden'} data-smd-sync="${escapeHtml(JSON.stringify(this.sync.snapshot(this.document.version)))}" data-smd-interactive="${escapeHtml(JSON.stringify(interactive))}" data-smd-editable="${escapeHtml(JSON.stringify(editable))}">${blockActiveContent(result.html)}</main>` +
+        `<section id="smd-edit-root" class="smd-view-pane smd-ed-body" role="tabpanel" aria-labelledby="smd-view-tab-edit"${startTab === 'edit' ? '' : ' hidden'}><div id="smd-ed-toolbar"></div><div id="smd-ed-root" class="smd-ed-root"></div></section>` +
+        `<section id="smd-graph-root" class="smd-view-pane" role="tabpanel" aria-labelledby="smd-view-tab-graph"${startTab === 'graph' ? '' : ' hidden'}>${graph.html}</section>`;
       return webviewShell({
         cspSource: webview.cspSource,
         lang: result.lang ?? 'en',
         htmlAttributes: { 'data-smd-theme-pref': themePreference(result.frontMatter) },
         baseHref: `${base}/`,
-        styles: [media('vendor', 'katex', 'katex.min.css'), media('smd.css')],
+        styles: [media('vendor', 'katex', 'katex.min.css'), media('smd.css'), paCss, edCss],
         bodyClass: 'smd-body',
-        bodyAttributes: isGraphStart ? { 'data-smd-initial-tab': 'graph' } : undefined,
+        bodyAttributes: {
+          'data-smd-pa-css': paCss,
+          'data-smd-ed-css': edCss,
+          ...(startTab !== 'preview' ? { 'data-smd-initial-tab': startTab } : {}),
+        },
         body,
-        scripts: [media('vendor', 'mermaid.min.js'), media('runtime.js')],
+        scripts: [media('vendor', 'mermaid.min.js'), media('runtime.js'), paScript, edScript],
       });
     }
     return webviewShell({
@@ -321,9 +390,48 @@ class Preview {
     if (this.lastStatus) this.lastStatus = { ...this.lastStatus, top: position.anchor?.line ?? 0 };
   }
 
-  private async onMessage(msg: { type: string; line?: number; href?: unknown } & Partial<RenderStatus>): Promise<void> {
+  runAction(
+    request: { line: number; kind: InteractiveKind; action: InteractiveAction; text?: string; by?: string; today?: string },
+  ): Promise<{ ok: true; message: string; version: number } | { ok: false; error: string }> {
+    return applyDocumentInteractiveAction(this.document, { version: this.document.version, ...request });
+  }
+
+  runBlockEdit(
+    request: ContainerBlockUpdate & { today?: string },
+  ): Promise<{ ok: true; message: string; version: number } | { ok: false; error: string }> {
+    return applyDocumentBlockEdit(this.document, { version: this.document.version, ...request });
+  }
+
+  private lastInteractiveCount: number | undefined;
+  private lastEditableCount: number | undefined;
+
+  private async onMessage(msg: { type: string; line?: number; href?: unknown; count?: unknown; editable?: unknown } & Partial<RenderStatus>): Promise<void> {
     // The page shows document content, so its messages are checked before anything acts on them.
     if (typeof msg !== 'object' || msg === null || typeof msg.type !== 'string') return;
+    const interactiveMsg = readPreviewInteractiveMessage(msg);
+    if (interactiveMsg) {
+      const reply = await applyDocumentInteractiveAction(this.document, interactiveMsg);
+      void this.panel.webview.postMessage({
+        type: 'interactiveResult',
+        requestId: interactiveMsg.requestId,
+        ...reply,
+      });
+      return;
+    }
+    const editBlockMsg = readPreviewEditBlockMessage(msg);
+    if (editBlockMsg) {
+      const reply = await applyDocumentBlockEdit(this.document, editBlockMsg);
+      void this.panel.webview.postMessage({
+        type: 'interactiveResult',
+        requestId: editBlockMsg.requestId,
+        ...reply,
+      });
+      return;
+    }
+    if (msg.type === 'editReady' && this.panelKind === 'preview') {
+      this.ensureEditorHost().update();
+      return;
+    }
     switch (msg.type) {
       case 'ready':
         // The webview reloaded (e.g. moved to another group) from a page older than the document.
@@ -334,7 +442,19 @@ class Preview {
           diagrams: msg.diagrams ?? 0, errors: msg.errors ?? 0, math: msg.math ?? 0, tabs: msg.tabs ?? 0, theme: msg.theme ?? '',
           reused: msg.reused ?? 0, top: msg.top ?? 0, renders: (this.lastStatus?.renders ?? 0) + 1,
           restore: msg.restore,
+          ...(this.lastInteractiveCount !== undefined ? { interactive: this.lastInteractiveCount } : {}),
+          ...(this.lastEditableCount !== undefined ? { editable: this.lastEditableCount } : {}),
         };
+        break;
+      case 'interactiveHydrated':
+        if (typeof msg.count === 'number' && Number.isInteger(msg.count) && msg.count >= 0) {
+          this.lastInteractiveCount = msg.count;
+          if (this.lastStatus) this.lastStatus = { ...this.lastStatus, interactive: msg.count };
+        }
+        if (typeof msg.editable === 'number' && Number.isInteger(msg.editable) && msg.editable >= 0) {
+          this.lastEditableCount = msg.editable;
+          if (this.lastStatus) this.lastStatus = { ...this.lastStatus, editable: msg.editable };
+        }
         break;
       case 'position':
         this.onPosition(msg);
@@ -343,10 +463,18 @@ class Preview {
         if (typeof msg.line === 'number') await toggleTask(this.document, msg.line);
         break;
       case 'revealLine':
-        if (typeof msg.line === 'number') await revealLine(this.document, msg.line);
+        if (typeof msg.line === 'number') await revealLine(this.document, Math.min(msg.line, Math.max(0, this.document.lineCount - 1)));
         break;
       case 'openLink':
         if (typeof msg.href === 'string') await openLink(this.document, msg.href);
+        break;
+      default:
+        if (this.panelKind === 'preview') {
+          const editorMsg = readEditorMessage(msg);
+          if (editorMsg && editorMsg.type !== 'ready' && editorMsg.type !== 'toggleTask' && editorMsg.type !== 'openLink' && editorMsg.type !== 'revealLine') {
+            await this.ensureEditorHost().handle(editorMsg);
+          }
+        }
         break;
     }
   }

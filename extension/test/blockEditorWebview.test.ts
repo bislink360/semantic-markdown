@@ -385,7 +385,10 @@ test('page: the webview code imports no part of the .smd engine (types only from
     const imports = [...source.matchAll(/^import (type )?[^;]*from '([^']+)';/gm)].map((m) => [m[1] ?? '', m[2]]);
     for (const [kind, from] of imports) {
       if (from === '../blockEditorSession') assert.equal(kind, 'type ', 'only types from the session module');
-      else assert.ok(from === './blockEditorModel' || from === './blockEditorState', `unexpected webview import: ${from}`);
+      else assert.ok(
+        from === './blockEditorModel' || from === './blockEditorState' || from === './previewActionsModel',
+        `unexpected webview import: ${from}`,
+      );
     }
   }
 });

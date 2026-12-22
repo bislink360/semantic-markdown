@@ -20,13 +20,21 @@ import {
 } from './core/tableEdit';
 import type { BlockTemplate } from './core/templates';
 import { own as ownEntry } from './core/util';
+import {
+  actionNeedsActor,
+  applyInteractiveAction,
+  interactiveBlocks,
+  newValidationErrors,
+  type InteractiveBlock,
+} from './core/interactiveEdit';
 import { REVIEW_TRANSITIONS, reviewItems, type ReviewItem } from './core/review';
 import { shownValues, substituteLine, type Variables } from './core/variables';
 import {
   END, IMAGE_TYPES, MAX_FIXES, MAX_IMAGE_BYTES, MAX_TEXT, MAX_VALUE, REVIEW_ACTIONS, imageBytes, readEditorMessage,
   type ApplyFixMessage, type BlockProblems, type BlockView, type ContainerForm, type DiagnosticSeverity, type EditorMessage,
   type FixScope, type FixView, type FixesMessage, type FocusRequest, type FormField, type FormFieldKind, type FrontMatterView,
-  type HostMessage, type ImageMessage, type InlineView, type InsertPosition, type LineDiagnostic, type MoveDirection,
+  type HostMessage, type ImageMessage, type InlineView, type InsertPosition, type InteractiveAction, type InteractiveKind,
+  type InteractiveMessage, type InteractiveView, type LineDiagnostic, type MoveDirection,
   type MoveMessage, type RenderMessage, type ReviewAction, type ReviewMessage, type ReviewView, type SessionMessage,
   type SetFrontMatterMessage, type SetInlineMessage, type TableAlign, type TableMessage, type TableView, type TemplateView,
 } from './blockEditorProtocol';
@@ -37,7 +45,8 @@ export {
   EditLog, MAX_LOG, mapBoundary,
   type ApplyFixMessage, type BlockProblems, type BlockView, type ContainerForm, type DiagnosticSeverity, type EditorMessage,
   type FixScope, type FixView, type FixesMessage, type FocusRequest, type FormField, type FormFieldKind, type FrontMatterView,
-  type HostMessage, type ImageMessage, type InlineView, type InsertPosition, type LineDiagnostic, type MoveDirection,
+  type HostMessage, type ImageMessage, type InlineView, type InsertPosition, type InteractiveAction, type InteractiveKind,
+  type InteractiveMessage, type InteractiveView, type LineDiagnostic, type MoveDirection,
   type MoveMessage, type RenderMessage, type ReviewAction, type ReviewMessage, type ReviewView, type SessionMessage,
   type SetFrontMatterMessage, type SetInlineMessage, type TableAlign, type TableMessage, type TableView, type TemplateView,
   type TextChange,
@@ -456,6 +465,8 @@ export class BlockEditorSession {
   private viewSpec: SpecVersion = 2;
   /** The review blocks of the last render, by opening line. */
   private reviews = new Map<number, ReviewItem>();
+  /** Non-review interactive semantic blocks (`question`, `decision`, `option`, `assumption`, `gate`), by opening line. */
+  private interactives = new Map<number, InteractiveBlock>();
   /** The document version the session's last edit made. */
   private applied = 0;
   /** The quick fixes last listed for each block, and the document version they belong to. */
@@ -525,6 +536,11 @@ export class BlockEditorSession {
       this.known.set(s.key, { start: s.start, end: s.end, version, text: lines.slice(s.start, s.end).join('\n') });
     }
     this.reviews = new Map(reviewItems(text).map((r) => [r.line, r]));
+    this.interactives = new Map(
+      interactiveBlocks(text)
+        .filter((b) => b.kind !== 'suggestion' && b.kind !== 'comment')
+        .map((b) => [b.line, b]),
+    );
     const html = new Map(result.blocks.map((b) => [b.key, b.html]));
     const inline = new Map(result.blocks.map((b) => [b.key, b.inline]));
     this.inlineRendered = { version, items: new Map() };
@@ -600,6 +616,15 @@ export class BlockEditorSession {
     if (isBlock && s.type === TABLE) view.table = this.tableView(lines.slice(s.start, s.end));
     const review = s.type === CONTAINER ? this.reviews.get(s.start) : undefined;
     if (review) view.review = reviewView(review);
+    const interactive = s.type === CONTAINER ? this.interactives.get(s.start) : undefined;
+    if (interactive) {
+      view.interactive = {
+        kind: interactive.kind,
+        ...(interactive.id ? { id: interactive.id } : {}),
+        status: interactive.status,
+        actions: [...interactive.actions],
+      };
+    }
     const problems = problemsOf(owners.get(s.key));
     if (problems) view.problems = problems;
     return view;
@@ -670,7 +695,43 @@ export class BlockEditorSession {
         return this.applyFix(message);
       case 'review':
         return this.review(message);
+      case 'interactive':
+        return this.interactive(message);
     }
+  }
+
+  /**
+   * An interactive semantic action on a `question`, `decision`, `option`, `assumption` or `gate` block, verified
+   * against the block key's last rendered text and applied as one undoable edit.
+   */
+  private async interactive(m: InteractiveMessage): Promise<void> {
+    const found = this.found(m.key, m.editId);
+    if (!found) return;
+    const block = this.interactives.get(found.range.start);
+    const needsActor = block ? actionNeedsActor(block.kind, m.action, m.text) : true;
+    const by = needsActor ? await this.options.reviewer?.() : undefined;
+    if (needsActor && !by) {
+      return this.notice(m.editId, 'Set your name for review (Semantic Markdown › Review: Author) to record this action.');
+    }
+    const today = this.options.today?.() ?? new Date().toISOString().slice(0, 10);
+    const result = applyInteractiveAction(found.text, {
+      line: found.range.start,
+      ...(block ? { kind: block.kind } : {}),
+      action: m.action,
+      by,
+      today,
+      text: m.text,
+    });
+    if (!result.ok) return this.notice(m.editId, result.error);
+    const allowOpenReview =
+      m.action === 'comment' || ((m.action === 'accept' || m.action === 'reject') && Boolean(m.text?.trim()));
+    const added = newValidationErrors(found.text, result.text, { today }, allowOpenReview);
+    if (added.length > 0) {
+      return this.notice(m.editId, `Refused: ${added[0]!.message} (${added[0]!.code}).`);
+    }
+    const change = minimalEdit(found.text, result.text);
+    if (change && !(await this.apply([change]))) return this.notice(m.editId, NOT_APPLIED);
+    this.ack(m.editId, { line: result.line });
   }
 
   /**

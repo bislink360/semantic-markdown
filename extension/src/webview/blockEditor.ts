@@ -7,7 +7,7 @@
 // forms, the source editor, notices, problem badges) live in closed shadow roots and are built with createElement
 // and textContent only.
 import type {
-  BlockProblems, BlockView, EditorMessage, FixesMessage, FixView, FocusRequest, FormField, FrontMatterView, HostMessage, InlineView, RenderMessage, ReviewAction, TableAlign, TableView,
+  BlockProblems, BlockView, EditorMessage, FixesMessage, FixView, FocusRequest, FormField, FrontMatterView, HostMessage, InlineView, InteractiveAction, RenderMessage, ReviewAction, TableAlign, TableView,
 } from '../blockEditorSession';
 import {
   FROZEN, blockLabel, cellLabel, childNaming, cellSource, clampCell, desiredOrder, editLabel, findView, followEdit, formRequest, gridActionEnabled,
@@ -16,6 +16,7 @@ import {
   type GridAction, type GridCell, type GridRequest, type GridSize, type LineRange,
 } from './blockEditorModel';
 import { button, chromeRoot, h, PendingEditRegistry, type ActiveEditorMode } from './blockEditorState';
+import { buttonsForBlock, type ActionFormSpec } from './previewActionsModel';
 
 interface Runtime {
   mode: string;
@@ -83,14 +84,16 @@ interface Grid {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** An item's controls: the shadow host, the problem badge and a review block's buttons. */
+/** An item's controls: the shadow host, the problem badge and a review/interactive block's buttons. */
 interface Chrome {
   host: HTMLElement;
   badge: HTMLButtonElement;
   review: HTMLElement;
+  interactive: HTMLElement;
+  form: HTMLElement;
 }
 
-type ItemView = Pick<BlockView, 'key' | 'type' | 'container' | 'start' | 'end' | 'source' | 'problems' | 'form' | 'children' | 'inline' | 'table' | 'review'>;
+type ItemView = Pick<BlockView, 'key' | 'type' | 'container' | 'start' | 'end' | 'source' | 'problems' | 'form' | 'children' | 'inline' | 'table' | 'review' | 'interactive'>;
 type Action = 'insert' | 'edit' | 'grid' | 'props' | 'problems' | 'up' | 'down' | 'del' | 'reveal' | 'fm' | ReviewAction;
 const REVIEW_ACTIONS: readonly ReviewAction[] = ['accept', 'rebase', 'reject', 'resolve'];
 
@@ -129,12 +132,20 @@ const INLINE = '[data-smd-inline]';
 const INPUT_TYPES: Readonly<Partial<Record<FormField['kind'], string>>> = { flag: 'checkbox', date: 'date' };
 
 const runtime = (globalThis as { smdRuntime?: Runtime }).smdRuntime;
-if (typeof document !== 'undefined' && runtime?.mode === 'block-editor') start(runtime);
+const embeddedRoot = typeof document !== 'undefined' ? document.getElementById('smd-ed-root') : null;
+const isEmbedded = runtime?.mode === 'preview' && embeddedRoot !== null && document.getElementById('smd-ed-toolbar') !== null;
+if (typeof document !== 'undefined' && runtime && (runtime.mode === 'block-editor' || isEmbedded)) {
+  start(runtime, embeddedRoot ?? document.getElementById('smd-root')!, isEmbedded);
+}
 
-function start(rt: Runtime): void {
+function start(rt: Runtime, rootEl: HTMLElement, embedded: boolean): void {
   const post = (message: EditorMessage) => rt.vscode?.postMessage(message);
-  const rootEl = document.getElementById('smd-root')!;
   const toolbarHost = document.getElementById('smd-ed-toolbar')!;
+  const editPane = embedded ? document.getElementById('smd-edit-root') : null;
+  const overlayParent = editPane ?? document.body;
+  const isActive = () => !editPane || !editPane.hidden;
+  let requestedInitialRender = !embedded;
+  let pendingJump: { line: number; openProps?: boolean; editSource?: boolean } | null = null;
 
   let model: RenderMessage | null = null;
   let openTag = '';
@@ -236,8 +247,15 @@ function start(rt: Runtime): void {
     // A review block's buttons, for the mouse; the toolbar has the same ones for the keyboard.
     const review = h(DIV, { className: 'review', attrs: { 'aria-hidden': TRUE } });
     review.hidden = true;
-    chromeRoot(host).append(h(DIV, { className: child ? 'chrome child' : 'chrome' }, [badge, review]));
-    const chrome: Chrome = { host, badge, review };
+    const interactive = h(DIV, { className: 'interactive', attrs: { role: 'group', 'aria-label': 'Block actions' } });
+    interactive.hidden = true;
+    const form = h(DIV, { className: 'interactive-form' });
+    form.hidden = true;
+    // Prevent clicks/double-clicks on interactive controls from starting block raw-source editing.
+    host.addEventListener('click', (event) => event.stopPropagation());
+    host.addEventListener('dblclick', (event) => event.stopPropagation());
+    chromeRoot(host).append(h(DIV, { className: child ? 'chrome child' : 'chrome' }, [badge, review, interactive, form]));
+    const chrome: Chrome = { host, badge, review, interactive, form };
     chromes.set(el, chrome);
     if (!child) el.prepend(host);
     else if (OUTSIDE_CHROME.has(el.tagName) || el.parentElement?.classList.contains('smd-table-wrap')) el.before(host);
@@ -271,6 +289,7 @@ function start(rt: Runtime): void {
 
   /** Review edits sent and not answered yet, by editId: what to announce once they are made. */
   const reviewEdits = new Map<string, ReviewAction>();
+  const interactiveEdits = new Map<string, string>();
 
   function reviewAction(action: ReviewAction, view: ItemView | undefined): void {
     if (!view?.review?.actions.includes(action)) return;
@@ -278,6 +297,83 @@ function start(rt: Runtime): void {
     const editId = nextId();
     reviewEdits.set(editId, action);
     post({ type: 'review', key: view.key, action, editId });
+  }
+
+  function sendInteractive(view: ItemView, action: InteractiveAction, label: string, text?: string): void {
+    if (editing) finishEdit(false);
+    const editId = nextId();
+    interactiveEdits.set(editId, label);
+    post({ type: 'interactive', key: view.key, action, ...(text !== undefined ? { text } : {}), editId });
+  }
+
+  function openInteractiveForm(chrome: Chrome, view: ItemView, formSpec: ActionFormSpec): void {
+    const field: HTMLTextAreaElement | HTMLInputElement =
+      formSpec.mode === 'multiline'
+        ? h('textarea', { className: 'source', attrs: { rows: '3', placeholder: formSpec.placeholder, [ARIA_LABEL]: formSpec.heading } })
+        : h('input', { attrs: { type: 'text', placeholder: formSpec.placeholder, [ARIA_LABEL]: formSpec.heading } });
+    const close = () => {
+      chrome.form.hidden = true;
+      chrome.form.replaceChildren();
+    };
+    const submitWith = (submitAction: InteractiveAction, submitLabel: string) => {
+      const value = field.value.trim();
+      if (!value) {
+        field.focus();
+        return;
+      }
+      close();
+      sendInteractive(view, submitAction, submitLabel, value);
+    };
+    (field as HTMLElement).addEventListener(KEYDOWN, (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if (event.key === ESCAPE) {
+        event.preventDefault();
+        close();
+        return;
+      }
+      const primary = formSpec.submits[0]!;
+      if ((formSpec.mode === 'singleline' && event.key === 'Enter') || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
+        event.preventDefault();
+        submitWith(primary.action, primary.label);
+      }
+    });
+    const submits = formSpec.submits.map((opt) =>
+      button(opt.label, () => submitWith(opt.action, opt.label)));
+    const cancel = button('Cancel', close);
+    chrome.form.replaceChildren(
+      h('p', { className: 'pop-title', text: formSpec.heading }),
+      field,
+      h(DIV, { className: 'actions' }, [...submits, cancel]),
+    );
+    chrome.form.hidden = false;
+    field.focus();
+  }
+
+  /** Interactive controls on `question`, `decision`, `option`, `assumption` and `gate` blocks. */
+  function updateInteractive(el: HTMLElement, view: ItemView, child: boolean): void {
+    const specs = view.interactive ? buttonsForBlock({ line: view.start, ...view.interactive }) : [];
+    const chrome = specs.length || chromes.has(el) ? chromeFor(el, child) : undefined;
+    if (!chrome) return;
+    chrome.interactive.hidden = !specs.length;
+    if (!specs.length) {
+      chrome.form.hidden = true;
+      chrome.form.replaceChildren();
+      return;
+    }
+    chrome.interactive.replaceChildren(...specs.map((spec) =>
+      button(spec.label, () => {
+        setCurrent(el, false);
+        if (spec.form) {
+          if (!chrome.form.hidden) {
+            chrome.form.hidden = true;
+            chrome.form.replaceChildren();
+          } else {
+            openInteractiveForm(chrome, view, spec.form);
+          }
+        } else {
+          sendInteractive(view, spec.action, spec.label);
+        }
+      }, { [TABINDEX]: '-1', title: spec.title })));
   }
 
   function decorateTop(node: HTMLElement, view: ItemView, lost?: BlockProblems): void {
@@ -291,6 +387,7 @@ function start(rt: Runtime): void {
     else node.removeAttribute('aria-description');
     updateChrome(node, shown, false);
     updateReview(node, view, false);
+    updateInteractive(node, view, false);
   }
 
   /**
@@ -328,6 +425,7 @@ function start(rt: Runtime): void {
         nameChild(el, child, shown);
         updateChrome(el, shown, true);
         updateReview(el, child, true);
+        updateInteractive(el, child, true);
       } else {
         lost = mergeProblems(lost, child.problems, annotateChildren(el ?? scope, child.children));
       }
@@ -777,10 +875,27 @@ function start(rt: Runtime): void {
     renderAll(msg);
     refreshGrid(msg);
     // A block that had focus and was rendered again: focus goes to the block now in its place.
-    if (hadFocus && !editing && !grid && !rootEl.contains(document.activeElement)) currentItem()?.focus();
+    if (isActive() && hadFocus && !editing && !grid && !rootEl.contains(document.activeElement)) currentItem()?.focus();
     if (!restored) restore();
     applyPendingFocus();
     openPending();
+    if (pendingJump && isActive()) {
+      const jump = pendingJump;
+      pendingJump = null;
+      focusJump(jump);
+    }
+  }
+
+  function focusJump(jump: { line: number; openProps?: boolean; editSource?: boolean }): void {
+    const list = itemsAll();
+    if (!list.length) return;
+    const exact = list.find((i) => startOf(i) === jump.line);
+    const target = exact ?? list[itemForLine(list.map(startOf), jump.line)];
+    if (!target) return;
+    setCurrent(target, true);
+    target.scrollIntoView?.({ block: 'center' });
+    if (jump.editSource) startEdit(target);
+    else if (jump.openProps && props.hidden && (viewOf.get(target)?.form || viewOf.get(target)?.type === FRONT_MATTER)) toggleProps();
   }
 
   function onAck(editId: string, version: number, focus: FocusRequest | undefined): void {
@@ -789,6 +904,11 @@ function start(rt: Runtime): void {
     if (review) {
       reviewEdits.delete(editId);
       rt.announce(reviewAnnouncement(review));
+    }
+    const interactive = interactiveEdits.get(editId);
+    if (interactive) {
+      interactiveEdits.delete(editId);
+      rt.announce(`${interactive} applied. Ctrl+Z undoes it.`);
     }
     fixApplied(editId);
     dropped(editId);
@@ -887,13 +1007,21 @@ function start(rt: Runtime): void {
         draft: e.textarea.value, from: e.textarea.selectionStart, to: e.textarea.selectionEnd,
       },
     };
+    if (embedded) {
+      const prev = rt.appState();
+      const record = prev && typeof prev === 'object' ? { ...(prev as Record<string, unknown>) } : {};
+      record.blockEditor = state;
+      rt.saveAppState(record);
+      return;
+    }
     rt.saveAppState(state);
   }
 
   /** The page came back (it was hidden): the same block current, the same draft open. */
   function restore(): void {
     restored = true;
-    const saved = rt.appState() as SavedState | undefined;
+    const raw = rt.appState();
+    const saved = (embedded && raw && typeof raw === 'object' ? (raw as { blockEditor?: unknown }).blockEditor : raw) as SavedState | undefined;
     if (!saved || typeof saved !== 'object') return;
     currentKey = typeof saved.current === 'string' ? saved.current : currentKey;
     currentLine = typeof saved.line === 'number' ? saved.line : currentLine;
@@ -986,6 +1114,7 @@ function start(rt: Runtime): void {
   }
 
   document.addEventListener(KEYDOWN, (event) => {
+    if (!isActive()) return;
     if (event.key === '/' && (event.ctrlKey || event.metaKey) && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -1076,7 +1205,7 @@ function start(rt: Runtime): void {
   dragHost.hidden = true;
   const dropLine = h(DIV, { className: 'smd-ed-drop', attrs: { 'aria-hidden': TRUE } });
   dropLine.hidden = true;
-  document.body.append(dragHost, dropLine);
+  overlayParent.append(dragHost, dropLine);
   let handleItem: HTMLElement | null = null;
   let dragging: { item: HTMLElement; view: ItemView; siblings: HTMLElement[]; index: number } | null = null;
   const drops = new Map<string, string>();
@@ -1144,13 +1273,13 @@ function start(rt: Runtime): void {
   }
 
   document.addEventListener('dragover', (event) => {
-    if (!dragging) return;
+    if (!isActive() || !dragging) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = dropAt(event.clientY) < 0 ? 'none' : 'move';
   });
 
   document.addEventListener('drop', (event) => {
-    if (!dragging) return;
+    if (!isActive() || !dragging) return;
     event.preventDefault();
     const d = dragging;
     const index = dropAt(event.clientY);
@@ -1183,6 +1312,7 @@ function start(rt: Runtime): void {
   }
 
   document.addEventListener('paste', (event) => {
+    if (!isActive()) return;
     const files = imageFiles(event.clipboardData);
     if (!files.length) return;
     event.preventDefault();
@@ -1194,13 +1324,13 @@ function start(rt: Runtime): void {
   }, true);
 
   document.addEventListener('dragover', (event) => {
-    if (dragging || !hasFiles(event.dataTransfer)) return;
+    if (!isActive() || dragging || !hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
   });
 
   document.addEventListener('drop', (event) => {
-    if (dragging || !event.dataTransfer) return;
+    if (!isActive() || dragging || !event.dataTransfer) return;
     const files = imageFiles(event.dataTransfer);
     if (!files.length) {
       // From VS Code's Explorer a drop brings a link to the file, not the file: only the text editor can use it.
@@ -1930,7 +2060,7 @@ function start(rt: Runtime): void {
   const pop = h(DIV, { className: 'pop', attrs: { role: 'dialog', 'aria-labelledby': 'pop-title' } });
   popRoot.append(pop);
   popHost.hidden = true;
-  document.body.append(popHost);
+  overlayParent.append(popHost);
   let popTarget: { el: HTMLElement; key: string; view: InlineView; controls: Map<string, HTMLInputElement | HTMLSelectElement> } | null = null;
 
   function openInline(el: HTMLElement, key: string, view: InlineView): void {
@@ -2117,5 +2247,30 @@ function start(rt: Runtime): void {
   }
 
   updateToolbar();
-  post({ type: 'ready' });
+  if (!embedded) {
+    post({ type: 'ready' });
+  } else {
+    window.addEventListener('smd:edit-tab-show', (event: Event) => {
+      const detail = (event as CustomEvent<{ line?: number; openProps?: boolean; editSource?: boolean }>).detail;
+      if (detail && typeof detail.line === 'number') pendingJump = { line: detail.line, openProps: detail.openProps, editSource: detail.editSource };
+      if (!requestedInitialRender) {
+        requestedInitialRender = true;
+        rt.vscode?.postMessage({ type: 'editReady' });
+      } else if (pendingJump && model) {
+        const jump = pendingJump;
+        pendingJump = null;
+        focusJump(jump);
+      }
+    });
+    window.addEventListener('smd:edit-tab-hide', () => {
+      if (editing) finishEdit(false);
+      if (grid) closeGrid(false);
+      closePop(false);
+      dragHost.hidden = true;
+    });
+    if (isActive()) {
+      requestedInitialRender = true;
+      rt.vscode?.postMessage({ type: 'editReady' });
+    }
+  }
 }

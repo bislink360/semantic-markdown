@@ -217,6 +217,30 @@
 :host .chrome.child .review { top: 2px; }
 :host .chrome .review button { font-size: 11px; line-height: 18px; padding: 0 8px; }
 
+:host .chrome .interactive { position: absolute; top: 0; right: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+:host .chrome .badge:not([hidden]) ~ .interactive { right: 56px; }
+:host .chrome.child .interactive { top: 2px; }
+:host .chrome .interactive button { font-size: 11px; line-height: 18px; padding: 0 8px; }
+:host .chrome .interactive-form {
+  position: absolute;
+  top: 24px;
+  right: 0;
+  z-index: 25;
+  width: min(26em, 88vw);
+  padding: 8px;
+  border-radius: 4px;
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground, inherit));
+  background: var(--vscode-editorWidget-background, Canvas);
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.5)));
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+}
+:host .chrome .interactive-form input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+}
+:host .chrome .interactive-form .actions { margin-top: 6px; }
+
 :host .problems { margin: 0 0 6px; padding-left: 1.2em; max-height: 40vh; overflow: auto; }
 :host .problems li { margin: 2px 0; overflow-wrap: anywhere; }
 :host .fixes { margin: 0 0 6px; }

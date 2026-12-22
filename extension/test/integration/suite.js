@@ -101,6 +101,81 @@ const checks = {
     assert.ok(status.math >= 2, 'KaTeX math rendered');
     assert.equal(status.tabs, 1, 'tab group initialised');
   },
+  async 'preview supports interactive question answers and decision accept/reject with validation and undo'() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smd-preview-interactive-'));
+    const file = path.join(dir, 'interactive.smd');
+    const initial = [
+      '---',
+      'smd: 2',
+      'title: Interactive Review',
+      'summary: Testing interactive preview edits.',
+      'status: review',
+      'owners: ["@maya"]',
+      'updated: 2026-12-20',
+      '---',
+      '',
+      '## Open items',
+      '',
+      ':::question What retry limit should we use?',
+      'Need confirmation from SRE.',
+      ':::',
+      '',
+      ':::decision{#D1} Use exponential backoff',
+      'Prevents thundering herd.',
+      ':::',
+      '',
+    ].join('\n');
+    fs.writeFileSync(file, initial);
+    try {
+      const doc = await vscode.workspace.openTextDocument(file);
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand('smd.openPreviewToSide');
+      const uri = doc.uri.toString();
+      const hydrated = await waitFor(async () => {
+        const s = await vscode.commands.executeCommand('smd._previewStatus', uri);
+        return s && s.interactive === 2 ? s : undefined;
+      }, 'interactive preview controls hydrated', 20000);
+      assert.equal(hydrated.interactive, 2);
+
+      // Answer the unnamed question from the preview action command.
+      const qLine = doc.getText().split('\n').findIndex((l) => l.startsWith(':::question'));
+      const answerRes = await vscode.commands.executeCommand('smd._previewAction', uri, {
+        line: qLine,
+        kind: 'question',
+        action: 'answer',
+        text: 'Use 3 retries with jitter.',
+        by: '@sre',
+        today: '2026-12-20',
+      });
+      assert.equal(answerRes.ok, true, JSON.stringify(answerRes));
+      assert.match(doc.getText(), /:::question\{#Q1 status=answered by=@sre on=2026-12-20\}/);
+      assert.match(doc.getText(), /:::comment\{for=Q1 author=@sre date=2026-12-20 rev=[0-9a-f]+ kind=answer\}/);
+
+      // Accept the proposed decision.
+      const dLine = doc.getText().split('\n').findIndex((l) => l.startsWith(':::decision'));
+      const decisionRes = await vscode.commands.executeCommand('smd._previewAction', uri, {
+        line: dLine,
+        kind: 'decision',
+        action: 'accept',
+        by: '@maya',
+        today: '2026-12-20',
+      });
+      assert.equal(decisionRes.ok, true, JSON.stringify(decisionRes));
+      assert.match(doc.getText(), /:::decision\{#D1 status=accepted date=2026-12-20 owner=@maya\}/);
+
+      await wait(400);
+      const problems = vscode.languages.getDiagnostics(doc.uri).filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning);
+      assert.deepEqual(problems.map((p) => p.message), [], 'interactive preview edits produce 0 diagnostics');
+
+      // Undo in the text editor reverts the decision edit cleanly.
+      await vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+      await vscode.commands.executeCommand('undo');
+      assert.doesNotMatch(doc.getText(), /status=accepted/);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
   async 'preview keeps its scroll anchor and reuses diagrams when the document changes'() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smd-preview-'));
     const file = path.join(dir, 'long.smd');
