@@ -72,6 +72,7 @@ export function runGraphInit(args: Args, io: GraphCommandIo = defaultIo): number
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
     const summary = engine.reindexWorkspace({ force: true, resetWeights: false });
+    for (const w of summary.warnings ?? []) io.err(`[smd graph] warning: ${w}\n`);
     if (args.flags.has('--json')) {
       io.out(JSON.stringify(summary, null, 2) + '\n');
     } else {
@@ -98,6 +99,7 @@ export function runGraphIndex(args: Args, io: GraphCommandIo = defaultIo): numbe
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
     const summary = engine.reindexWorkspace({ force, resetWeights });
+    for (const w of summary.warnings ?? []) io.err(`[smd graph] warning: ${w}\n`);
     if (args.flags.has('--json')) {
       io.out(JSON.stringify(summary, null, 2) + '\n');
     } else {

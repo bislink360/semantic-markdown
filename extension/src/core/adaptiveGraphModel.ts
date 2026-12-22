@@ -57,6 +57,7 @@ export interface AdaptiveEdgeRecord {
   currentWeight: number;
   reinforcementCount: number;
   decayCount: number;
+  ignoreStreak?: number;
   lastTraversedAt: number | null;
   updatedAt: number;
 }
@@ -87,6 +88,8 @@ export interface ParsedAdaptiveDocument {
   references: ReferenceCandidate[];
   /** Maps block `{#id}` or heading slug inside this document to its enclosing section `nodeId`. */
   anchorToNodeId: Map<string, string>;
+  /** Non-fatal warnings encountered while parsing (e.g., disambiguated duplicate heading ids). */
+  warnings: string[];
 }
 
 export interface DiffSummary {
@@ -96,6 +99,7 @@ export interface DiffSummary {
   upsertedEdges: number;
   prunedEdges: number;
   preservedWeightedEdges: number;
+  warnings?: string[];
 }
 
 export interface TraversalOptions {
@@ -357,12 +361,13 @@ export function parseAdaptiveDocument(
 ): ParsedAdaptiveDocument {
   const filePath = normalizePath(rawFilePath);
   const rawLf = content.replace(/\r\n/g, '\n');
-  const fileHash = sha256Hex(rawLf);
-  // Enforce Semantic Markdown's audience-isolation law: blank out `{agent=skip}` subtrees and `:::human` blocks
-  // line-for-line so people-only content never enters the agent retrieval graph while preserving exact 1-based line numbers.
+  // R9: Enforce audience-isolation non-interference: blank `{agent=skip}` subtrees and `:::human` blocks
+  // line-for-line BEFORE hashing so people-only edits with unchanged line count leave `file_hash` identical.
   const lfContent = agentText(rawLf);
+  const fileHash = sha256Hex(lfContent);
   const lines = lfContent.split('\n');
   const totalLines = Math.max(1, lines.length);
+  const warnings: string[] = [];
 
   const fmParsed = parseFrontMatter(lfContent);
   const fm = fmParsed.data;
@@ -401,12 +406,34 @@ export function parseAdaptiveDocument(
 
   const anchorToNodeId = new Map<string, string>();
   anchorToNodeId.set('', rootNodeId);
+  const usedNodeIds = new Set<string>([rootNodeId]);
+  const headingNodeIds: string[] = [];
+  const headingSlugs: string[] = [];
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i]!;
+    let slug = h.slug;
+    let candidateId = computeNodeId(filePath, slug, h.level);
+    if (usedNodeIds.has(candidateId)) {
+      let suffix = 2;
+      while (usedNodeIds.has(computeNodeId(filePath, `${slug}-${suffix}`, h.level))) suffix++;
+      const uniqueSlug = `${slug}-${suffix}`;
+      warnings.push(
+        `Duplicate heading id "${slug}" in ${filePath} (line ${h.line + 1}); indexed as "${uniqueSlug}".`,
+      );
+      slug = uniqueSlug;
+      candidateId = computeNodeId(filePath, slug, h.level);
+    }
+    usedNodeIds.add(candidateId);
+    headingNodeIds.push(candidateId);
+    headingSlugs.push(slug);
+  }
+
   const lineToSectionNodeId = (zeroLine: number): string => {
     let current = rootNodeId;
     for (let i = 0; i < headings.length; i++) {
       const h = headings[i]!;
       if (h.line > zeroLine) break;
-      current = computeNodeId(filePath, h.slug, h.level);
+      current = headingNodeIds[i]!;
     }
     return current;
   };
@@ -438,14 +465,15 @@ export function parseAdaptiveDocument(
     const ownLines = lines.slice(h.line + 1, nextAnyLine);
     const ownNormalized = normalizeSectionText(ownLines);
     const ownRawText = ownLines.join('\n');
-    const nodeId = computeNodeId(filePath, h.slug, h.level);
+    const nodeId = headingNodeIds[i]!;
+    const uniqueSlug = headingSlugs[i]!;
 
     nodes.push({
       nodeId,
       filePath,
       headingLevel: h.level,
       headingTitle: h.text,
-      sectionSlug: h.slug,
+      sectionSlug: uniqueSlug,
       contentHash: sha256Hex(`${h.level}:${h.text}\n${ownNormalized}`),
       contentPreview: makePreview(ownRawText) || h.text,
       embedding: computeSectionEmbedding(h.text, ownRawText),
@@ -456,6 +484,7 @@ export function parseAdaptiveDocument(
     });
 
     if (!anchorToNodeId.has(h.slug)) anchorToNodeId.set(h.slug, nodeId);
+    if (!anchorToNodeId.has(uniqueSlug)) anchorToNodeId.set(uniqueSlug, nodeId);
 
     while (stack.length && stack[stack.length - 1]!.level >= h.level) stack.pop();
     const parentId = stack.length ? stack[stack.length - 1]!.nodeId : rootNodeId;
@@ -536,7 +565,7 @@ export function parseAdaptiveDocument(
     }
   }
 
-  return { filePath, fileHash, nodes, localEdges, references, anchorToNodeId };
+  return { filePath, fileHash, nodes, localEdges, references, anchorToNodeId, warnings };
 }
 
 /** Resolve explicit `REFERENCES` edges across a set of parsed documents (intra- and cross-document). */
@@ -670,6 +699,25 @@ const NAMED_FEEDBACK_SIGNALS: Readonly<Record<string, number>> = {
   reject: -1.0,
   negative: -1.0,
 };
+
+/**
+ * R3: Edit-aware learned weight preservation. Keeps 100% of the learned delta when both endpoint content hashes
+ * match (`retention = 1.0`), and scales the learned delta by the minimum endpoint cosine similarity when content
+ * changes, applied identically by incremental sync and `--force` rebuilds.
+ */
+export function computeEditAwarePreservedWeight(
+  oldBaseWeight: number,
+  oldCurrentWeight: number,
+  newBaseWeight: number,
+  retention: number,
+  params: WeightUpdateParams = {},
+): number {
+  const wMin = params.wMin ?? WEIGHT_MIN;
+  const wMax = params.wMax ?? WEIGHT_MAX;
+  const r = Math.max(0, Math.min(1, retention));
+  const delta = oldCurrentWeight - oldBaseWeight;
+  return roundWeight(Math.max(wMin, Math.min(wMax, newBaseWeight + r * delta)));
+}
 
 /** Parse a named outcome (`accepted`, `edited`, `rejected`, `ignored`) or a non-zero number in `[-1.0, +1.0]`. */
 export function parseFeedbackSignal(raw: string): number | undefined {
