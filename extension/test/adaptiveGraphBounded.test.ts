@@ -96,37 +96,40 @@ test('R8 / AC20: best-first traversal returns exact same node ids and scores as 
       engine.reindexWorkspace({ force: true });
       const conn = engine.open();
 
+      const edgePenaltySql = `CASE WHEN e.edge_type IN ('APPLIES_TO','DEPENDS_ON','INCLUDES','VERIFIES','SUPPORTS','CONTRADICTS','SUPERSEDES','REFERENCES') THEN 0 WHEN e.edge_type IN ('PARENT_OF','CHILD_OF','NEXT_SECTION') THEN 2 ELSE 1 END`;
       const runV8Cte = (seedId: string, maxHops: number, topK: number, bidirectional: boolean) => {
         const sql = bidirectional
           ? `WITH RECURSIVE
-             traversal(node_id, path_score, depth, visited_path) AS (
-               SELECT ?, 1.0, 0, '|' || ? || '|'
+             traversal(node_id, path_score, edge_penalty, depth, visited_path) AS (
+               SELECT ?, 1.0, 0, 0, '|' || ? || '|'
                UNION ALL
                SELECT CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END,
-                      t.path_score * e.current_weight * 0.85, t.depth + 1,
+                      t.path_score * e.current_weight * 0.85,
+                      t.edge_penalty + (${edgePenaltySql}),
+                      t.depth + 1,
                       t.visited_path || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|'
                FROM traversal t JOIN edges e ON (e.source_id = t.node_id OR e.target_id = t.node_id)
                WHERE t.depth < ? AND e.current_weight >= 0.25
                  AND instr(t.visited_path, '|' || (CASE WHEN e.source_id = t.node_id THEN e.target_id ELSE e.source_id END) || '|') = 0
              ),
              ranked AS (
-               SELECT node_id, path_score, depth, ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
+               SELECT node_id, path_score, edge_penalty, depth, ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, edge_penalty ASC, depth ASC) AS rn
                FROM traversal WHERE depth >= 1
              )
-             SELECT node_id, path_score FROM ranked WHERE rn = 1 ORDER BY path_score DESC, depth ASC, node_id ASC LIMIT ?`
+             SELECT node_id, path_score FROM ranked WHERE rn = 1 ORDER BY path_score DESC, edge_penalty ASC, depth ASC, node_id ASC LIMIT ?`
           : `WITH RECURSIVE
-             traversal(node_id, path_score, depth, visited_path) AS (
-               SELECT ?, 1.0, 0, '|' || ? || '|'
+             traversal(node_id, path_score, edge_penalty, depth, visited_path) AS (
+               SELECT ?, 1.0, 0, 0, '|' || ? || '|'
                UNION ALL
-               SELECT e.target_id, t.path_score * e.current_weight * 0.85, t.depth + 1, t.visited_path || e.target_id || '|'
+               SELECT e.target_id, t.path_score * e.current_weight * 0.85, t.edge_penalty + (${edgePenaltySql}), t.depth + 1, t.visited_path || e.target_id || '|'
                FROM traversal t JOIN edges e ON e.source_id = t.node_id
                WHERE t.depth < ? AND e.current_weight >= 0.25 AND instr(t.visited_path, '|' || e.target_id || '|') = 0
              ),
              ranked AS (
-               SELECT node_id, path_score, depth, ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, depth ASC) AS rn
+               SELECT node_id, path_score, edge_penalty, depth, ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY path_score DESC, edge_penalty ASC, depth ASC) AS rn
                FROM traversal WHERE depth >= 1
              )
-             SELECT node_id, path_score FROM ranked WHERE rn = 1 ORDER BY path_score DESC, depth ASC, node_id ASC LIMIT ?`;
+             SELECT node_id, path_score FROM ranked WHERE rn = 1 ORDER BY path_score DESC, edge_penalty ASC, depth ASC, node_id ASC LIMIT ?`;
         return conn.prepare(sql).all(seedId, seedId, maxHops, topK).map((r) => ({
           nodeId: String(r.node_id),
           score: roundWeight(Number(r.path_score)),
