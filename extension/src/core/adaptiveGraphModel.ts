@@ -40,6 +40,41 @@ export type ExplicitEdgeType =
   | 'SUPERSEDES'
   | 'REFERENCES';
 
+export const EXPLICIT_EDGE_TYPES: ReadonlySet<AdaptiveEdgeType> = new Set<AdaptiveEdgeType>([
+  'APPLIES_TO',
+  'DEPENDS_ON',
+  'INCLUDES',
+  'VERIFIES',
+  'SUPPORTS',
+  'CONTRADICTS',
+  'SUPERSEDES',
+  'REFERENCES',
+]);
+
+export const STRUCTURAL_EDGE_TYPES: ReadonlySet<AdaptiveEdgeType> = new Set<AdaptiveEdgeType>([
+  'PARENT_OF',
+  'CHILD_OF',
+  'NEXT_SECTION',
+]);
+
+export function isExplicitEdge(edgeType: string): boolean {
+  return EXPLICIT_EDGE_TYPES.has(edgeType as AdaptiveEdgeType);
+}
+
+export function isStructuralEdge(edgeType: string): boolean {
+  return STRUCTURAL_EDGE_TYPES.has(edgeType as AdaptiveEdgeType);
+}
+
+/**
+ * Tie-break penalty per edge at equal path score (R4):
+ * author-written explicit links (0) precede inferred semantic/concept edges (1), which precede structural edges (2).
+ */
+export function edgeTypePriorityPenalty(edgeType: string): number {
+  if (EXPLICIT_EDGE_TYPES.has(edgeType as AdaptiveEdgeType)) return 0;
+  if (STRUCTURAL_EDGE_TYPES.has(edgeType as AdaptiveEdgeType)) return 2;
+  return 1;
+}
+
 export const GOVERNANCE_EDGE_TYPES: ReadonlySet<AdaptiveEdgeType> = new Set<AdaptiveEdgeType>([
   'APPLIES_TO',
   'DEPENDS_ON',
@@ -287,6 +322,11 @@ export interface RankedSection {
   traversedEdgeIds: string[];
 }
 
+export interface ContextRankedSection extends RankedSection {
+  delivered: boolean;
+  omitted?: 'budget';
+}
+
 export interface EdgeSignal {
   edgeId: string;
   signal: number;
@@ -445,8 +485,13 @@ export function computeSectionEmbedding(
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   const len = Math.min(a.length, b.length);
   let dot = 0;
-  for (let i = 0; i < len; i++) dot += (a[i] ?? 0) * (b[i] ?? 0);
-  return Math.max(-1, Math.min(1, dot));
+  let i = 0;
+  const end4 = len - 3;
+  for (; i < end4; i += 4) {
+    dot += a[i]! * b[i]! + a[i + 1]! * b[i + 1]! + a[i + 2]! * b[i + 2]! + a[i + 3]! * b[i + 3]!;
+  }
+  for (; i < len; i++) dot += a[i]! * b[i]!;
+  return dot > 1 ? 1 : dot < -1 ? -1 : dot;
 }
 
 export function serializeEmbedding(vec: Float32Array): Uint8Array {
@@ -514,6 +559,15 @@ function makeEdge(
     lastTraversedAt: null,
     updatedAt,
   };
+}
+
+/**
+ * Compute the agent-visible SHA-256 hash of a document without running full AST/embedding extraction.
+ * Matches `parseAdaptiveDocument(...).fileHash` identically (R9).
+ */
+export function computeAdaptiveFileHash(content: string): string {
+  const rawLf = content.replace(/\r\n/g, '\n');
+  return sha256Hex(agentText(rawLf));
 }
 
 /**
@@ -784,8 +838,8 @@ export interface CrossDocSemanticOptions {
  * from distinct files. Being a pure pairwise function guarantees exact incremental vs. full-crawl parity (NFR-4).
  */
 export function computePairwiseCrossDocEdges(
-  nodeA: Pick<AdaptiveNodeRecord, 'nodeId' | 'filePath' | 'headingLevel' | 'embedding' | 'concepts'>,
-  nodeB: Pick<AdaptiveNodeRecord, 'nodeId' | 'filePath' | 'headingLevel' | 'embedding' | 'concepts'>,
+  nodeA: Pick<AdaptiveNodeRecord, 'nodeId' | 'filePath' | 'headingLevel' | 'embedding' | 'concepts'> & { conceptSet?: ReadonlySet<string> },
+  nodeB: Pick<AdaptiveNodeRecord, 'nodeId' | 'filePath' | 'headingLevel' | 'embedding' | 'concepts'> & { conceptSet?: ReadonlySet<string> },
   options: CrossDocSemanticOptions = {},
 ): AdaptiveEdgeRecord[] {
   if (nodeA.filePath === nodeB.filePath) return [];
@@ -798,7 +852,7 @@ export function computePairwiseCrossDocEdges(
   // 1. SHARES_CONCEPT: shared frontmatter tags (`tag:*`, >= 1) or shared code/term/head concepts (>= minShared)
   // Capped at maxInferred (default 0.80) so inferred edges never outrank author-written links (0.85) at the same hop (R7).
   if (nodeA.concepts.length && nodeB.concepts.length) {
-    const setB = new Set(nodeB.concepts);
+    const setB = nodeB.conceptSet ?? new Set(nodeB.concepts);
     let sharedTags = 0;
     let sharedOther = 0;
     for (const c of nodeA.concepts) {
@@ -825,8 +879,68 @@ export function computePairwiseCrossDocEdges(
   return out;
 }
 
+export interface PairwiseInferredScore {
+  edgeType: 'SHARES_CONCEPT' | 'SEMANTIC';
+  baseWeight: number;
+}
+
+/**
+ * Score symmetric cross-document `SHARES_CONCEPT` and `SEMANTIC` weights between two distinct-file nodes
+ * WITHOUT computing SHA-256 `edgeId`s, so callers can filter to Top-M before hashing survivors.
+ */
+export function scorePairwiseCrossDocInferred(
+  nodeA: Pick<AdaptiveNodeRecord, 'filePath' | 'embedding' | 'concepts'> & { conceptSet?: ReadonlySet<string> | null },
+  nodeB: Pick<AdaptiveNodeRecord, 'filePath' | 'embedding' | 'concepts'> & { conceptSet?: ReadonlySet<string> | null },
+  options: CrossDocSemanticOptions = {},
+): PairwiseInferredScore[] {
+  if (nodeA.filePath === nodeB.filePath) return [];
+  const threshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+  const minShared = options.conceptMinShared ?? DEFAULT_GRAPH_CONFIG.conceptMinShared;
+  const maxInferred = options.inferredMaxWeight ?? DEFAULT_GRAPH_CONFIG.conceptMaxWeight;
+  const out: PairwiseInferredScore[] = [];
+
+  if (nodeA.concepts.length && nodeB.concepts.length) {
+    const [small, bigSet] = nodeA.concepts.length <= nodeB.concepts.length
+      ? [nodeA.concepts, nodeB.conceptSet ?? new Set(nodeB.concepts)]
+      : [nodeB.concepts, nodeA.conceptSet ?? new Set(nodeA.concepts)];
+    let sharedTags = 0;
+    let sharedOther = 0;
+    for (let i = 0; i < small.length; i++) {
+      const c = small[i]!;
+      if (!bigSet.has(c)) continue;
+      if (c.startsWith('tag:')) sharedTags++;
+      else sharedOther++;
+    }
+    if (sharedTags >= 1 || sharedOther >= minShared) {
+      out.push({
+        edgeType: 'SHARES_CONCEPT',
+        baseWeight: roundWeight(Math.min(maxInferred, 0.58 + 0.04 * (sharedTags + sharedOther))),
+      });
+    }
+  }
+
+  const sim = cosineSimilarity(nodeA.embedding, nodeB.embedding);
+  if (sim >= threshold) {
+    out.push({
+      edgeType: 'SEMANTIC',
+      baseWeight: roundWeight(Math.min(maxInferred, sim)),
+    });
+  }
+  return out;
+}
+
 export function isInferredEdge(edgeType: string): boolean {
   return edgeType === 'SHARES_CONCEPT' || edgeType === 'SEMANTIC';
+}
+
+/** Deterministic total order used by Top-M inferred edge capping. */
+export function compareInferredEdgePriority(
+  a: Pick<AdaptiveEdgeRecord, 'baseWeight' | 'edgeType' | 'targetId'>,
+  b: Pick<AdaptiveEdgeRecord, 'baseWeight' | 'edgeType' | 'targetId'>,
+): number {
+  if (a.baseWeight !== b.baseWeight) return b.baseWeight - a.baseWeight;
+  if (a.edgeType !== b.edgeType) return a.edgeType < b.edgeType ? -1 : 1;
+  return a.targetId === b.targetId ? 0 : a.targetId.localeCompare(b.targetId);
 }
 
 /**
@@ -856,12 +970,7 @@ export function boundInferredEdgesPerSource(
   }
 
   for (const arr of inferredBySource.values()) {
-    arr.sort(
-      (a, b) =>
-        b.baseWeight - a.baseWeight ||
-        a.edgeType.localeCompare(b.edgeType) ||
-        a.targetId.localeCompare(b.targetId),
-    );
+    arr.sort(compareInferredEdgePriority);
     const limit = Math.min(maxPerNode, arr.length);
     for (let i = 0; i < limit; i++) kept.push(arr[i]!);
   }
@@ -874,7 +983,9 @@ export function buildAllCrossDocumentEdges(
   allNodes: readonly AdaptiveNodeRecord[],
   options: CrossDocSemanticOptions = {},
 ): AdaptiveEdgeRecord[] {
-  const sorted = [...allNodes].sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+  const sorted = [...allNodes]
+    .sort((a, b) => a.nodeId.localeCompare(b.nodeId))
+    .map((n) => ({ ...n, conceptSet: new Set(n.concepts) }));
   const edges: AdaptiveEdgeRecord[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i]!;
@@ -885,6 +996,126 @@ export function buildAllCrossDocumentEdges(
     }
   }
   return edges;
+}
+
+interface RawInferredCandidate {
+  targetId: string;
+  edgeType: 'SHARES_CONCEPT' | 'SEMANTIC';
+  baseWeight: number;
+}
+
+/**
+ * Compute Top-M bounded cross-document `SHARES_CONCEPT` and `SEMANTIC` edges across `allNodes` without allocating
+ * or SHA-256 hashing discarded edges. Produces byte-identical results to
+ * `boundInferredEdgesPerSource(buildAllCrossDocumentEdges(allNodes, options), maxPerNode)`.
+ */
+export function buildBoundedCrossDocumentEdges(
+  allNodes: readonly AdaptiveNodeRecord[],
+  maxPerNode: number,
+  options: CrossDocSemanticOptions = {},
+): AdaptiveEdgeRecord[] {
+  if (maxPerNode <= 0 || allNodes.length < 2) return [];
+  const threshold = options.similarityThreshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+  const minShared = options.conceptMinShared ?? DEFAULT_GRAPH_CONFIG.conceptMinShared;
+  const maxInferred = options.inferredMaxWeight ?? DEFAULT_GRAPH_CONFIG.conceptMaxWeight;
+  const updatedAt = options.updatedAt ?? Date.now();
+
+  const prepared = allNodes.map((n) => ({
+    nodeId: n.nodeId,
+    filePath: n.filePath,
+    embedding: n.embedding,
+    concepts: n.concepts,
+    conceptSet: n.concepts.length > 0 ? new Set(n.concepts) : null,
+  }));
+
+  interface SourceBuffer {
+    items: RawInferredCandidate[];
+    worstIdx: number;
+    worstWeight: number;
+  }
+  const buffers = new Array<SourceBuffer>(prepared.length);
+  for (let i = 0; i < prepared.length; i++) {
+    buffers[i] = { items: [], worstIdx: -1, worstWeight: -1 };
+  }
+
+  const recomputeWorst = (buf: SourceBuffer) => {
+    const arr = buf.items;
+    let wIdx = 0;
+    let wItem = arr[0]!;
+    for (let k = 1; k < arr.length; k++) {
+      const cur = arr[k]!;
+      if (compareInferredEdgePriority(cur, wItem) > 0) {
+        wIdx = k;
+        wItem = cur;
+      }
+    }
+    buf.worstIdx = wIdx;
+    buf.worstWeight = wItem.baseWeight;
+  };
+
+  const offer = (srcIdx: number, targetId: string, edgeType: 'SHARES_CONCEPT' | 'SEMANTIC', baseWeight: number) => {
+    const buf = buffers[srcIdx]!;
+    if (buf.items.length < maxPerNode) {
+      buf.items.push({ targetId, edgeType, baseWeight });
+      if (buf.items.length === maxPerNode) recomputeWorst(buf);
+      return;
+    }
+    if (baseWeight < buf.worstWeight) return;
+    const cand: RawInferredCandidate = { targetId, edgeType, baseWeight };
+    if (baseWeight > buf.worstWeight || compareInferredEdgePriority(cand, buf.items[buf.worstIdx]!) < 0) {
+      buf.items[buf.worstIdx] = cand;
+      recomputeWorst(buf);
+    }
+  };
+
+  const n = prepared.length;
+  for (let i = 0; i < n; i++) {
+    const a = prepared[i]!;
+    const aConcepts = a.concepts;
+    const aSet = a.conceptSet;
+    const aEmb = a.embedding;
+    for (let j = i + 1; j < n; j++) {
+      const b = prepared[j]!;
+      if (a.filePath === b.filePath) continue;
+
+      if (aSet && b.conceptSet) {
+        const bConcepts = b.concepts;
+        const [small, bigSet] = aConcepts.length <= bConcepts.length ? [aConcepts, b.conceptSet] : [bConcepts, aSet];
+        let sharedTags = 0;
+        let sharedOther = 0;
+        for (let cIdx = 0; cIdx < small.length; cIdx++) {
+          const c = small[cIdx]!;
+          if (!bigSet.has(c)) continue;
+          if (c.startsWith('tag:')) sharedTags++;
+          else sharedOther++;
+        }
+        if (sharedTags >= 1 || sharedOther >= minShared) {
+          const w = roundWeight(Math.min(maxInferred, 0.58 + 0.04 * (sharedTags + sharedOther)));
+          offer(i, b.nodeId, 'SHARES_CONCEPT', w);
+          offer(j, a.nodeId, 'SHARES_CONCEPT', w);
+        }
+      }
+
+      const sim = cosineSimilarity(aEmb, b.embedding);
+      if (sim >= threshold) {
+        const w = roundWeight(Math.min(maxInferred, sim));
+        offer(i, b.nodeId, 'SEMANTIC', w);
+        offer(j, a.nodeId, 'SEMANTIC', w);
+      }
+    }
+  }
+
+  const out: AdaptiveEdgeRecord[] = [];
+  for (let i = 0; i < n; i++) {
+    const srcId = prepared[i]!.nodeId;
+    const items = buffers[i]!.items;
+    if (!items.length) continue;
+    items.sort(compareInferredEdgePriority);
+    for (const item of items) {
+      out.push(makeEdge(srcId, item.targetId, item.edgeType, item.baseWeight, updatedAt));
+    }
+  }
+  return out;
 }
 
 /**

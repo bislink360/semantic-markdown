@@ -60,6 +60,7 @@ What a feature or a study must achieve, before its RFC.
 | [requirements/research-interaction.smd](requirements/research-interaction.smd) | Attention, feedback and retrieval: the research requirements and gates G0–G5 |
 | [requirements/semantic-tags.smd](requirements/semantic-tags.smd) | Tags for requirements, constraints, assumptions and evidence |
 | [requirements/tree-and-graph-filtering.smd](requirements/tree-and-graph-filtering.smd) | Selecting blocks by the document tree and the reference graph |
+| [requirements/graph-context-seed-rules-and-budget.smd](requirements/graph-context-seed-rules-and-budget.smd) | Graph context query fixes: seed + ancestor rules, per-section budget, edge priority, JSON delivery status, defaults and sync perf |
 
 ## Maintainers
 

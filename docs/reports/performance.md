@@ -267,3 +267,22 @@ The `graph-traversal` scenario walks 20 linked documents of 40 requirements each
 | Deriving every edge | 62.9 | 63.6 |
 
 Timed alone on the same documents, 800 `incoming` calls went from 124 ms to 0.15 ms and 800 `appliesTo` calls from 34 ms to 0.08 ms. Building the index once takes 0.6 ms. The `rule-chain` scenario came out the same within noise.
+
+## Adaptive graph single-file sync (ag-18 / R7)
+
+In `v9.0.0`, running `smd graph index` after one file gained a single section took 41.60 s on a 10,000-section synthetic corpus and 11.75 s (cap 24) / 19.28 s (no cap) on 97 Kubernetes KEP documents (7,288 sections). Profiling identified four causes:
+
+1. **Unchanged files ran full AST and embedding extraction.** Incremental `reindexWorkspace` called `parseAdaptiveDocument` on every file before comparing `file_hash`. Computing `computeAdaptiveFileHash(content)` (`sha256Hex(agentText(raw))`) upfront skips AST, `DocumentGraph`, and 128-D embedding extraction on every unchanged file.
+2. **Every affected peer rescanned all $N$ workspace nodes ($O(N^2)$) and hashed discarded pairs.** `applyParsedFileWrite` recomputed pairwise edges for all sections of the edited file (including unchanged sections) and ran a full $N$-node scan for every peer sharing a concept or embedding threshold. Now only added or modified sections of the edited file are scored (`scorePairwiseCrossDocInferred` without SHA-256 `edge_id` hashing on discarded pairs), unchanged sections retain their stored outgoing and incoming inferred edges in place, and a peer scans `allCurrentNodes` only when a removed or weakened edge actually vacates a Top-$M$ slot (`needsRefill`).
+3. **SQLite query plans and per-peer read transactions.** Combining `WHERE source_id = ? AND edge_type IN (...)` let SQLite scan `idx_edges_type` instead of `idx_edges_source_weight`, and running per-peer `SELECT`s outside a transaction acquired a separate WAL shared-memory lock per peer on Windows. Disabling the low-selectivity `edge_type` index with `+edge_type`, wrapping the read pass in one `BEGIN TRANSACTION`, and writing only the exact per-peer delta (`peerEdgeIdsToDelete` / `peerEdgesToUpsert`) reduced SQLite B-tree edge mutations on a 1,000-section sync from ~41,800 to ~80.
+4. **Full-crawl Top-$M$ streaming (`buildBoundedCrossDocumentEdges`) and buffer-reusing `sha256Hex`.** Reusing `TextEncoder` and the 64-word schedule buffer in `core/sha256.ts` and maintaining per-source Top-$M$ buffers before hashing survivors cut full `smd graph init` time and heap use as well.
+
+Wall-clock time of `smd graph index` after one file gains a section (measured on the machine above, Windows 11, Node v24.13.0, against the Q2 targets of `< 2.0 s` at 10,000 synthetic sections and `< 1.0 s` on 97 KEP-scale documents; `test/adaptiveGraphContextFixes.test.ts` and `test/adaptiveGraphBounded.test.ts` verify exact node- and edge-level parity with a clean crawl):
+
+| Corpus | Sections | Edges | v9.0.0 single-file sync | After | Target |
+|---|---:|---:|---:|---:|---:|
+| Synthetic, 50 files (cap 24) | 1,001 | 26,823 | 1.03 s | 0.12 s (116 ms) | — |
+| Synthetic, 250 files (cap 24) | 5,001 | 134,027 | 10.72 s | 0.38 s (384 ms) | — |
+| Synthetic, 500 files (cap 24) | 10,001 | 268,027 | 41.60 s | 0.72 s (723 ms) | < 2.00 s |
+| 97 KEP-scale documents (cap 24) | 7,276 | 196,064 | 11.75 s | 0.40 s (404 ms) | < 1.00 s |
+| 97 KEP-scale documents (no cap) | 7,276 | 378,432 | 19.28 s | 0.37 s (368 ms) | < 1.00 s |

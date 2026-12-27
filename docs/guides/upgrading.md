@@ -4,6 +4,7 @@ What changes when you move across a major release, and what to do about it. What
 
 ## Contents
 
+- [Upgrading to 10.0](#upgrading-to-100)
 - [Upgrading to 9.0](#upgrading-to-90)
 - [Upgrading to 8.0](#upgrading-to-80)
 - [Upgrading to 7.0](#upgrading-to-70)
@@ -11,6 +12,14 @@ What changes when you move across a major release, and what to do about it. What
 - [Upgrading to 5.0](#upgrading-to-50)
 - [Moving from Styled Markdown](#moving-from-styled-markdown) (3.0)
 - [Upgrading to 2.0](#upgrading-to-20)
+
+## Upgrading to 10.0
+
+10.0 refines `smd graph query --context` and incremental `smd graph index` so identifier queries return the queried section with its governing rules, Pass 2 budgets sections individually with author-written links served ahead of structural lineage edges, and CLI and MCP defaults agree. Existing 9.0 `.semantic-md/graph.db` databases remain schema-version-2 compatible and do not require `--force` reindexing; single-document `smd read` / `smd agent` commands and `.smd` document syntax are unchanged.
+
+- **Named section included at hop 0 in context mode (`R1`, `R2`).** `smd graph query "<node_or_file_id>" --context` and the MCP `graph` tool (`action: "query"`) now include the named seed section at `depth = 0` by default and carry every cross-file `applies-to` rule governing that section or any descendant section rendered inside a returned ancestor heading or document root. *Migration:* pass `--no-seed` on `smd graph query … --context` (or `includeSeeds: false` in `retrieveContextViewSync`) when a caller wants neighbours (`depth >= 1`) only.
+- **Author-written links precede structural neighbours at equal score, budgeted per section (`R3`, `R4`, `R5`).** At equal `relevanceScore`, targets reached via author-written explicit links (`REFERENCES`, `DEPENDS_ON`, `APPLIES_TO`, `INCLUDES`, `VERIFIES`, `SUPPORTS`, `CONTRADICTS`, `SUPERSEDES`) now rank and receive Pass 2 token budget ahead of structural lineage edges (`PARENT_OF`, `CHILD_OF`, `NEXT_SECTION`), and Pass 2 admits sections individually in rank order rather than admitting or omitting whole files. In `--context --json`, each entry in `sections` adds `delivered: boolean` and `omitted?: "budget"`. *Migration:* update tests or scripts that assumed alphabetical `node_id` tie-breaking between structural parents and equal-score written links.
+- **Aligned CLI and MCP `smd graph query` defaults (`R6`).** `smd graph query` now defaults `--top-k` to `8` (was `10`) and, when `--context` is set without `--max-tokens`, applies `--max-tokens 2000` (was unlimited), matching the MCP `graph` tool. *Migration:* pass `--max-tokens 0 --top-k 10` on the CLI to restore the previous unlimited 10-result CLI output.
 
 ## Upgrading to 9.0
 
