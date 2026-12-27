@@ -1,5 +1,17 @@
 # Changelog
 
+## 10.0.0 — 2026-12-27
+
+### ⚠️ Breaking changes
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Fixed
+
 ## 9.0.0 — 2026-12-22
 
 Major release upgrading the Adaptive Semantic Markdown Graph layer (`smd graph`) with typed governance edges, cross-file `applies-to` rule carrying, rule-first cross-file token budgeting, provenance-tracked replayable feedback, deterministic Top-M inferred edge bounding, exact best-first traversal, and workspace-configurable parameters. See [Upgrading to 9.0](https://github.com/bislink360/semantic-markdown/blob/main/docs/guides/upgrading.md#upgrading-to-90) and `docs/rfcs/adaptive-semantic-graph.smd`.
