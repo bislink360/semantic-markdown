@@ -102,15 +102,15 @@ test('R5 / AC7, AC8, AC9, AC25: typed APPLIES_TO edge, cross-file rule carry at 
       assert.equal(linkRow?.edge_type, 'REFERENCES');
       assert.notEqual(appliesRow?.edge_type, linkRow?.edge_type);
 
-      // AC8: querying c.smd#rotate --hops 1 --top-k 1 --context carries C-POL-1 attributed to a.smd next to b.smd#verify
-      const q1 = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context']);
+      // AC8: querying c.smd#rotate --hops 1 --top-k 1 --context --no-seed carries C-POL-1 attributed to a.smd next to b.smd#verify
+      const q1 = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context', '--no-seed']);
       assert.equal(q1.code, 0);
       assert.match(q1.stdout, /POLICY_RULE_MARKER/);
       assert.match(q1.stdout, /C-POL-1/);
       assert.match(q1.stdout, /a\.smd/);
 
       // AC25: --context --json reports both C-POL-1 (applies-to b.smd#verify) and C-B-1 (document scope)
-      const qJson = JSON.parse(runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context', '--json']).stdout);
+      const qJson = JSON.parse(runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context', '--no-seed', '--json']).stdout);
       const pol = qJson.carriedRules.find((r: { id: string }) => r.id === 'C-POL-1');
       const doc = qJson.carriedRules.find((r: { id: string }) => r.id === 'C-B-1');
       assert.ok(pol && pol.file === 'a.smd' && pol.line === 9 && /applies-to/.test(pol.reason) && /b\.smd#verify/.test(pol.reason));
@@ -121,7 +121,7 @@ test('R5 / AC7, AC8, AC9, AC25: typed APPLIES_TO edge, cross-file rule carry at 
       for (let i = 0; i < 5; i++) {
         assert.equal(runCli(['feedback', '--dir', root, '--edge', appliesEdgeId, '--signal', 'rejected']).code, 0);
       }
-      const qAfterReject = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context']);
+      const qAfterReject = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context', '--no-seed']);
       assert.match(qAfterReject.stdout, /POLICY_RULE_MARKER/, 'applies-to carry must survive 5x rejected feedback');
     } finally {
       eng.close();
@@ -140,7 +140,7 @@ test('R5 / AC10 & AC11: cross-file applies-to rule is not attached to unrelated 
     assert.equal(runCli(['init', '--dir', root]).code, 0);
 
     // AC10: returning a.smd#catering without b.smd#verify must NOT include POLICY_RULE_MARKER
-    const qCatering = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context']);
+    const qCatering = runCli(['query', 'c.smd#rotate', '--dir', root, '--hops', '1', '--top-k', '1', '--context', '--no-seed']);
     assert.equal(qCatering.code, 0);
     assert.match(qCatering.stdout, /Lunch menus rotate weekly/);
     assert.doesNotMatch(qCatering.stdout, /POLICY_RULE_MARKER/, 'C-POL-1 applies to b.smd#verify, not a.smd#catering');

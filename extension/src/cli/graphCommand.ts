@@ -15,8 +15,8 @@ export const GRAPH_HELP = `Adaptive Semantic Graph (SQLite WAL knowledge graph i
       Initialize .semantic-md/graph.db in the project root and run initial bootstrap crawl.
   smd graph index [--force] [--reset-weights] [--dir <root>] [--json]
       Incremental hash-based sync, or zero-downtime shadow-table atomic rebuild (--force).
-  smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--bidirectional] [--context] [--max-tokens 2000] [--brief] [--session <id>] [--json]
-      Retrieve top-K ranked sections via Recursive CTE weighted traversal (--context projects rule-carrying agent views).
+  smd graph query "<search_or_node_id>" [--hops 2] [--top-k 8] [--min-weight 0.25] [--bidirectional] [--context] [--max-tokens 2000] [--no-seed] [--brief] [--session <id>] [--json]
+      Retrieve top-K ranked sections via best-first weighted traversal (--context projects rule-carrying agent views; pass --max-tokens 0 for unlimited).
   smd graph feedback --edge <id[,id...]> --signal <accepted|edited|rejected|+1|-1> [--source validation|review|agent|unknown] [--session <id>] [--json]
       Record feedback with provenance (default agent-source policy: positive agent signals do not raise an edge above base_weight until a validation or review signal arrives).
   smd graph replay [--dir <root>] [--json]
@@ -125,24 +125,34 @@ export function runGraphIndex(args: Args, io: GraphCommandIo = defaultIo): numbe
 
 export function runGraphQuery(queryText: string | undefined, args: Args, io: GraphCommandIo = defaultIo): number {
   if (!queryText || !queryText.trim()) {
-    io.err('Usage: smd graph query "<search_or_node_id>" [--hops 2] [--top-k 10] [--min-weight 0.25] [--context] [--max-tokens 2000] [--json]');
+    io.err('Usage: smd graph query "<search_or_node_id>" [--hops 2] [--top-k 8] [--min-weight 0.25] [--context] [--max-tokens 2000] [--no-seed] [--json]');
     return 1;
   }
   const hops = parsePositiveInt(args.values.get('--hops')?.[0], '--hops', 2, 6);
   if (typeof hops === 'string') { io.err(hops); return 1; }
-  const topK = parsePositiveInt(args.values.get('--top-k')?.[0], '--top-k', 10, 100);
+  const topK = parsePositiveInt(args.values.get('--top-k')?.[0], '--top-k', 8, 100);
   if (typeof topK === 'string') { io.err(topK); return 1; }
   const minWeight = parseFloatInRange(args.values.get('--min-weight')?.[0], '--min-weight', 0.25, 0, 1);
   if (typeof minWeight === 'string') { io.err(minWeight); return 1; }
   const rawMaxTokens = args.values.get('--max-tokens')?.[0];
-  const maxTokens = rawMaxTokens !== undefined ? parsePositiveInt(rawMaxTokens, '--max-tokens', 2000, 200_000) : undefined;
-  if (typeof maxTokens === 'string') { io.err(maxTokens); return 1; }
+  let maxTokens: number | undefined;
+  if (rawMaxTokens !== undefined) {
+    if (rawMaxTokens.trim() === '0') {
+      maxTokens = undefined;
+    } else {
+      const parsed = parsePositiveInt(rawMaxTokens, '--max-tokens', 2000, 200_000);
+      if (typeof parsed === 'string') { io.err(parsed); return 1; }
+      maxTokens = parsed;
+    }
+  }
 
   const startDir = args.values.get('--dir')?.[0] ?? process.cwd();
   const resolved = resolveWorkspaceOrFail(startDir, false);
   if (typeof resolved === 'string') { io.err(resolved); return 1; }
 
   const wantContext = args.flags.has('--context') || rawMaxTokens !== undefined;
+  const effectiveMaxTokens = wantContext && rawMaxTokens === undefined ? 2000 : maxTokens;
+  const includeSeeds = args.flags.has('--no-seed') ? false : undefined;
   const engine = new AdaptiveGraphEngine(resolved.root, { dbPath: resolved.dbPath });
   try {
     if (wantContext) {
@@ -152,9 +162,10 @@ export function runGraphQuery(queryText: string | undefined, args: Args, io: Gra
         minWeight,
         bidirectional: args.flags.has('--bidirectional'),
         sessionId: args.values.get('--session')?.[0],
-        maxTokens,
+        maxTokens: effectiveMaxTokens,
         brief: args.flags.has('--brief'),
         lineRefs: !args.flags.has('--no-lines'),
+        ...(includeSeeds !== undefined ? { includeSeeds } : {}),
       });
       if (args.flags.has('--json')) {
         io.out(JSON.stringify(projected, null, 2) + '\n');
@@ -175,6 +186,7 @@ export function runGraphQuery(queryText: string | undefined, args: Args, io: Gra
       minWeight,
       bidirectional: args.flags.has('--bidirectional'),
       sessionId: args.values.get('--session')?.[0],
+      ...(includeSeeds !== undefined ? { includeSeeds } : {}),
     });
     if (args.flags.has('--json')) {
       io.out(JSON.stringify(results, null, 2) + '\n');

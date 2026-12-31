@@ -47,6 +47,6 @@ export {
 export type {
   AdaptiveEdgeType, AdaptiveNodeRecord, AdaptiveEdgeRecord, FeedbackEventRecord,
   ReferenceCandidate, ParsedAdaptiveDocument, DiffSummary, TraversalOptions,
-  RankedSection, EdgeSignal, WeightUpdateParams, WriteCoordinator, SemanticGraph,
+  RankedSection, ContextRankedSection, CarriedRuleRecord, EdgeSignal, WeightUpdateParams, WriteCoordinator, SemanticGraph,
   CrossDocSemanticOptions,
 } from './adaptiveGraphModel';

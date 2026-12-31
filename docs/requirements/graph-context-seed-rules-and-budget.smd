@@ -1,0 +1,324 @@
+---
+smd: 2
+title: "Product request: graph context returns the queried section with its rules, and spends its token budget per section"
+summary: "Seven changes to smd graph query --context, found while comparing it with raw Markdown reading on smd 9.0.0: an identifier query drops the queried section and the rule that governs it, the token budget is granted per file so short linked sections are omitted, and the CLI and MCP defaults disagree. The Science of Computer Programming paper reports these as limitations until they land."
+status: draft
+owners: ["@roshanmadhushanka"]
+tags: [product-request, research, graph]
+created: 2026-12-23
+updated: 2026-12-23
+---
+
+:::agent
+This is a request from the research workspace for the Semantic Markdown maintainers. It is not decided until the author adds it to the product roadmap. Do not implement anything from it before then.
+:::
+
+## Summary
+
+`smd graph query --context` is the call an agent makes to get multi-file context. On smd 9.0.0 it has three weaknesses that the research measured against plain file reading. A query that names a section by its identifier returns neither that section nor the `applies-to` rule that governs it. Under a token limit the budget is granted per file, so a short section that an author linked to is dropped when a larger, lower-ranked section of the same file was also returned. The CLI and the MCP tool apply different defaults, and the CLI help shows a token limit that the CLI does not apply. Fixing these makes the graph deliver what authors linked and what governs it, which is the claim the software paper makes for the tool.
+
+| Field                    | Value                                                                                                                                                                                                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product commit read      | `583018649fead3ddb8d25d729da97fac01962178` (tag `v9.0.0`, smd 9.0.0). `origin/main` was `9c42eaa8` on 2026-12-23, the merge of that release                                                                                                                             |
+| Suggested priority       | :priority[P1]                                                                                                                                                                                                                                                           |
+| Suggested roadmap track  | Track 1: Read and write path, Reading (after `ag-10`)                                                                                                                                                                                                                   |
+| Research work that waits | Submission of the SCP Original Software Publication (`publication/paper-scp-osp/`). On 2026-12-23 the author decided to hold the submission until R1 to R4 are released, then rerun all six suites and rewrite the paper against that release. R5 to R7 do not block it |
+
+## Problem and evidence
+
+All commands were run with the `v9.0.0` CLI (`skills/semantic-markdown-reader/scripts/smd.cjs`, SHA-256 `7545f8d9…`). The measurements are in `experiment/runs/adaptive-semantic-graph/scp-osp-v9.0.0-5830186-p6-reading-policies-r2/results-summary.json` in the research workspace.
+
+### Fixture: four files
+
+Create these four files in an empty folder and run `smd graph init --dir .`. It reports 4 files, 8 sections and 11 edges.
+
+```markdown title="gateway.smd"
+---
+smd: 2
+title: API Gateway
+---
+
+## Route {#route}
+Forwards requests to [Login Endpoint](service.smd#endpoint) and [Charge](billing.smd#charge).
+```
+
+```markdown title="service.smd"
+---
+smd: 2
+title: Auth Service
+---
+
+## Login Endpoint {#endpoint}
+Validates incoming tokens.
+```
+
+```markdown title="policy.smd"
+---
+smd: 2
+title: Security Policy
+---
+
+## Token Rules {#rules}
+
+:::constraint{#C-POL-1 applies-to="service.smd#endpoint"}
+MUST validate JWT audience claim on every request.
+:::
+```
+
+```markdown title="billing.smd"
+---
+smd: 2
+title: Billing
+---
+
+:::danger Idempotency Key Required
+Never retry a charge without an idempotency key.
+:::
+
+## Charge {#charge}
+Processes payment charges.
+```
+
+### E1: an identifier query drops the queried section and its rule
+
+```bash
+smd graph query "service.smd#endpoint" --context
+```
+
+```text
+=== service.smd (score 0.7225, min-hop 1 · edges=2fadc39c1738f6863738eb28) ===
+# Auth Service
+## Login Endpoint  [L6]
+Validates incoming tokens.
+[smd] adaptive graph context: 1 section(s) · ≈17 tokens
+```
+
+With `--json` the same call returns `sections: ["service.smd"]` and `carriedRules: []`. The only result is the parent document root. Its rendering shows the Login Endpoint text, but `C-POL-1` is missing, although `policy.smd` declares it for exactly that section.
+
+```bash
+smd graph query "Login Endpoint" --context
+```
+
+```text
+=== service.smd (score 0.9568, min-hop 0 · edges=2fadc39c1738f6863738eb28) ===
+<constraint id="C-POL-1" file="policy.smd" line="8" applies-to="service.smd#endpoint">
+MUST validate JWT audience claim on every request.
+</constraint>
+# Auth Service
+## Login Endpoint  [L6]
+Validates incoming tokens.
+```
+
+The free-text query returns `service.smd#endpoint` at hop 0 and carries the rule. Two causes are visible in the source:
+
+- `extension/src/services/adaptiveGraphStore.ts` lines 1520 to 1523: explicit node or file seeds set `includeSeeds` to false, so only neighbours at depth 1 or more are returned. The option `includeSeeds` exists in `TraversalOptions`, but `extension/src/cli/graphCommand.ts` (line 149) and `extension/src/mcp.ts` (line 405) never set it.
+- The output above shows that rule carry does not reach a governed section when only its ancestor is returned: `service.smd` is returned, the Login Endpoint section is rendered inside it, and the rule that targets `service.smd#endpoint` is not attached. The research did not trace this in the source.
+
+In suite `P6`, none of 76 identifier queries on the product's own docs returned the queried section.
+
+### E2: the token budget is granted per file
+
+Reproduce on the product's own documentation:
+
+```bash
+git archive v9.0.0 docs | tar -x -C <scratch>
+smd graph init --dir <scratch>/docs
+smd graph query "guides/spec-driven.md#prompts-that-work" --dir <scratch>/docs \
+  --hops 2 --top-k 8 --context --max-tokens 2000 --json
+```
+
+These are the MCP tool's defaults. The returned sections, with the edge that reached each and whether its body arrived (1,869 tokens used):
+
+```text
+0.7225  hop 1  REFERENCES    guides/install.md#set-up-an-ai-agent  L36-L39      OMITTED
+0.7225  hop 1  CHILD_OF      guides/spec-driven.md#spec-driven-work-with-semantic-markdown  L1-L117  delivered
+0.7225  hop 1  REFERENCES    reference/agents.md  L1-L192                        OMITTED
+0.5220  hop 2  REFERENCES    guides/agent-setup.md  L1-L267                      OMITTED
+0.5220  hop 2  NEXT_SECTION  guides/install.md#install-the-vs-code-extension  L40-L82   OMITTED
+0.5220  hop 2  CHILD_OF      guides/install.md#installing-semantic-markdown  L1-L283    OMITTED
+0.5220  hop 2  CHILD_OF      guides/spec-driven.md  L1-L117                      delivered
+0.5220  hop 2  PARENT_OF     guides/spec-driven.md#1-write-the-spec  L35-L45     delivered
+```
+
+The author linked a four-line section, and it is omitted. The query's own 117-line parent, reached through a structural edge at the same score, is delivered. A second case leaves budget unused:
+
+```bash
+smd graph query "reference/features.md#syntax-highlighting-with-tree-sitter" --dir <scratch>/docs \
+  --hops 2 --top-k 8 --context --max-tokens 2000 --json
+```
+
+```text
+0.7225  hop 1  REFERENCES    guides/editors.md#syntax-highlighting-with-tree-sitter  L272-L283  OMITTED
+0.7225  hop 1  CHILD_OF      reference/features.md#17-cli-reference  L1598-L2057              OMITTED
+0.7225  hop 1  NEXT_SECTION  reference/features.md#what-changed-smd-diff  L1823-L1854        OMITTED
+0.5220  hop 2  NEXT_SECTION  guides/editors.md#jetbrains-ides  L284-L297                     OMITTED
+0.5220  hop 2  CHILD_OF      guides/editors.md#semantic-markdown-in-other-editors  L1-L322    OMITTED
+0.5220  hop 2  REFERENCES    guides/github-and-ci.md#pre-commit-hooks  L65-L132               delivered
+0.5220  hop 2  NEXT_SECTION  reference/features.md#18-templates  L2058-L2082                 OMITTED
+0.5220  hop 2  PARENT_OF     reference/features.md#collaborating-on-smd  L1855-L1881         OMITTED
+```
+
+The 12-line linked section is omitted and only 1,158 of 2,000 tokens are used. The cause is in `retrieveContextViewSync` (`adaptiveGraphStore.ts`, lines 2298 to 2322): sections are grouped into one plan per file, and Pass 2 admits or omits a whole file. A hop-2 hit that spans a whole file therefore removes a hop-1 linked section of that file. Structural edges (`PARENT_OF`, `CHILD_OF`, `NEXT_SECTION`) also start at the same weight as author-written links (`adaptiveGraphModel.ts`, lines 662 to 666), so they tie with them.
+
+Measured over 76 queries with 138 author-written cross-file links (37 to sections, 101 to whole files), with the query given as the section identifier:
+
+| Call                                           | Tokens (mean) | Linked sections ranked | Linked sections delivered | Linked files delivered |
+| ---------------------------------------------- | ------------- | ---------------------- | ------------------------- | ---------------------- |
+| MCP defaults (2 hops, 8 results, 2,000 tokens) | 1,427         | 97%                    | 38%                       | 3%                     |
+| 1 hop, 25 results, 8,000 tokens                | 6,268         | 100%                   | 70%                       | 33%                    |
+| 1 hop, 25 results, 32,000 tokens               | 17,855        | 100%                   | 97%                       | 89%                    |
+| CLI defaults (2 hops, 10 results, no limit)    | 24,860        | 100%                   | 100%                      | 84%                    |
+
+For comparison, reading the raw source file and every raw file it links to costs 37,269 tokens. The agent-visible text of the source section and its linked targets alone is 13,798 tokens, and 2,435 tokens for the 28 queries that link only to sections. On those 28 queries the 32,000-token call spends 14,998 tokens to deliver 97% of them.
+
+### E3: the JSON result does not say what was omitted
+
+The `--json` result lists every ranked section in `sections`, whether or not its body was delivered. The only record of an omission is the line `[graph section omitted (budget): <node> L<a>-L<b> (score …)]` inside `text`. The research harness had to parse that line with a regular expression.
+
+### E4: CLI and MCP defaults disagree, and the help is wrong
+
+- The CLI help (`graphCommand.ts`, line 18) shows `[--max-tokens 2000]`, but line 138 leaves `maxTokens` undefined when the option is absent, so `smd graph query … --context` applies no limit. On the docs index of E2, `smd graph query "guides/spec-driven.md#5-check-off-and-gate" --context --json` returns 11,446 tokens without the option and 2,201 with `--max-tokens 2000`.
+- The MCP tool (`mcp.ts`, around line 393) defaults to `maxTokens: 2000` and `topK: 8`. The CLI defaults to no limit and `topK: 10`.
+- The help (`graphCommand.ts`, line 19) and two comments (`adaptiveGraphStore.ts`, lines 1495 and 2026) still say "Recursive CTE", while 9.0.0 uses a best-first traversal.
+
+### E5: single-file sync is slow
+
+Wall-clock time of `smd graph index` after one file gained a section, measured by the research harness on one machine:
+
+| Corpus                              | Sections | Single-file sync |
+| ----------------------------------- | -------- | ---------------- |
+| Synthetic, 50 files                 | 1,000    | 1.03 s           |
+| Synthetic, 250 files                | 5,000    | 10.72 s          |
+| Synthetic, 500 files                | 10,000   | 41.60 s          |
+| 97 Kubernetes KEP documents, cap 24 | 7,288    | 11.75 s          |
+| 97 Kubernetes KEP documents, no cap | 7,288    | 19.28 s          |
+
+The runs are `scp-osp-v9.0.0-5830186-r2` and `scp-osp-v9.0.0-5830186-p6-reading-policies` under `experiment/runs/adaptive-semantic-graph/`. The research has not profiled the cause.
+
+## Requirements
+
+::::requirement{#R1 priority=P1 status=proposed} A context query that names a section returns that section with the rules that govern it
+With `--context` (CLI) or the default context mode (MCP), a query that resolves to an explicit node or file returns that node at hop 0 as well as its neighbours, and carries every rule that applies to it. An agent that asks about the section it is working on must receive the rules for that section.
+
+:::acceptance{#AC1 verifies=R1}
+Given the four-file fixture
+When `smd graph query "service.smd#endpoint" --context --json` runs
+Then `sections` contains `service.smd#endpoint` with `depth` 0, `carriedRules` contains `C-POL-1` from `policy.smd` line 8, and `text` contains the constraint before the Login Endpoint body
+:::
+
+:::acceptance{#AC2 verifies=R1}
+Given the four-file fixture and an MCP session with the graph tool allowed
+When the tool is called with `{"action":"query","query":"service.smd#endpoint"}`
+Then the returned text contains the `C-POL-1` constraint
+:::
+::::
+
+::::requirement{#R2 priority=P1 status=proposed} A rule is delivered wherever the section it governs is rendered
+Rule carry also covers a governed section that is rendered inside a returned ancestor or document root. Text that a rule governs never appears in a context view without that rule.
+
+:::acceptance{#AC3 verifies=R2}
+Given the four-file fixture
+When a context query returns `service.smd` (the document root) and renders the Login Endpoint section inside it
+Then the `C-POL-1` constraint is rendered with that section and listed in `carriedRules`
+:::
+::::
+
+::::requirement{#R3 priority=P1 status=proposed} The body budget is spent per section, in rank order
+Pass 1 keeps reserving the binding rules of every matched file. Pass 2 admits each returned section by itself in rank order, so a section is omitted only when its own range does not fit the remaining budget. A larger section of the same file never causes a smaller one to be omitted.
+
+:::acceptance{#AC4 verifies=R3}
+Given the `v9.0.0` docs indexed as in E2
+When `smd graph query "reference/features.md#syntax-highlighting-with-tree-sitter" --dir <scratch>/docs --hops 2 --top-k 8 --context --max-tokens 2000` runs
+Then the body of `guides/editors.md#syntax-highlighting-with-tree-sitter` (L272 to L283) is delivered in full
+:::
+
+:::acceptance{#AC5 verifies=R3}
+Given the same index
+When `smd graph query "guides/spec-driven.md#prompts-that-work" --dir <scratch>/docs --hops 2 --top-k 8 --context --max-tokens 2000` runs
+Then the body of `guides/install.md#set-up-an-ai-agent` (L36 to L39) is delivered in full
+:::
+::::
+
+::::requirement{#R4 priority=P1 status=proposed} Targets of author-written links are served before structural neighbours at the same score
+When two returned sections have the same path score, the one reached through an author-written edge (`REFERENCES`, `DEPENDS_ON`, `APPLIES_TO`, `INCLUDES`, `VERIFIES`, `SUPPORTS`, `CONTRADICTS`, `SUPERSEDES`) is ranked and budgeted before one reached through `PARENT_OF`, `CHILD_OF` or `NEXT_SECTION`. A returned ancestor does not spend the budget on its whole subtree before the linked targets are served.
+
+:::acceptance{#AC6 verifies=R4}
+Given the `v9.0.0` docs indexed as in E2
+When the query of AC5 runs
+Then `guides/install.md#set-up-an-ai-agent` precedes `guides/spec-driven.md#spec-driven-work-with-semantic-markdown` in `sections` and is delivered before it
+:::
+
+:::acceptance{#AC7 verifies=R4}
+Given the 76 identifier queries of research suite `P6` at the MCP defaults
+When the suite is rerun on the fixed release
+Then every linked section whose own range fits the budget that remains after rules is delivered in full
+:::
+::::
+
+::::requirement{#R5 priority=P2 status=proposed} The JSON result says which sections were delivered and which were omitted
+Each entry of `sections` in the `--json` context result carries a boolean `delivered` and, when false, the reason. Callers no longer parse the notice line in `text`.
+
+:::acceptance{#AC8 verifies=R5}
+Given a context query under a token limit that omits at least one section
+When it runs with `--json`
+Then each omitted section has `delivered: false` and `omitted: "budget"`, each delivered one has `delivered: true`, and the existing fields keep their names and types
+:::
+::::
+
+::::requirement{#R6 priority=P2 status=proposed} CLI and MCP apply the same documented defaults
+The CLI help states the token limit that the CLI really applies, the CLI and the MCP tool use the same default result count and token limit or document the difference, and the help and source comments name the traversal that the release uses.
+
+:::acceptance{#AC9 verifies=R6}
+Given the released CLI
+When `smd graph` prints its help
+Then the `--max-tokens` and `--top-k` defaults shown match the values the command applies, and the text no longer says "Recursive CTE"
+:::
+
+:::acceptance{#AC10 verifies=R6}
+Given the same workspace and query
+When the CLI runs it with `--context` and no other option, and the MCP tool runs it with only `query`
+Then both return the same sections and the same token count, or the reference documentation lists each differing default
+:::
+::::
+
+::::requirement{#R7 priority=P3 status=proposed} Single-file sync time is profiled and reduced
+The maintainers measure where a single-file sync spends its time and reduce it, while keeping incremental sync equal to a clean crawl.
+
+:::acceptance{#AC11 verifies=R7}
+Given the synthetic 10,000-section corpus of the research harness and the 97 KEP documents
+When one file gains a section and `smd graph index` runs
+Then `docs/reports/performance.md` reports the wall-clock time for both, and it is below the target the maintainers set in Q2
+:::
+::::
+
+## Non-goals
+
+:::non-goals
+- No corpus-wide statistics such as IDF and no neural embeddings. Pairwise weights must keep depending on their two endpoints only.
+- No change to the weight update rule, the feedback provenance policy, exposure decay or audience blanking.
+- No change to the incremental-equals-clean-crawl invariant.
+- No new retrieval features. This request only makes the existing context call deliver what it already ranks.
+:::
+
+## Constraints and compatibility
+
+- R1 and R4 change what the default context call returns and in which order. Record both in the changelog and the upgrading guide. Whether that needs a major version is the maintainers' decision.
+- Pass 1 of the budget (binding rules of every matched file first) stays as it is. R3 changes Pass 2 only.
+- R5 adds fields to the `--json` result. Existing fields keep their names and types.
+- Output stays deterministic: the same workspace and query give the same result.
+- The MCP default `tools/list` size must stay within its token budget (`docs/reports/tokens.md`).
+- Until this lands the research queries by free text when a section's own rules are needed, passes `--max-tokens` explicitly, and reports the behaviour above as limitations. It will not patch the product.
+
+## Open questions
+
+:::question{#Q1 status=open} Should an identifier query include the named section by default, or only with an option?
+The research prefers the default in context mode, because an agent that names a section expects that section and its rules. An option such as `--no-seed` could keep the neighbours-only behaviour. The maintainers decide.
+:::
+
+:::question{#Q2 status=open} What single-file sync time is acceptable at 10,000 sections?
+R7 needs a target. The research measured 41.60 s on its machine and has no basis for choosing one.
+:::
+
+:::question{#Q3 status=open} Which default token limit should the CLI apply?
+Today the CLI applies none and the MCP tool applies 2,000. Either value is defensible if the help says which one it is.
+:::

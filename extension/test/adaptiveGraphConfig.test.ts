@@ -53,8 +53,11 @@ test('R10 / AC23 & AC24: workspace config sets graph parameters, records them in
     // AC23: `smd graph info --json` prints stored smd version, schema version, and configured values
     const infoRes = runCli(['info', '--dir', root, '--json']);
     assert.equal(infoRes.code, 0, infoRes.stderr);
+    const expectedPkgVersion = (JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'),
+    ) as { version: string }).version;
     const info = JSON.parse(infoRes.stdout);
-    assert.equal(info.smdVersion, '9.0.0');
+    assert.equal(info.smdVersion, expectedPkgVersion);
     assert.equal(info.schemaVersion, 2);
     assert.equal(info.config.alpha, 0.3);
     assert.equal(info.config.beta, 0.4);
